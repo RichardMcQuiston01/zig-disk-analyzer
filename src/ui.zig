@@ -264,6 +264,29 @@ pub const App = struct {
         self.mode = .browsing;
     }
 
+    /// Scan the open folder again, keeping the rest of the tree. Much faster
+    /// than `startScan` when only this folder changed.
+    fn refreshFolder(self: *App) void {
+        const active = self.scan orelse return;
+        const node = self.current() orelse return;
+        if (active.isScanning()) {
+            self.notify(.info, "A scan is still running", .{}, "Refresh this folder once it finishes.", .{});
+            return;
+        }
+
+        // The folder's old contents are about to be unlinked; drop everything
+        // that points at them before any draw can read them.
+        self.menu = null;
+        self.closeConfirm();
+        self.view_cache.clearRetainingCapacity();
+        self.invalidateCache();
+        self.list_scroll = 0;
+
+        active.rescan(node) catch {
+            self.notify(.failure, "Couldn't refresh this folder", .{}, "The system refused to start a worker thread.", .{});
+        };
+    }
+
     fn invalidateCache(self: *App) void {
         self.cache_owner = null;
         self.cache_parent_size = 0;
@@ -437,6 +460,7 @@ pub const App = struct {
         var x = sw - self.s(base_pad);
         const change = self.button(&x, btn_y, "Change Drive");
         const rescan = self.button(&x, btn_y, "Rescan");
+        const refresh = self.button(&x, btn_y, "Refresh") or (input_enabled and rl.keyPressed(rl.key_f5));
         const up = self.button(&x, btn_y, "Up");
         const open_settings = self.button(&x, btn_y, "Settings");
 
@@ -452,7 +476,11 @@ pub const App = struct {
             }
             return;
         }
-        if (up) self.navUp();
+        if (refresh) {
+            self.refreshFolder();
+        } else if (up) {
+            self.navUp();
+        }
 
         self.drawBreadcrumb(self.s(base_pad), x - self.s(20));
     }
@@ -519,7 +547,7 @@ pub const App = struct {
             .scanning => printZ(buf, "Scanning...   {d} items  |  {s}", .{ active.itemsScanned(), size_str }),
             .done => printZ(buf, "Done   {d} items  |  {s} total", .{ active.itemsScanned(), size_str }),
             .cancelled => toZ(buf, "Scan cancelled"),
-            .failed => toZ(buf, "Could not open this drive"),
+            .failed => toZ(buf, if (active.isPartial()) "Could not open this folder" else "Could not open this drive"),
             .idle => toZ(buf, ""),
         };
     }

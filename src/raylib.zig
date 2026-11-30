@@ -68,6 +68,7 @@ pub const mouse_button_left: c_int = 0;
 pub const mouse_button_right: c_int = 1;
 pub const key_null: c_int = 0;
 pub const key_escape: c_int = 256;
+pub const key_f5: c_int = 294;
 
 pub const texture_filter_point: c_int = 0;
 pub const texture_filter_bilinear: c_int = 1;
