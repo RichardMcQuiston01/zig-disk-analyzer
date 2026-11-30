@@ -44,6 +44,7 @@ You can click into a folder before the scan is done and watch it fill in.
 - Click a folder's row or tile to open it.
 - Click **Up** to go back one level.
 - Click any folder name in the path at the top to jump back to it.
+- To hide small files, click **Settings** and pick a size under **Hide files smaller than**. Hidden files still count toward folder sizes.
 - Click **Refresh**, or press F5, to scan only the open folder again. The rest of the drive keeps its sizes, so this is much faster than a full rescan.
 - Click **Rescan** to scan the whole drive again.
 - Click **Change Drive** to go back to the drive list.

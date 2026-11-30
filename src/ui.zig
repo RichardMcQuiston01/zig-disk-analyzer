@@ -26,6 +26,7 @@ const ChildSnapshot = scanner.ChildSnapshot;
 const Settings = settings_mod.Settings;
 const FontChoice = settings_mod.FontChoice;
 const SizeChoice = settings_mod.SizeChoice;
+const MinSizeChoice = settings_mod.MinSizeChoice;
 const Typography = typography.Typography;
 
 // --- theme -------------------------------------------------------------------
@@ -177,6 +178,9 @@ pub const App = struct {
     cache_parent_size: u64 = 0,
     /// True once the snapshot was taken after the scan stopped, so it is final.
     cache_is_final: bool = false,
+    /// Files in the current folder left out of `view_cache` by the
+    /// minimum-size filter.
+    cache_hidden_files: usize = 0,
     last_refresh: f64 = 0,
 
     // Treemap scratch (rebuilt each frame).
@@ -291,6 +295,7 @@ pub const App = struct {
         self.cache_owner = null;
         self.cache_parent_size = 0;
         self.cache_is_final = false;
+        self.cache_hidden_files = 0;
     }
 
     fn navTo(self: *App, node: *Node) void {
@@ -329,6 +334,7 @@ pub const App = struct {
         }
 
         self.cache_parent_size = active.snapshotChildren(node, &self.view_cache, self.gpa) catch return;
+        self.cache_hidden_files = hideSmallFiles(&self.view_cache, self.settings.min_size.bytes());
         std.mem.sort(ChildSnapshot, self.view_cache.items, {}, cmpSizeDesc);
         self.cache_owner = node;
         self.cache_is_final = !scanning;
@@ -379,6 +385,11 @@ pub const App = struct {
     fn applySettings(self: *App, new: Settings) void {
         self.typo.setFont(new.font);
         self.typo.setSize(new.size);
+        // The filter changes which rows are shown, so re-read the folder.
+        if (new.min_size != self.settings.min_size) {
+            self.invalidateCache();
+            self.list_scroll = 0;
+        }
         self.settings = new;
         saveSettings(new);
     }
@@ -534,7 +545,7 @@ pub const App = struct {
         }
 
         // Progress / summary under the breadcrumb.
-        var pbuf: [160]u8 = undefined;
+        var pbuf: [224]u8 = undefined;
         const line = self.statusLine(&pbuf);
         self.typo.draw(line, left + self.s(4), y + crumb_h + self.s(2), text_status, col_text_dim);
     }
@@ -543,9 +554,17 @@ pub const App = struct {
         const active = self.scan orelse return toZ(buf, "");
         var size_buf: [32]u8 = undefined;
         const size_str = format.bytes(&size_buf, active.rootSize());
+        // Say so when the filter is hiding files here, so the rows not adding
+        // up to the folder's size isn't a surprise.
+        var hidden_buf: [64]u8 = undefined;
+        const hidden: []const u8 = if (self.cache_hidden_files == 0) "" else std.fmt.bufPrint(
+            &hidden_buf,
+            "  |  {d} under {s} hidden here",
+            .{ self.cache_hidden_files, self.settings.min_size.label() },
+        ) catch "";
         return switch (active.phase()) {
-            .scanning => printZ(buf, "Scanning...   {d} items  |  {s}", .{ active.itemsScanned(), size_str }),
-            .done => printZ(buf, "Done   {d} items  |  {s} total", .{ active.itemsScanned(), size_str }),
+            .scanning => printZ(buf, "Scanning...   {d} items  |  {s}{s}", .{ active.itemsScanned(), size_str, hidden }),
+            .done => printZ(buf, "Done   {d} items  |  {s} total{s}", .{ active.itemsScanned(), size_str, hidden }),
             .cancelled => toZ(buf, "Scan cancelled"),
             .failed => toZ(buf, if (active.isPartial()) "Could not open this folder" else "Could not open this drive"),
             .idle => toZ(buf, ""),
@@ -634,7 +653,12 @@ pub const App = struct {
 
         if (entries.len == 0) {
             const scanning = if (self.scan) |active| active.isScanning() else false;
-            const msg: [*:0]const u8 = if (scanning) "Scanning..." else "(empty)";
+            const msg: [*:0]const u8 = if (scanning)
+                "Scanning..."
+            else if (self.cache_hidden_files > 0)
+                "(only small files - hidden by the filter)"
+            else
+                "(empty)";
             self.typo.draw(msg, area.x + pad, list_top + pad, text_body, col_text_dim);
         }
 
@@ -1116,7 +1140,7 @@ pub const App = struct {
 
         const panel_w = @min(sw - self.s(40), self.s(560));
         const panel_h = pad + self.typo.pxF(text_heading) + section_gap +
-            (self.typo.pxF(text_status) + label_gap + seg_h + section_gap) * 2 +
+            (self.typo.pxF(text_status) + label_gap + seg_h + section_gap) * 3 +
             self.typo.pxF(text_status) + label_gap + preview_h + section_gap + done_h + pad;
         const panel = rl.Rectangle{
             .x = @round((sw - panel_w) / 2),
@@ -1153,6 +1177,23 @@ pub const App = struct {
         if (self.segmented(x, y, content_w, seg_h, &size_labels, @intFromEnum(self.settings.size))) |index| {
             var next = self.settings;
             next.size = @enumFromInt(index);
+            self.applySettings(next);
+        }
+        y += seg_h + section_gap;
+
+        // Minimum file size shown.
+        self.typo.draw("Hide files smaller than", x, y, text_status, col_text_dim);
+        y += self.typo.pxF(text_status) + label_gap;
+        const min_labels = [_][:0]const u8{
+            MinSizeChoice.off.label(),
+            MinSizeChoice.mb1.label(),
+            MinSizeChoice.mb10.label(),
+            MinSizeChoice.mb100.label(),
+            MinSizeChoice.gb1.label(),
+        };
+        if (self.segmented(x, y, content_w, seg_h, &min_labels, @intFromEnum(self.settings.min_size))) |index| {
+            var next = self.settings;
+            next.min_size = @enumFromInt(index);
             self.applySettings(next);
         }
         y += seg_h + section_gap;
@@ -1238,6 +1279,21 @@ fn saveSettings(value: Settings) void {
 fn colorFor(name: []const u8) rl.Color {
     const hash = std.hash.Wyhash.hash(0, name);
     return palette[@intCast(hash % palette.len)];
+}
+
+/// Drop files smaller than `min_bytes` from `entries`, keeping the order of
+/// the rest. Folders always stay. Returns how many files were dropped.
+fn hideSmallFiles(entries: *std.ArrayList(ChildSnapshot), min_bytes: u64) usize {
+    if (min_bytes == 0) return 0;
+    var kept: usize = 0;
+    for (entries.items) |entry| {
+        if (!entry.node.is_dir and entry.size < min_bytes) continue;
+        entries.items[kept] = entry;
+        kept += 1;
+    }
+    const hidden = entries.items.len - kept;
+    entries.shrinkRetainingCapacity(kept);
+    return hidden;
 }
 
 fn cmpSizeDesc(_: void, a: ChildSnapshot, b: ChildSnapshot) bool {

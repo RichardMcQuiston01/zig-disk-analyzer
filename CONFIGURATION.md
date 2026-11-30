@@ -2,7 +2,7 @@
 
 [Back to README](./README.md)
 
-| [Settings Window](#settings-window) | [Font](#font) | [Text Size](#text-size) | [Settings File](#settings-file) |
+| [Settings Window](#settings-window) | [Font](#font) | [Text Size](#text-size) | [Small Files](#small-files) | [Settings File](#settings-file) |
 
 ## Settings Window
 
@@ -49,6 +49,18 @@ This keeps text sharp, but it can cause a short pause after you change a setting
 
 [Back to Top](#configuration)
 
+## Small Files
+
+Under **Hide files smaller than**, pick `Off`, `1 MB`, `10 MB`, `100 MB`, or `1 GB`. `Off` is the default.
+
+Files below the size you pick leave the list and the treemap. Folders always stay.
+
+The filter only changes what is shown.
+Hidden files are still scanned and still count toward every folder's size, so it does not make a scan faster.
+The line under the path says how many files are hidden in the open folder.
+
+[Back to Top](#configuration)
+
 ## Settings File
 
 Your choices are saved in `diskviz.ini`, in the same folder as the app.
@@ -60,12 +72,14 @@ The file looks like this:
 # Disk Usage Analyzer settings
 font=arial
 size=normal
+min_size=off
 ```
 
 | Key | Allowed values |
 |---|---|
 | `font` | `arial`, `times`, `courier` |
 | `size` | `smaller`, `normal`, `larger` |
+| `min_size` | `off`, `mb1`, `mb10`, `mb100`, `gb1` |
 
 You can edit the file by hand while the app is closed.
 A value the app does not know is ignored, and that setting uses its default.

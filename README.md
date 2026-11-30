@@ -60,6 +60,7 @@ For Linux steps and build options, see [Getting Started](./GETTING_STARTED.md).
 | Scroll the list | Use the mouse wheel over the list |
 | Open, show, or delete an item | Right-click its row or tile |
 | Change the font or text size | Click **Settings** |
+| Hide small files | Click **Settings**, then pick a size under **Hide files smaller than** |
 | Scan only the open folder again | Click **Refresh**, or press F5 |
 | Scan the whole drive again | Click **Rescan** |
 | Pick another drive | Click **Change Drive** |
