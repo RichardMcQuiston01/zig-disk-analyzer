@@ -254,24 +254,82 @@ pub const Scan = struct {
     }
 
     fn scanInto(self: *Scan, io: Io, dir: Io.Dir, node: *Node) void {
+        if (builtin.os.tag == .windows) return self.scanIntoWindows(io, dir, node);
+
         var it = dir.iterate();
         while (true) {
             if (self.cancel_flag.load(.monotonic)) return;
             const maybe_entry = it.next(io) catch break;
             const entry = maybe_entry orelse break;
-            self.addEntry(io, dir, entry, node);
+            const kind: EntryKind = switch (entry.kind) {
+                .directory => .directory,
+                .sym_link => .link,
+                else => .file,
+            };
+            self.addEntry(io, dir, entry.name, kind, null, node);
+        }
+    }
+
+    /// Windows hands back every file's size as part of the folder listing, so
+    /// read the listing directly instead of asking about each file again (the
+    /// portable path opens every file once, which dominates the scan time).
+    fn scanIntoWindows(self: *Scan, io: Io, dir: Io.Dir, node: *Node) void {
+        // Heap, not stack: this recurses once per folder level. `u64` items
+        // give the 8-byte alignment the listing records need.
+        const words = self.gpa.alloc(u64, win32.listing_buffer_bytes / @sizeOf(u64)) catch return;
+        defer self.gpa.free(words);
+        const buffer = std.mem.sliceAsBytes(words);
+
+        var restart: u8 = 1;
+        while (true) {
+            if (self.cancel_flag.load(.monotonic)) return;
+            var status_block: win32.IoStatusBlock = .{ .status = 0, .information = 0 };
+            const status = win32.NtQueryDirectoryFile(
+                dir.handle,
+                null,
+                null,
+                null,
+                &status_block,
+                buffer.ptr,
+                @intCast(buffer.len),
+                win32.file_directory_information,
+                0,
+                null,
+                restart,
+            );
+            restart = 0;
+            // Anything but success means the listing is over (or unreadable).
+            if (status != 0 or status_block.information == 0) return;
+
+            var records = DirRecordIterator{ .bytes = buffer[0..@min(status_block.information, buffer.len)] };
+            while (records.next()) |record| {
+                if (self.cancel_flag.load(.monotonic)) return;
+                var name_buf: [max_name_units * 3]u8 = undefined;
+                const name = record.nameWtf8(&name_buf) orelse continue;
+                if (std.mem.eql(u8, name, ".") or std.mem.eql(u8, name, "..")) continue;
+                self.addEntry(io, dir, name, record.kind(), record.size, node);
+            }
         }
     }
 
     /// Create a node for one directory entry, publish it immediately, and
-    /// recurse into it if it is a directory.
-    fn addEntry(self: *Scan, io: Io, dir: Io.Dir, entry: Io.Dir.Entry, parent: *Node) void {
+    /// recurse into it if it is a directory. `known_size` is the file size
+    /// when the listing already supplied it; otherwise the file is asked.
+    fn addEntry(
+        self: *Scan,
+        io: Io,
+        dir: Io.Dir,
+        entry_name: []const u8,
+        entry_kind: EntryKind,
+        known_size: ?u64,
+        parent: *Node,
+    ) void {
         // Only the worker allocates from the arena, so this needs no lock.
         const node = self.arena.create(Node) catch return;
-        const name = self.arena.dupe(u8, entry.name) catch return;
+        const name = self.arena.dupe(u8, entry_name) catch return;
         node.* = .{ .name = name, .parent = parent };
 
-        switch (entry.kind) {
+        switch (entry_kind) {
             .directory => {
                 node.is_dir = true;
                 // Publish the empty folder first so it shows up right away and
@@ -289,9 +347,9 @@ pub const Scan = struct {
             },
             // Never follow symlinks: count the link itself as negligible to
             // avoid cycles and double-counting the target.
-            .sym_link => self.publish(node, 0),
-            else => {
-                const size: u64 = if (dir.statFile(io, name, .{ .follow_symlinks = false })) |st|
+            .link => self.publish(node, 0),
+            .file => {
+                const size: u64 = known_size orelse if (dir.statFile(io, name, .{ .follow_symlinks = false })) |st|
                     st.size
                 else |_|
                     self.lockedFileSize(node) orelse 0;
@@ -339,6 +397,80 @@ pub const Scan = struct {
     }
 };
 
+const EntryKind = enum { file, directory, link };
+
+/// Longest file name Windows allows, in UTF-16 code units.
+const max_name_units = 255;
+
+/// One entry of a Windows folder listing (FILE_DIRECTORY_INFORMATION).
+const DirRecord = struct {
+    /// The name as raw UTF-16LE bytes, exactly as Windows returned it.
+    name_utf16: []const u8,
+    size: u64,
+    attributes: u32,
+
+    const attr_directory: u32 = 0x10;
+    const attr_reparse_point: u32 = 0x400;
+
+    /// Links and junctions are reparse points; they are never followed.
+    fn kind(self: DirRecord) EntryKind {
+        if (self.attributes & attr_reparse_point != 0) return .link;
+        if (self.attributes & attr_directory != 0) return .directory;
+        return .file;
+    }
+
+    /// The name converted to WTF-8 in `out`, or null if it is too long.
+    fn nameWtf8(self: DirRecord, out: *[max_name_units * 3]u8) ?[]const u8 {
+        const units = self.name_utf16.len / 2;
+        if (units > max_name_units) return null;
+        var wide: [max_name_units]u16 = undefined;
+        for (0..units) |i| {
+            // Stored little-endian; `wtf16LeToWtf8` expects it kept that way.
+            wide[i] = @bitCast(self.name_utf16[i * 2 ..][0..2].*);
+        }
+        const len = std.unicode.wtf16LeToWtf8(out, wide[0..units]);
+        return out[0..len];
+    }
+};
+
+/// Walks the records Windows packs into one listing buffer. Every offset is
+/// bounds-checked, so a damaged buffer ends the walk instead of crashing.
+const DirRecordIterator = struct {
+    bytes: []const u8,
+    offset: usize = 0,
+    finished: bool = false,
+
+    // FILE_DIRECTORY_INFORMATION field offsets.
+    const off_next_entry = 0;
+    const off_end_of_file = 40;
+    const off_attributes = 56;
+    const off_name_length = 60;
+    const off_name = 64;
+
+    fn next(self: *DirRecordIterator) ?DirRecord {
+        if (self.finished) return null;
+        if (self.offset > self.bytes.len or self.bytes.len - self.offset < off_name) return null;
+        const record = self.bytes[self.offset..];
+
+        const next_entry = std.mem.readInt(u32, record[off_next_entry..][0..4], .little);
+        const end_of_file = std.mem.readInt(i64, record[off_end_of_file..][0..8], .little);
+        const attributes = std.mem.readInt(u32, record[off_attributes..][0..4], .little);
+        const name_length = std.mem.readInt(u32, record[off_name_length..][0..4], .little);
+        if (name_length > record.len - off_name) return null;
+
+        if (next_entry == 0) {
+            self.finished = true;
+        } else {
+            self.offset += next_entry;
+        }
+        return .{
+            .name_utf16 = record[off_name..][0..name_length],
+            .size = if (end_of_file > 0) @intCast(end_of_file) else 0,
+            .attributes = attributes,
+        };
+    }
+};
+
 /// Number of nodes in the subtree rooted at `node`, including `node`.
 fn countNodes(node: *const Node) u64 {
     var total: u64 = 1;
@@ -356,8 +488,35 @@ pub fn buildPathAlloc(gpa: std.mem.Allocator, node: *Node) ![]u8 {
     return std.fs.path.join(gpa, parts.items);
 }
 
-/// The one Win32 call we need that std doesn't wrap.
+/// The Windows calls we need that std doesn't wrap (or wraps differently
+/// between Zig versions).
 const win32 = struct {
+    const listing_buffer_bytes = 64 * 1024;
+    /// FILE_INFORMATION_CLASS.FileDirectoryInformation
+    const file_directory_information: c_int = 1;
+
+    /// IO_STATUS_BLOCK
+    const IoStatusBlock = extern struct {
+        status: usize,
+        /// Bytes written to the listing buffer.
+        information: usize,
+    };
+
+    /// Returns an NTSTATUS; 0 is success.
+    extern "ntdll" fn NtQueryDirectoryFile(
+        file_handle: *anyopaque,
+        event: ?*anyopaque,
+        apc_routine: ?*anyopaque,
+        apc_context: ?*anyopaque,
+        io_status_block: *IoStatusBlock,
+        file_information: [*]u8,
+        length: u32,
+        file_information_class: c_int,
+        return_single_entry: u8,
+        file_name: ?*anyopaque,
+        restart_scan: u8,
+    ) callconv(.winapi) u32;
+
     const get_file_ex_info_standard: c_int = 0;
 
     /// WIN32_FILE_ATTRIBUTE_DATA
@@ -376,6 +535,74 @@ const win32 = struct {
         info: *FileAttributeData,
     ) callconv(.winapi) c_int;
 };
+
+/// Append one FILE_DIRECTORY_INFORMATION record to `out` the way Windows
+/// lays it out, padded to 8 bytes. Returns the record's start offset.
+fn appendTestRecord(out: *std.ArrayList(u8), gpa: std.mem.Allocator, name: []const u8, size: u64, attributes: u32) !usize {
+    const start = out.items.len;
+    try out.appendNTimes(gpa, 0, DirRecordIterator.off_name);
+    for (name) |c| try out.appendSlice(gpa, &.{ c, 0 });
+    while (out.items.len % 8 != 0) try out.append(gpa, 0);
+    const record = out.items[start..];
+    std.mem.writeInt(i64, record[DirRecordIterator.off_end_of_file..][0..8], @intCast(size), .little);
+    std.mem.writeInt(u32, record[DirRecordIterator.off_attributes..][0..4], attributes, .little);
+    std.mem.writeInt(u32, record[DirRecordIterator.off_name_length..][0..4], @intCast(name.len * 2), .little);
+    return start;
+}
+
+test "listing records are read with sizes, kinds and names" {
+    const gpa = std.testing.allocator;
+    var bytes: std.ArrayList(u8) = .empty;
+    defer bytes.deinit(gpa);
+
+    const Expected = struct { name: []const u8, size: u64, attributes: u32, kind: EntryKind };
+    const expected = [_]Expected{
+        .{ .name = ".", .size = 0, .attributes = 0x10, .kind = .directory },
+        .{ .name = "pagefile.sys", .size = 6_000_000_000, .attributes = 0x26, .kind = .file },
+        .{ .name = "Users", .size = 0, .attributes = 0x10, .kind = .directory },
+        .{ .name = "Documents and Settings", .size = 0, .attributes = 0x410, .kind = .link },
+        .{ .name = "a", .size = 7, .attributes = 0x20, .kind = .file },
+    };
+    var previous: ?usize = null;
+    for (expected) |e| {
+        const start = try appendTestRecord(&bytes, gpa, e.name, e.size, e.attributes);
+        if (previous) |p| std.mem.writeInt(u32, bytes.items[p..][0..4], @intCast(start - p), .little);
+        previous = start;
+    }
+
+    var records = DirRecordIterator{ .bytes = bytes.items };
+    for (expected) |e| {
+        const record = records.next().?;
+        var name_buf: [max_name_units * 3]u8 = undefined;
+        try std.testing.expectEqualStrings(e.name, record.nameWtf8(&name_buf).?);
+        try std.testing.expectEqual(e.size, record.size);
+        try std.testing.expectEqual(e.kind, record.kind());
+    }
+    try std.testing.expectEqual(@as(?DirRecord, null), records.next());
+}
+
+test "a damaged listing ends the walk instead of reading out of bounds" {
+    const gpa = std.testing.allocator;
+    var bytes: std.ArrayList(u8) = .empty;
+    defer bytes.deinit(gpa);
+    _ = try appendTestRecord(&bytes, gpa, "ok.bin", 5, 0x20);
+
+    // Truncated header.
+    var short = DirRecordIterator{ .bytes = bytes.items[0..40] };
+    try std.testing.expectEqual(@as(?DirRecord, null), short.next());
+
+    // Name length runs past the end of the buffer.
+    std.mem.writeInt(u32, bytes.items[DirRecordIterator.off_name_length..][0..4], 4096, .little);
+    var long_name = DirRecordIterator{ .bytes = bytes.items };
+    try std.testing.expectEqual(@as(?DirRecord, null), long_name.next());
+
+    // Next-entry offset points past the end: the first record is still good.
+    std.mem.writeInt(u32, bytes.items[DirRecordIterator.off_name_length..][0..4], 12, .little);
+    std.mem.writeInt(u32, bytes.items[0..4], 1 << 20, .little);
+    var bad_next = DirRecordIterator{ .bytes = bytes.items };
+    try std.testing.expect(bad_next.next() != null);
+    try std.testing.expectEqual(@as(?DirRecord, null), bad_next.next());
+}
 
 test "rescan re-reads one folder and leaves the rest alone" {
     const gpa = std.testing.allocator;

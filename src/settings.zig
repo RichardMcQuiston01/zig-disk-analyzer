@@ -1,4 +1,4 @@
-//! User settings: font family and text size.
+//! User settings: font family, text size, and the small-file filter.
 //!
 //! Pure data plus a tiny `key=value` text format, so it is unit-testable with
 //! no raylib or filesystem. Reading and writing the file is done by the UI.
@@ -42,9 +42,42 @@ pub const SizeChoice = enum {
     }
 };
 
+/// Files smaller than this are hidden from the list and the treemap. They
+/// are still scanned and still count toward every folder's size.
+pub const MinSizeChoice = enum {
+    off,
+    mb1,
+    mb10,
+    mb100,
+    gb1,
+
+    pub fn label(self: MinSizeChoice) [:0]const u8 {
+        return switch (self) {
+            .off => "Off",
+            .mb1 => "1 MB",
+            .mb10 => "10 MB",
+            .mb100 => "100 MB",
+            .gb1 => "1 GB",
+        };
+    }
+
+    /// The cutoff in bytes; 0 hides nothing.
+    pub fn bytes(self: MinSizeChoice) u64 {
+        const mb: u64 = 1024 * 1024;
+        return switch (self) {
+            .off => 0,
+            .mb1 => mb,
+            .mb10 => 10 * mb,
+            .mb100 => 100 * mb,
+            .gb1 => 1024 * mb,
+        };
+    }
+};
+
 pub const Settings = struct {
     font: FontChoice = .arial,
     size: SizeChoice = .normal,
+    min_size: MinSizeChoice = .off,
 };
 
 pub const file_name = "diskviz.ini";
@@ -65,6 +98,8 @@ pub fn parse(text: []const u8) Settings {
             if (std.meta.stringToEnum(FontChoice, value)) |f| result.font = f;
         } else if (std.mem.eql(u8, key, "size")) {
             if (std.meta.stringToEnum(SizeChoice, value)) |s| result.size = s;
+        } else if (std.mem.eql(u8, key, "min_size")) {
+            if (std.meta.stringToEnum(MinSizeChoice, value)) |m| result.min_size = m;
         }
     }
     return result;
@@ -74,8 +109,8 @@ pub fn parse(text: []const u8) Settings {
 pub fn format(buf: []u8, settings: Settings) ?[:0]u8 {
     const written = std.fmt.bufPrint(
         buf[0 .. buf.len - 1],
-        "# Disk Usage Analyzer settings\nfont={s}\nsize={s}\n",
-        .{ @tagName(settings.font), @tagName(settings.size) },
+        "# Disk Usage Analyzer settings\nfont={s}\nsize={s}\nmin_size={s}\n",
+        .{ @tagName(settings.font), @tagName(settings.size), @tagName(settings.min_size) },
     ) catch return null;
     buf[written.len] = 0;
     return buf[0..written.len :0];
@@ -83,17 +118,26 @@ pub fn format(buf: []u8, settings: Settings) ?[:0]u8 {
 
 test "parse round-trips format" {
     var buf: [128]u8 = undefined;
-    const original = Settings{ .font = .courier, .size = .larger };
+    const original = Settings{ .font = .courier, .size = .larger, .min_size = .mb100 };
     const text = format(&buf, original).?;
     const parsed = parse(text);
     try std.testing.expectEqual(original, parsed);
 }
 
 test "parse tolerates junk and keeps defaults" {
-    const parsed = parse("# comment\r\n\nfont = times \nsize=gigantic\nbogus=1\nnoequals\n");
+    const parsed = parse("# comment\r\n\nfont = times \nsize=gigantic\nmin_size=tiny\nbogus=1\nnoequals\n");
     try std.testing.expectEqual(FontChoice.times, parsed.font);
     try std.testing.expectEqual(SizeChoice.normal, parsed.size);
+    try std.testing.expectEqual(MinSizeChoice.off, parsed.min_size);
+    // A file written before the filter existed still loads.
+    try std.testing.expectEqual(MinSizeChoice.off, parse("font=times\nsize=larger\n").min_size);
     try std.testing.expectEqual(Settings{}, parse(""));
+}
+
+test "minimum size cutoffs" {
+    try std.testing.expectEqual(@as(u64, 0), MinSizeChoice.off.bytes());
+    try std.testing.expectEqual(@as(u64, 1_048_576), MinSizeChoice.mb1.bytes());
+    try std.testing.expectEqual(@as(u64, 1_073_741_824), MinSizeChoice.gb1.bytes());
 }
 
 test "size factors are 80/100/120 percent" {
