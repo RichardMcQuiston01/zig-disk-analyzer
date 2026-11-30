@@ -54,6 +54,9 @@ pub const Scan = struct {
     arena: std.mem.Allocator,
     root: *Node,
     root_path: []const u8,
+    /// The folder the worker walks: `root` for a full scan, or the folder
+    /// last passed to `rescan`. Written only while no worker is running.
+    target: *Node,
 
     mutex: SpinLock = .{},
     thread: ?std.Thread = null,
@@ -84,6 +87,7 @@ pub const Scan = struct {
             .arena = arena,
             .root = root,
             .root_path = path_copy,
+            .target = root,
             .cancel_flag = std.atomic.Value(bool).init(false),
             .bytes_done = std.atomic.Value(u64).init(0),
             .items_done = std.atomic.Value(u64).init(0),
@@ -171,6 +175,52 @@ pub const Scan = struct {
         return true;
     }
 
+    /// Throw away what is known about the folder `node` and scan just that
+    /// folder again, leaving the rest of the tree as it is. Its old size and
+    /// item count come off every ancestor first, then grow back as the worker
+    /// republishes the contents, so totals stay consistent throughout.
+    ///
+    /// Only valid once the previous scan has stopped. `node` stays where it
+    /// is; its old descendants are unlinked (their memory is released with the
+    /// scan's arena) and must no longer be shown.
+    pub fn rescan(self: *Scan, node: *Node) !void {
+        std.debug.assert(!self.isScanning());
+        std.debug.assert(node.is_dir);
+        // The previous worker has finished; reclaim its thread.
+        self.wait();
+
+        {
+            self.mutex.lock();
+            defer self.mutex.unlock();
+
+            const old_size = node.size;
+            const old_items = countNodes(node) - 1;
+            node.children.clearRetainingCapacity();
+            node.unreadable = false;
+
+            var cursor: ?*Node = node;
+            while (cursor) |n| : (cursor = n.parent) {
+                n.size -|= old_size;
+            }
+            _ = self.items_done.fetchSub(@min(old_items, self.items_done.load(.monotonic)), .monotonic);
+            _ = self.bytes_done.fetchSub(@min(old_size, self.bytes_done.load(.monotonic)), .monotonic);
+        }
+
+        self.target = node;
+        self.cancel_flag.store(false, .monotonic);
+        self.setPhase(.scanning);
+        self.thread = std.Thread.spawn(.{}, run, .{self}) catch |err| {
+            self.setPhase(.failed);
+            return err;
+        };
+    }
+
+    /// True when the worker is (or was last) scanning one folder rather than
+    /// the whole tree.
+    pub fn isPartial(self: *Scan) bool {
+        return self.target != self.root;
+    }
+
     /// Current total size of the scanned tree (grows while scanning).
     pub fn rootSize(self: *Scan) u64 {
         self.mutex.lock();
@@ -183,16 +233,23 @@ pub const Scan = struct {
         defer threaded.deinit();
         const io = threaded.io();
 
-        var dir = Io.Dir.openDirAbsolute(io, self.root_path, .{
+        const path = buildPathAlloc(self.gpa, self.target) catch {
+            self.setPhase(.failed);
+            return;
+        };
+        defer self.gpa.free(path);
+
+        var dir = Io.Dir.openDirAbsolute(io, path, .{
             .iterate = true,
             .follow_symlinks = false,
         }) catch {
+            self.target.unreadable = true;
             self.setPhase(.failed);
             return;
         };
         defer dir.close(io);
 
-        self.scanInto(io, dir, self.root);
+        self.scanInto(io, dir, self.target);
         self.setPhase(if (self.cancel_flag.load(.monotonic)) .cancelled else .done);
     }
 
@@ -319,6 +376,79 @@ const win32 = struct {
         info: *FileAttributeData,
     ) callconv(.winapi) c_int;
 };
+
+test "rescan re-reads one folder and leaves the rest alone" {
+    const gpa = std.testing.allocator;
+    var threaded = Io.Threaded.init(gpa, .{});
+    defer threaded.deinit();
+    const io = threaded.io();
+
+    //   root/{keep.bin=100, sub/{a.bin=40, deep/{b.bin=7}}}
+    const base = "ztmp_scanner_rescan";
+    var cwd = Io.Dir.cwd();
+    cwd.deleteTree(io, base) catch {};
+    defer cwd.deleteTree(io, base) catch {};
+    try cwd.createDirPath(io, base ++ "/sub/deep");
+    var fill: [100]u8 = undefined;
+    @memset(&fill, 'x');
+    try cwd.writeFile(io, .{ .sub_path = base ++ "/keep.bin", .data = fill[0..100] });
+    try cwd.writeFile(io, .{ .sub_path = base ++ "/sub/a.bin", .data = fill[0..40] });
+    try cwd.writeFile(io, .{ .sub_path = base ++ "/sub/deep/b.bin", .data = fill[0..7] });
+
+    var path_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const abs_len = try cwd.realPathFile(io, base, &path_buf);
+    const scan = try Scan.start(gpa, path_buf[0..abs_len]);
+    defer scan.deinit();
+    scan.wait();
+    try std.testing.expectEqual(@as(u64, 147), scan.rootSize());
+    try std.testing.expectEqual(@as(u64, 5), scan.itemsScanned());
+
+    var sub: ?*Node = null;
+    var keep: ?*Node = null;
+    for (scan.root.children.items) |child| {
+        if (std.mem.eql(u8, child.name, "sub")) sub = child;
+        if (std.mem.eql(u8, child.name, "keep.bin")) keep = child;
+    }
+
+    // Change the disk inside and outside `sub`: only the inside may show up.
+    try cwd.deleteTree(io, base ++ "/sub/deep");
+    try cwd.writeFile(io, .{ .sub_path = base ++ "/sub/new.bin", .data = fill[0..60] });
+    try cwd.writeFile(io, .{ .sub_path = base ++ "/outside.bin", .data = fill[0..30] });
+
+    try scan.rescan(sub.?);
+    scan.wait();
+
+    try std.testing.expectEqual(Phase.done, scan.phase());
+    try std.testing.expect(scan.isPartial());
+    // sub is now {a.bin=40, new.bin=60}; the same node, still under the root.
+    try std.testing.expectEqual(@as(u64, 100), sub.?.size);
+    try std.testing.expectEqual(@as(usize, 2), sub.?.children.items.len);
+    try std.testing.expectEqual(@as(usize, 2), scan.root.children.items.len);
+    try std.testing.expectEqual(@as(u64, 100), keep.?.size);
+    try std.testing.expectEqual(@as(u64, 200), scan.rootSize());
+    try std.testing.expectEqual(@as(u64, 200), scan.bytesScanned());
+    // keep.bin, sub, a.bin, new.bin
+    try std.testing.expectEqual(@as(u64, 4), scan.itemsScanned());
+    try expectConsistent(scan.root);
+
+    // A folder that vanished fails cleanly and counts as empty.
+    try cwd.deleteTree(io, base ++ "/sub");
+    try scan.rescan(sub.?);
+    scan.wait();
+    try std.testing.expectEqual(Phase.failed, scan.phase());
+    try std.testing.expect(sub.?.unreadable);
+    try std.testing.expectEqual(@as(u64, 100), scan.rootSize());
+    try std.testing.expectEqual(@as(u64, 2), scan.itemsScanned());
+    try expectConsistent(scan.root);
+
+    // Rescanning the root picks up everything.
+    try scan.rescan(scan.root);
+    scan.wait();
+    try std.testing.expectEqual(Phase.done, scan.phase());
+    try std.testing.expectEqual(@as(u64, 130), scan.rootSize());
+    try std.testing.expectEqual(@as(u64, 2), scan.itemsScanned());
+    try expectConsistent(scan.root);
+}
 
 test "removeNode keeps every total consistent" {
     const gpa = std.testing.allocator;
