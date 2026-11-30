@@ -2,7 +2,7 @@
 
 [Back to README](./README.md)
 
-| [Two Views](#two-views) | [Live Scanning](#live-scanning) | [Moving Around](#moving-around) | [Right-Click Menu](#right-click-menu) | [Deleting Items](#deleting-items) | [How Sizes Are Counted](#how-sizes-are-counted) | [Drives](#drives) |
+| [Two Views](#two-views) | [Live Scanning](#live-scanning) | [Moving Around](#moving-around) | [Right-Click Menu](#right-click-menu) | [Deleting Items](#deleting-items) | [Exporting for an AI Assistant](#exporting-for-an-ai-assistant) | [How Sizes Are Counted](#how-sizes-are-counted) | [Drives](#drives) |
 
 ## Two Views
 
@@ -45,6 +45,7 @@ You can click into a folder before the scan is done and watch it fill in.
 - Click **Up** to go back one level.
 - Click any folder name in the path at the top to jump back to it.
 - To hide small files, click **Settings** and pick a size under **Hide files smaller than**. Hidden files still count toward folder sizes.
+- Click **Export** to save a summary of the open folder for an AI assistant. See [Exporting for an AI Assistant](#exporting-for-an-ai-assistant).
 - Click **Refresh**, or press F5, to scan only the open folder again. The rest of the drive keeps its sizes, so this is much faster than a full rescan.
 - Click **Rescan** to scan the whole drive again.
 - Click **Change Drive** to go back to the drive list.
@@ -88,6 +89,30 @@ The `$Recycle.Bin` folder in the views does not grow until you rescan.
 If only part of a folder could be moved, the app says so and asks you to rescan.
 This can happen when files are in use or protected by Windows.
 The app does not guess the new sizes.
+
+[Back to Top](#features)
+
+## Exporting for an AI Assistant
+
+A scan can hold millions of files, which is too much to paste into a chat.
+**Export** saves a short summary of the open folder that an AI assistant can read and give cleanup advice on.
+
+1. Open the folder you want advice on, for example `C:\Users`.
+2. Wait for the scan to finish, then click **Export**.
+3. The app saves `diskviz-export-<folder>-<date>.json` next to the app and shows it in File Explorer.
+4. Attach or paste the file into an AI assistant and ask what is safe to remove or move.
+
+The file contains:
+
+- Every folder of 100 MB or more, nested, with its size and its file and folder counts.
+- The files of 10 MB or more in each of those folders, up to 15 per folder, with their modified dates.
+- The newest modified date of any file inside each folder. An old date suggests the folder is no longer used.
+- The five file types that take the most space in each folder, such as `.log` or `.iso`.
+- Totals for everything smaller, so the numbers still add up.
+
+The file holds folder and file names. Check it before sharing if a name could be private.
+
+Refresh the folder before exporting if you changed files since the scan.
 
 [Back to Top](#features)
 

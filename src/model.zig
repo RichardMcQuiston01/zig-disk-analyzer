@@ -16,6 +16,9 @@ pub const Node = struct {
     /// Bytes on disk. For directories this is the aggregate subtree size.
     size: u64 = 0,
     is_dir: bool = false,
+    /// When a file was last modified, in Unix seconds; 0 if unknown. Not set
+    /// for folders. Written once, before the node is published.
+    modified: i64 = 0,
     /// Set when a directory could not be opened (permissions, vanished).
     unreadable: bool = false,
     /// Containing directory; null only for the scan root.

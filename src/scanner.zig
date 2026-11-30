@@ -307,21 +307,21 @@ pub const Scan = struct {
                 var name_buf: [max_name_units * 3]u8 = undefined;
                 const name = record.nameWtf8(&name_buf) orelse continue;
                 if (std.mem.eql(u8, name, ".") or std.mem.eql(u8, name, "..")) continue;
-                self.addEntry(io, dir, name, record.kind(), record.size, node);
+                self.addEntry(io, dir, name, record.kind(), .{ .size = record.size, .modified = record.modified }, node);
             }
         }
     }
 
     /// Create a node for one directory entry, publish it immediately, and
-    /// recurse into it if it is a directory. `known_size` is the file size
-    /// when the listing already supplied it; otherwise the file is asked.
+    /// recurse into it if it is a directory. `known` holds the file's details
+    /// when the listing already supplied them; otherwise the file is asked.
     fn addEntry(
         self: *Scan,
         io: Io,
         dir: Io.Dir,
         entry_name: []const u8,
         entry_kind: EntryKind,
-        known_size: ?u64,
+        known: ?FileDetails,
         parent: *Node,
     ) void {
         // Only the worker allocates from the arena, so this needs no lock.
@@ -349,10 +349,12 @@ pub const Scan = struct {
             // avoid cycles and double-counting the target.
             .link => self.publish(node, 0),
             .file => {
-                const size: u64 = known_size orelse if (dir.statFile(io, name, .{ .follow_symlinks = false })) |st|
-                    st.size
+                const details: FileDetails = known orelse if (dir.statFile(io, name, .{ .follow_symlinks = false })) |st|
+                    .{ .size = st.size, .modified = st.mtime.toSeconds() }
                 else |_|
-                    self.lockedFileSize(node) orelse 0;
+                    .{ .size = self.lockedFileSize(node) orelse 0 };
+                const size = details.size;
+                node.modified = details.modified;
                 self.publish(node, size);
                 _ = self.bytes_done.fetchAdd(size, .monotonic);
             },
@@ -399,6 +401,19 @@ pub const Scan = struct {
 
 const EntryKind = enum { file, directory, link };
 
+/// What a folder listing or a stat call tells us about one file.
+const FileDetails = struct {
+    size: u64,
+    /// Unix seconds; 0 if unknown.
+    modified: i64 = 0,
+};
+
+/// Convert a Windows FILETIME (100 ns ticks since 1601) to Unix seconds.
+fn fileTimeToUnixSeconds(ticks: i64) i64 {
+    if (ticks <= 0) return 0;
+    return @divFloor(ticks, 10_000_000) - 11_644_473_600;
+}
+
 /// Longest file name Windows allows, in UTF-16 code units.
 const max_name_units = 255;
 
@@ -407,6 +422,8 @@ const DirRecord = struct {
     /// The name as raw UTF-16LE bytes, exactly as Windows returned it.
     name_utf16: []const u8,
     size: u64,
+    /// Last write time in Unix seconds; 0 if unknown.
+    modified: i64,
     attributes: u32,
 
     const attr_directory: u32 = 0x10;
@@ -442,6 +459,7 @@ const DirRecordIterator = struct {
 
     // FILE_DIRECTORY_INFORMATION field offsets.
     const off_next_entry = 0;
+    const off_last_write_time = 24;
     const off_end_of_file = 40;
     const off_attributes = 56;
     const off_name_length = 60;
@@ -453,6 +471,7 @@ const DirRecordIterator = struct {
         const record = self.bytes[self.offset..];
 
         const next_entry = std.mem.readInt(u32, record[off_next_entry..][0..4], .little);
+        const last_write = std.mem.readInt(i64, record[off_last_write_time..][0..8], .little);
         const end_of_file = std.mem.readInt(i64, record[off_end_of_file..][0..8], .little);
         const attributes = std.mem.readInt(u32, record[off_attributes..][0..4], .little);
         const name_length = std.mem.readInt(u32, record[off_name_length..][0..4], .little);
@@ -466,6 +485,7 @@ const DirRecordIterator = struct {
         return .{
             .name_utf16 = record[off_name..][0..name_length],
             .size = if (end_of_file > 0) @intCast(end_of_file) else 0,
+            .modified = fileTimeToUnixSeconds(last_write),
             .attributes = attributes,
         };
     }
@@ -544,6 +564,8 @@ fn appendTestRecord(out: *std.ArrayList(u8), gpa: std.mem.Allocator, name: []con
     for (name) |c| try out.appendSlice(gpa, &.{ c, 0 });
     while (out.items.len % 8 != 0) try out.append(gpa, 0);
     const record = out.items[start..];
+    // 2024-02-29 12:33:20 UTC as a FILETIME.
+    std.mem.writeInt(i64, record[DirRecordIterator.off_last_write_time..][0..8], 133_536_836_000_000_000, .little);
     std.mem.writeInt(i64, record[DirRecordIterator.off_end_of_file..][0..8], @intCast(size), .little);
     std.mem.writeInt(u32, record[DirRecordIterator.off_attributes..][0..4], attributes, .little);
     std.mem.writeInt(u32, record[DirRecordIterator.off_name_length..][0..4], @intCast(name.len * 2), .little);
@@ -576,6 +598,7 @@ test "listing records are read with sizes, kinds and names" {
         var name_buf: [max_name_units * 3]u8 = undefined;
         try std.testing.expectEqualStrings(e.name, record.nameWtf8(&name_buf).?);
         try std.testing.expectEqual(e.size, record.size);
+        try std.testing.expectEqual(@as(i64, 1_709_210_000), record.modified);
         try std.testing.expectEqual(e.kind, record.kind());
     }
     try std.testing.expectEqual(@as(?DirRecord, null), records.next());
@@ -786,6 +809,15 @@ test "scanner aggregates a known tree" {
     try std.testing.expectEqual(@as(u64, 1531), scan.bytesScanned());
     // a.bin, sub, b.bin, c.bin, deep, d.bin, empty
     try std.testing.expectEqual(@as(u64, 7), scan.itemsScanned());
+
+    // Files carry their modified time (just written, so recent); folders don't.
+    for (scan.root.children.items) |child| {
+        if (child.is_dir) {
+            try std.testing.expectEqual(@as(i64, 0), child.modified);
+        } else {
+            try std.testing.expect(child.modified > 1_700_000_000);
+        }
+    }
 
     // Every directory total equals the sum of its children, all the way down.
     try expectConsistent(scan.root);
