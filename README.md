@@ -61,6 +61,7 @@ For Linux steps and build options, see [Getting Started](./GETTING_STARTED.md).
 | Open, show, or delete an item | Right-click its row or tile |
 | Change the font or text size | Click **Settings** |
 | Hide small files | Click **Settings**, then pick a size under **Hide files smaller than** |
+| Get advice on what to clean up | Open the folder, click **Export**, and give the file to an AI assistant |
 | Scan only the open folder again | Click **Refresh**, or press F5 |
 | Scan the whole drive again | Click **Rescan** |
 | Pick another drive | Click **Change Drive** |

@@ -65,6 +65,7 @@ pub fn build(b: *std.Build) void {
         "src/settings.zig",
         "src/typography.zig",
         "src/shell.zig",
+        "src/export.zig",
     }) |path| {
         const t = b.addTest(.{
             .root_module = b.createModule(.{

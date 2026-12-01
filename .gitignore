@@ -21,6 +21,8 @@ zig-pkg/
 # --- App runtime files -----------------------------------------------------------
 # Per-user settings, written next to the executable.
 diskviz.ini
+# Folder summaries saved by the Export button, next to the executable.
+diskviz-export-*.json
 
 # Temporary folders created by the unit tests (normally removed automatically,
 # but left behind if a test run is interrupted).

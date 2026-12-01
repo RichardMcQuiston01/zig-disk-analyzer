@@ -19,6 +19,7 @@ const format = @import("format.zig");
 const settings_mod = @import("settings.zig");
 const typography = @import("typography.zig");
 const shell = @import("shell.zig");
+const exporter = @import("export.zig");
 
 const Node = model.Node;
 const Rect = treemap.Rect;
@@ -291,6 +292,58 @@ pub const App = struct {
         };
     }
 
+    /// Write a JSON summary of the open folder next to the app and show it
+    /// in the file manager, ready to hand to an AI assistant.
+    fn exportFolder(self: *App) void {
+        const active = self.scan orelse return;
+        const node = self.current() orelse return;
+        if (active.isScanning()) {
+            self.notify(.info, "A scan is still running", .{}, "Export this folder once it finishes.", .{});
+            return;
+        }
+
+        const folder_path = scanner.buildPathAlloc(self.gpa, node) catch {
+            self.notify(.failure, "Couldn't export this folder", .{}, "Out of memory.", .{});
+            return;
+        };
+        defer self.gpa.free(folder_path);
+        const now = Io.Timestamp.now(self.io, .real).toSeconds();
+
+        var text: std.ArrayList(u8) = .empty;
+        defer text.deinit(self.gpa);
+        exporter.writeJson(self.gpa, &text, node, folder_path, .{ .exported_at = now }) catch {
+            self.notify(.failure, "Couldn't export this folder", .{}, "Out of memory.", .{});
+            return;
+        };
+        // raylib's file writer wants NUL-terminated text.
+        text.append(self.gpa, 0) catch {
+            self.notify(.failure, "Couldn't export this folder", .{}, "Out of memory.", .{});
+            return;
+        };
+        const text_z: [:0]u8 = text.items[0 .. text.items.len - 1 :0];
+
+        var name_buf: [128]u8 = undefined;
+        const file_name = exporter.fileName(&name_buf, folder_path, now);
+        var path_buf: [1024]u8 = undefined;
+        const out_path = printZ(&path_buf, "{s}{s}", .{ std.mem.span(rl.applicationDirectory()), file_name });
+
+        if (file_name.len == 0 or out_path.len == 0 or !rl.saveFileText(out_path.ptr, text_z)) {
+            self.notify(.failure, "Couldn't save the export", .{}, "The app's folder may not be writable.", .{});
+            return;
+        }
+
+        var size_buf: [32]u8 = undefined;
+        self.notify(
+            .success,
+            "Exported \"{s}\"",
+            .{node.name},
+            "{s} ({s}) is next to the app.",
+            .{ file_name, format.bytes(&size_buf, text_z.len) },
+        );
+        // Best effort: the notice already says where the file is.
+        shell.revealInFolder(self.gpa, out_path) catch {};
+    }
+
     fn invalidateCache(self: *App) void {
         self.cache_owner = null;
         self.cache_parent_size = 0;
@@ -472,6 +525,7 @@ pub const App = struct {
         const change = self.button(&x, btn_y, "Change Drive");
         const rescan = self.button(&x, btn_y, "Rescan");
         const refresh = self.button(&x, btn_y, "Refresh") or (input_enabled and rl.keyPressed(rl.key_f5));
+        const export_clicked = self.button(&x, btn_y, "Export");
         const up = self.button(&x, btn_y, "Up");
         const open_settings = self.button(&x, btn_y, "Settings");
 
@@ -489,6 +543,8 @@ pub const App = struct {
         }
         if (refresh) {
             self.refreshFolder();
+        } else if (export_clicked) {
+            self.exportFolder();
         } else if (up) {
             self.navUp();
         }
