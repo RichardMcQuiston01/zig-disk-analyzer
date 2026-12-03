@@ -1443,6 +1443,10 @@ pub const App = struct {
         var buf: [512]u8 = undefined;
 
         self.typo.draw("Cleanup Suggestions", x, y, text_heading, col_text);
+        // Disk Cleanup covers many of these at once, so it's always offered.
+        var header_right = panel.x + panel.width - pad;
+        const header_btn_y = y + (self.typo.pxF(text_heading) - (self.typo.pxF(text_body) + self.s(16))) / 2;
+        if (self.button(&header_right, header_btn_y, advice.Action.disk_cleanup.label())) self.runTool(.disk_cleanup);
         y += self.typo.pxF(text_heading) + self.s(8);
 
         const findings = state.report.findings.items;
@@ -1510,6 +1514,7 @@ pub const App = struct {
                     }
                 },
                 .open => self.runOpen(.{ .node = a.finding.node, .size = a.finding.bytes }),
+                .tool => if (a.finding.rule.action) |tool| self.runTool(tool),
                 .show => {
                     self.showNode(a.finding.node);
                     self.closeAnalysis();
@@ -1523,7 +1528,30 @@ pub const App = struct {
         if (close or escape or clicked_outside) self.closeAnalysis();
     }
 
-    const CardAction = enum { copy_command, open, show };
+    /// Start a Windows cleanup tool for a suggestion.
+    fn runTool(self: *App, tool: advice.Action) void {
+        switch (tool) {
+            .disk_cleanup => self.launchTool("cleanmgr.exe", "Disk Cleanup"),
+            .storage_settings => self.launchTool("ms-settings:storagesense", "Storage settings"),
+            .empty_recycle_bin => {
+                if (shell.emptyRecycleBin(rl.windowHandle())) {
+                    self.notify(.success, "Recycle Bin emptied", .{}, "Click Rescan Drive to update the sizes.", .{});
+                } else {
+                    self.notify(.info, "Recycle Bin not emptied", .{}, "It was cancelled, already empty, or Windows refused.", .{});
+                }
+            },
+        }
+    }
+
+    fn launchTool(self: *App, target: []const u8, name: []const u8) void {
+        shell.launch(self.gpa, target) catch {
+            self.notify(.failure, "Couldn't open {s}", .{name}, "Search for it in the Start menu instead.", .{});
+            return;
+        };
+        self.notify(.info, "{s} opened", .{name}, "Click Rescan Drive afterwards to update the sizes.", .{});
+    }
+
+    const CardAction = enum { copy_command, open, show, tool };
 
     fn cardHeight(self: *App, f: advice.Finding, w: f32) f32 {
         const inner = w - self.s(28);
@@ -1589,6 +1617,9 @@ pub const App = struct {
         if (f.node.is_dir and self.button(&right, cy, "Show in DiskMosaic")) result = .show;
         if (self.button(&right, cy, "Open Folder")) result = .open;
         if (f.rule.command != null and self.button(&right, cy, "Copy Command")) result = .copy_command;
+        if (f.rule.action) |tool| {
+            if (self.button(&right, cy, tool.label())) result = .tool;
+        }
         return result;
     }
 

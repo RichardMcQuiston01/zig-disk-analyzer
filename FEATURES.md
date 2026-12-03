@@ -102,17 +102,20 @@ DiskMosaic checks the whole scan against a list of folders it knows about, with 
 
 | Label | Meaning | Examples |
 |---|---|---|
-| **Safe to clear** | Caches and temporary files. Programs download or rebuild them when needed. | npm, Yarn, pnpm, Bun, pip, uv, NuGet, Go and Gradle caches; Temp folders; crash dumps; the Recycle Bin; Windows Update downloads; `Windows.old` |
+| **Safe to clear** | Caches and temporary files. Programs download or rebuild them when needed. | The Recycle Bin; temporary files (yours and Windows'); Temporary Internet Files; browser caches (Chrome, Edge, Brave and Firefox, combined into one line); thumbnails; the DirectX shader cache; error reports and crash dumps; Windows Update downloads; `Windows.old`; npm, Yarn, pnpm, Bun, pip, uv, NuGet, Go and Gradle caches |
 | **Review first** | May hold something you want. | Linux (WSL) disks, Docker's disk, old Node versions under nvm, `node_modules` folders (combined into one line), Downloads, and folders of 1 GB or more where no file has changed in two years |
 | **Leave alone** | Windows needs these. They are listed so they aren't deleted by hand. | `Windows\Installer`, `Windows\WinSxS` |
 
 Each suggestion shows its size, where it is, and what to do. The buttons on it:
 
+- **Open Disk Cleanup**, **Open Storage Settings** or **Empty Recycle Bin** starts the Windows tool that clears it. Emptying the Recycle Bin asks you to confirm first. An **Open Disk Cleanup** button is also at the top of the list, since Disk Cleanup clears several of these at once.
 - **Copy Command** copies the command that clears it, such as `npm cache clean --force`, to paste into a terminal.
 - **Open Folder** opens it in File Explorer.
 - **Show in DiskMosaic** closes the list and opens that folder in the main view.
 
-The top of the list says how much is safe to clear in total. Suggestions smaller than 100 MB are left out.
+The top of the list says how much is safe to clear in total.
+Suggestions smaller than 100 MB are left out, except the Recycle Bin, temporary files, Temporary Internet Files and error reports, which show from 20 MB because Windows clears them in one click.
+After cleaning up, click **Rescan Drive** to update the sizes.
 DiskMosaic never deletes anything from this list itself.
 
 [Back to Top](#features)

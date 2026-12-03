@@ -53,6 +53,20 @@ pub fn openFolder(gpa: std.mem.Allocator, path: []const u8) OpenError!void {
     return openWithRaylib(gpa, path);
 }
 
+/// Start a program or open a settings page, such as `cleanmgr.exe` or
+/// `ms-settings:storagesense`.
+pub fn launch(gpa: std.mem.Allocator, target: []const u8) OpenError!void {
+    return openFolder(gpa, target);
+}
+
+/// Empty the Recycle Bin on every drive. Windows shows its own "are you
+/// sure" prompt and progress. Returns false if it failed or was cancelled.
+pub fn emptyRecycleBin(owner: ?*anyopaque) bool {
+    if (!is_windows) return false;
+    ensureComOnThisThread();
+    return win32.SHEmptyRecycleBinW(owner, null, 0) >= 0;
+}
+
 /// Open the folder containing `path`, with the item selected where supported.
 pub fn revealInFolder(gpa: std.mem.Allocator, path: []const u8) OpenError!void {
     if (is_windows) {
@@ -205,6 +219,7 @@ const win32 = struct {
     ) callconv(.winapi) ?*anyopaque;
 
     extern "shell32" fn SHFileOperationW(op: *SHFILEOPSTRUCTW) callconv(.winapi) c_int;
+    extern "shell32" fn SHEmptyRecycleBinW(hwnd: ?*anyopaque, root_path: ?[*:0]const u16, flags: u32) callconv(.winapi) i32;
     extern "kernel32" fn GetFileAttributesW(file_name: [*:0]const u16) callconv(.winapi) u32;
     extern "ole32" fn CoInitializeEx(reserved: ?*anyopaque, coinit: u32) callconv(.winapi) i32;
     extern "ole32" fn CoUninitialize() callconv(.winapi) void;

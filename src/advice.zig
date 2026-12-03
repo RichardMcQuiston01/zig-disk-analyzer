@@ -33,6 +33,24 @@ pub const Safety = enum {
     }
 };
 
+/// Something the app can start for the user, shown as a button.
+pub const Action = enum {
+    /// Windows' Disk Cleanup (cleanmgr.exe).
+    disk_cleanup,
+    /// Settings > System > Storage.
+    storage_settings,
+    /// Empty the Recycle Bin on every drive; Windows asks to confirm.
+    empty_recycle_bin,
+
+    pub fn label(self: Action) [:0]const u8 {
+        return switch (self) {
+            .disk_cleanup => "Open Disk Cleanup",
+            .storage_settings => "Open Storage Settings",
+            .empty_recycle_bin => "Empty Recycle Bin",
+        };
+    }
+};
+
 pub const Rule = struct {
     title: [:0]const u8,
     /// One or more path endings, each a list of names, matched against the
@@ -45,6 +63,8 @@ pub const Rule = struct {
     /// A command that does it, for the Copy button; null when it's done by
     /// hand or in Windows Settings.
     command: ?[:0]const u8 = null,
+    /// A Windows tool that does it, for a button.
+    action: ?Action = null,
     /// Combine every match into one suggestion (for folders found in many
     /// places, such as node_modules).
     grouped: bool = false,
@@ -53,6 +73,8 @@ pub const Rule = struct {
 };
 
 pub const default_min_bytes: u64 = 100 * 1024 * 1024;
+/// Lower bar for things Windows' own tools clear in one click.
+const quick_min_bytes: u64 = 20 * 1024 * 1024;
 const gb: u64 = 1024 * 1024 * 1024;
 
 /// Folders this large where nothing has changed in this long are flagged.
@@ -138,9 +160,74 @@ pub const rules = [_]Rule{
     },
     .{
         .title = "Temporary files",
-        .paths = &.{ &.{ "AppData", "Local", "Temp" }, &.{ "Windows", "Temp" } },
+        .paths = &.{&.{ "AppData", "Local", "Temp" }},
         .safety = .safe,
-        .how = "Open Settings > System > Storage > Temporary files, tick Temporary files, and remove them. Files in use are skipped.",
+        .how = "Files apps left behind. In Disk Cleanup, tick Temporary files. Files in use are skipped.",
+        .action = .disk_cleanup,
+        .min_bytes = quick_min_bytes,
+    },
+    .{
+        .title = "Windows temporary files",
+        .paths = &.{&.{ "Windows", "Temp" }},
+        .safety = .safe,
+        .how = "In Disk Cleanup, click Clean up system files, then tick Temporary files.",
+        .action = .disk_cleanup,
+        .min_bytes = quick_min_bytes,
+    },
+    .{
+        .title = "Temporary Internet Files",
+        .paths = &.{
+            &.{ "Microsoft", "Windows", "INetCache" },
+            &.{ "Microsoft", "Windows", "Temporary Internet Files" },
+        },
+        .safety = .safe,
+        .how = "Web pages and images saved by Windows and older browsers. In Disk Cleanup, tick Temporary Internet Files.",
+        .action = .disk_cleanup,
+        .min_bytes = quick_min_bytes,
+    },
+    .{
+        .title = "Browser caches",
+        .paths = &.{
+            // Chrome, Edge, Brave, Opera and other Chromium browsers.
+            &.{ "User Data", "*", "Cache" },
+            &.{ "User Data", "*", "Code Cache" },
+            &.{ "User Data", "*", "GPUCache" },
+            &.{ "User Data", "*", "Service Worker", "CacheStorage" },
+            // Firefox.
+            &.{ "Firefox", "Profiles", "*", "cache2" },
+        },
+        .safety = .safe,
+        .how = "Saved copies of web pages. In each browser, clear browsing data and tick only Cached images and files; sign-ins and history stay. It fills up again as you browse.",
+        .grouped = true,
+    },
+    .{
+        .title = "Thumbnail cache",
+        .paths = &.{&.{ "Microsoft", "Windows", "Explorer" }},
+        .safety = .safe,
+        .how = "Picture previews File Explorer saves. In Disk Cleanup, tick Thumbnails. Explorer remakes them as you browse.",
+        .action = .disk_cleanup,
+    },
+    .{
+        .title = "DirectX shader cache",
+        .paths = &.{&.{ "AppData", "Local", "D3DSCache" }},
+        .safety = .safe,
+        .how = "Compiled graphics for games. In Disk Cleanup, tick DirectX Shader Cache. Games rebuild it, so the first launch may be slower.",
+        .action = .disk_cleanup,
+    },
+    .{
+        .title = "Windows error reports",
+        .paths = &.{&.{ "Microsoft", "Windows", "WER" }},
+        .safety = .safe,
+        .how = "Reports about crashes. In Disk Cleanup, click Clean up system files, then tick the error report items.",
+        .action = .disk_cleanup,
+        .min_bytes = quick_min_bytes,
+    },
+    .{
+        .title = "System crash dumps",
+        .paths = &.{ &.{ "Windows", "Minidump" }, &.{ "Windows", "LiveKernelReports" } },
+        .safety = .safe,
+        .how = "Memory dumps from system crashes. In Disk Cleanup, click Clean up system files, then tick System error memory dump files.",
+        .action = .disk_cleanup,
     },
     .{
         .title = "Crash dumps",
@@ -158,25 +245,30 @@ pub const rules = [_]Rule{
         .title = "Recycle Bin",
         .paths = &.{&.{"$Recycle.Bin"}},
         .safety = .safe,
-        .how = "Right-click the Recycle Bin on the desktop and choose Empty Recycle Bin.",
+        .how = "Files you deleted are still taking space here. Empty it once you're sure you don't need them back; Windows asks to confirm.",
+        .action = .empty_recycle_bin,
+        .min_bytes = quick_min_bytes,
     },
     .{
         .title = "Windows Update downloads",
         .paths = &.{&.{ "Windows", "SoftwareDistribution", "Download" }},
         .safety = .safe,
-        .how = "Search for Disk Cleanup, click Clean up system files, and tick Windows Update Cleanup.",
+        .how = "Updates already installed. In Disk Cleanup, click Clean up system files, then tick Windows Update Cleanup.",
+        .action = .disk_cleanup,
     },
     .{
         .title = "Previous Windows installation",
         .paths = &.{&.{"Windows.old"}},
         .safety = .safe,
-        .how = "Open Settings > System > Storage > Temporary files and tick Previous Windows installation(s). You can't go back to the old version afterwards.",
+        .how = "In Storage settings, open Temporary files and tick Previous Windows installation(s). You can't go back to the old version afterwards.",
+        .action = .storage_settings,
     },
     .{
         .title = "Delivery Optimization files",
         .paths = &.{&.{ "Microsoft", "Windows", "DeliveryOptimization" }},
         .safety = .safe,
-        .how = "Update pieces shared with other PCs. Open Settings > System > Storage > Temporary files and tick Delivery Optimization Files.",
+        .how = "Update pieces shared with other PCs. In Disk Cleanup, tick Delivery Optimization Files.",
+        .action = .disk_cleanup,
     },
     .{
         .title = "VS Code extension downloads",
@@ -556,6 +648,29 @@ test "stale folders: outermost wins, system folders and named matches excluded" 
     try std.testing.expectEqual(&stale_rule, report.findings.items[0].rule);
     try std.testing.expectEqualStrings("OldGames", report.findings.items[0].node.name);
     try std.testing.expectEqualStrings("node_modules folders", report.findings.items[1].rule.title);
+}
+
+test "Windows tool items use a lower size bar, browser caches combine" {
+    var t = TestTree.init();
+    defer t.deinit();
+    const root = try t.dir(null, "C:\\");
+    try t.file(try t.dir(root, "$Recycle.Bin"), "deleted", 30 * mb, recent);
+    const local = try t.dir(try t.dir(try t.dir(try t.dir(root, "Users"), "me"), "AppData"), "Local");
+    const chrome_profile = try t.dir(try t.dir(try t.dir(try t.dir(local, "Google"), "Chrome"), "User Data"), "Default");
+    try t.file(try t.dir(chrome_profile, "Cache"), "c", 60 * mb, recent);
+    const brave_profile = try t.dir(try t.dir(try t.dir(local, "BraveSoftware"), "User Data"), "Profile 1");
+    try t.file(try t.dir(try t.dir(brave_profile, "Service Worker"), "CacheStorage"), "c", 70 * mb, recent);
+    try t.file(try t.dir(try t.dir(try t.dir(local, "Microsoft"), "Windows"), "INetCache"), "i", 25 * mb, recent);
+
+    var report = try analyze(std.testing.allocator, root, now_for_tests);
+    defer report.deinit(std.testing.allocator);
+    const items = report.findings.items;
+    try std.testing.expectEqual(@as(usize, 3), items.len);
+    try std.testing.expectEqualStrings("Browser caches", items[0].rule.title);
+    try std.testing.expectEqual(@as(usize, 2), items[0].count);
+    try std.testing.expectEqualStrings("Recycle Bin", items[1].rule.title);
+    try std.testing.expectEqual(Action.empty_recycle_bin, items[1].rule.action.?);
+    try std.testing.expectEqualStrings("Temporary Internet Files", items[2].rule.title);
 }
 
 test "results put safe first, then by size" {
