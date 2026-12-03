@@ -1,0 +1,176 @@
+//! Toolbar icons as vector shapes.
+//!
+//! Each icon is a short list of strokes in a unit square (0..1 on both axes,
+//! y pointing down). The UI scales them to the button and draws them with
+//! raylib, so they stay sharp at any display scale and need no image files.
+//! Pure data, so the shapes are unit-testable without a window.
+
+const std = @import("std");
+
+pub const Icon = enum {
+    drive,
+    rescan,
+    refresh,
+    export_file,
+    up,
+    settings,
+
+    pub fn shapes(self: Icon) []const Shape {
+        return switch (self) {
+            .drive => &drive_shapes,
+            .rescan => &rescan_shapes,
+            .refresh => &refresh_shapes,
+            .export_file => &export_shapes,
+            .up => &up_shapes,
+            .settings => &settings_shapes,
+        };
+    }
+};
+
+pub const Line = struct { x1: f32, y1: f32, x2: f32, y2: f32 };
+
+/// Part of a circle's outline. Angles are in degrees, 0 pointing right and
+/// growing clockwise on screen, with `start < end`.
+pub const Arc = struct { cx: f32, cy: f32, radius: f32, start: f32, end: f32 };
+
+/// A filled circle.
+pub const Dot = struct { cx: f32, cy: f32, radius: f32 };
+
+/// An arrowhead: two strokes meeting at the tip, which points along
+/// `direction` (degrees, same convention as `Arc`).
+pub const Head = struct { x: f32, y: f32, direction: f32, size: f32 };
+
+pub const Shape = union(enum) {
+    line: Line,
+    arc: Arc,
+    dot: Dot,
+    head: Head,
+};
+
+/// Half the angle between an arrowhead's two strokes.
+pub const head_spread_degrees: f32 = 42;
+
+/// The two strokes of an arrowhead, each running from the tip backwards.
+pub fn headLines(arrow: Head) [2]Line {
+    var lines: [2]Line = undefined;
+    for (&lines, [_]f32{ -head_spread_degrees, head_spread_degrees }) |*stroke, spread| {
+        const angle = std.math.degreesToRadians(arrow.direction + 180 + spread);
+        stroke.* = .{
+            .x1 = arrow.x,
+            .y1 = arrow.y,
+            .x2 = arrow.x + arrow.size * @cos(angle),
+            .y2 = arrow.y + arrow.size * @sin(angle),
+        };
+    }
+    return lines;
+}
+
+fn line(x1: f32, y1: f32, x2: f32, y2: f32) Shape {
+    return .{ .line = .{ .x1 = x1, .y1 = y1, .x2 = x2, .y2 = y2 } };
+}
+
+fn arc(cx: f32, cy: f32, radius: f32, start: f32, end: f32) Shape {
+    return .{ .arc = .{ .cx = cx, .cy = cy, .radius = radius, .start = start, .end = end } };
+}
+
+fn dot(cx: f32, cy: f32, radius: f32) Shape {
+    return .{ .dot = .{ .cx = cx, .cy = cy, .radius = radius } };
+}
+
+fn head(x: f32, y: f32, direction: f32, size: f32) Shape {
+    return .{ .head = .{ .x = x, .y = y, .direction = direction, .size = size } };
+}
+
+/// An arrowhead at the clockwise end of an arc. It points along the circle,
+/// turned a little inward so it looks like it follows the curve.
+fn arcHead(comptime a: Arc, size: f32) Shape {
+    const radians = std.math.degreesToRadians(a.end);
+    return head(a.cx + a.radius * @cos(radians), a.cy + a.radius * @sin(radians), a.end + 90 + 18, size);
+}
+
+// A disk drive: a flat box with an activity light.
+const drive_shapes = [_]Shape{
+    line(0.08, 0.30, 0.92, 0.30),
+    line(0.92, 0.30, 0.92, 0.72),
+    line(0.92, 0.72, 0.08, 0.72),
+    line(0.08, 0.72, 0.08, 0.30),
+    line(0.22, 0.51, 0.52, 0.51),
+    dot(0.74, 0.51, 0.07),
+};
+
+// Two arrows chasing each other round a circle: scan everything again.
+const rescan_top = Arc{ .cx = 0.5, .cy = 0.5, .radius = 0.36, .start = 195, .end = 330 };
+const rescan_bottom = Arc{ .cx = 0.5, .cy = 0.5, .radius = 0.36, .start = 15, .end = 150 };
+const rescan_shapes = [_]Shape{
+    .{ .arc = rescan_top },
+    arcHead(rescan_top, 0.24),
+    .{ .arc = rescan_bottom },
+    arcHead(rescan_bottom, 0.24),
+};
+
+// One arrow most of the way round a circle: reload this folder.
+const refresh_arc = Arc{ .cx = 0.5, .cy = 0.54, .radius = 0.33, .start = 30, .end = 300 };
+const refresh_shapes = [_]Shape{
+    .{ .arc = refresh_arc },
+    arcHead(refresh_arc, 0.22),
+};
+
+// An arrow dropping into a tray: save to a file.
+const export_shapes = [_]Shape{
+    line(0.12, 0.62, 0.12, 0.88),
+    line(0.12, 0.88, 0.88, 0.88),
+    line(0.88, 0.88, 0.88, 0.62),
+    line(0.5, 0.08, 0.5, 0.64),
+    head(0.5, 0.66, 90, 0.28),
+};
+
+// An arrow leaving a folder level: go to the parent folder.
+const up_shapes = [_]Shape{
+    line(0.5, 0.90, 0.5, 0.14),
+    head(0.5, 0.10, 270, 0.40),
+};
+
+// Three sliders.
+const settings_shapes = [_]Shape{
+    line(0.08, 0.22, 0.92, 0.22),
+    dot(0.66, 0.22, 0.11),
+    line(0.08, 0.50, 0.92, 0.50),
+    dot(0.32, 0.50, 0.11),
+    line(0.08, 0.78, 0.92, 0.78),
+    dot(0.60, 0.78, 0.11),
+};
+
+fn inUnitSquare(x: f32, y: f32) bool {
+    return x >= 0 and x <= 1 and y >= 0 and y <= 1;
+}
+
+test "every icon has shapes that stay inside the unit square" {
+    for (std.enums.values(Icon)) |icon| {
+        const list = icon.shapes();
+        try std.testing.expect(list.len > 0);
+        for (list) |shape| {
+            switch (shape) {
+                .line => |l| try std.testing.expect(inUnitSquare(l.x1, l.y1) and inUnitSquare(l.x2, l.y2)),
+                .arc => |a| {
+                    try std.testing.expect(a.start < a.end);
+                    try std.testing.expect(inUnitSquare(a.cx - a.radius, a.cy - a.radius));
+                    try std.testing.expect(inUnitSquare(a.cx + a.radius, a.cy + a.radius));
+                },
+                .dot => |d| {
+                    try std.testing.expect(inUnitSquare(d.cx - d.radius, d.cy - d.radius));
+                    try std.testing.expect(inUnitSquare(d.cx + d.radius, d.cy + d.radius));
+                },
+                .head => |h| for (headLines(h)) |l| {
+                    try std.testing.expect(inUnitSquare(l.x1, l.y1) and inUnitSquare(l.x2, l.y2));
+                },
+            }
+        }
+    }
+}
+
+test "an arrowhead's strokes trail behind the tip" {
+    // Pointing down: both strokes go up from the tip, one to each side.
+    const lines = headLines(.{ .x = 0.5, .y = 0.5, .direction = 90, .size = 0.2 });
+    try std.testing.expect(lines[0].y2 < 0.5 and lines[1].y2 < 0.5);
+    try std.testing.expect((lines[0].x2 - 0.5) * (lines[1].x2 - 0.5) < 0);
+}

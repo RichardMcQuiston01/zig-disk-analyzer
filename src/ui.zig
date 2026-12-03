@@ -21,6 +21,7 @@ const typography = @import("typography.zig");
 const shell = @import("shell.zig");
 const exporter = @import("export.zig");
 const layout = @import("layout.zig");
+const icons = @import("icons.zig");
 
 const Node = model.Node;
 const Rect = treemap.Rect;
@@ -29,6 +30,8 @@ const Settings = settings_mod.Settings;
 const FontChoice = settings_mod.FontChoice;
 const SizeChoice = settings_mod.SizeChoice;
 const MinSizeChoice = settings_mod.MinSizeChoice;
+const ButtonChoice = settings_mod.ButtonChoice;
+const Icon = icons.Icon;
 const Typography = typography.Typography;
 
 // --- theme -------------------------------------------------------------------
@@ -179,6 +182,8 @@ pub const App = struct {
     settings: Settings,
     typo: Typography,
     settings_open: bool = false,
+    /// The icon button under the mouse this frame, if its name should pop up.
+    button_tip: ?ButtonTip = null,
 
     scan: ?*scanner.Scan = null,
     mode: Mode = .picker,
@@ -424,12 +429,14 @@ pub const App = struct {
         const top_at_start = self.overlay();
 
         input_enabled = top_at_start == .none;
+        self.button_tip = null;
         switch (self.mode) {
             .picker => self.drawPicker(),
             .browsing => self.drawBrowser(),
         }
 
         self.drawFooter();
+        self.drawButtonTip();
 
         const top_now = self.overlay();
         input_enabled = top_now == top_at_start;
@@ -528,7 +535,7 @@ pub const App = struct {
         self.typo.draw("Choose a drive or volume to scan", margin, self.s(36) + self.typo.pxF(text_title) + self.s(10), text_subtitle, col_text_dim);
 
         var right = sw - margin;
-        if (self.button(&right, self.s(36), "Settings")) self.settings_open = true;
+        if (self.toolButton(&right, self.s(36), .settings, "Settings", "Settings")) self.settings_open = true;
 
         // Cards grow when there are only a few drives and shrink when there
         // are many, so they use the window instead of sitting in a corner.
@@ -611,12 +618,12 @@ pub const App = struct {
         const btn_h = self.typo.pxF(text_body) + self.s(16);
         const btn_y = (top_bar_h - btn_h) / 2;
         var x = sw - self.s(base_pad);
-        const change = self.button(&x, btn_y, "Change Drive");
-        const rescan = self.button(&x, btn_y, "Rescan");
-        const refresh = self.button(&x, btn_y, "Refresh") or (input_enabled and rl.keyPressed(rl.key_f5));
-        const export_clicked = self.button(&x, btn_y, "Export");
-        const up = self.button(&x, btn_y, "Up");
-        const open_settings = self.button(&x, btn_y, "Settings");
+        const change = self.toolButton(&x, btn_y, .drive, "Change Drive", "Change Drive");
+        const rescan = self.toolButton(&x, btn_y, .rescan, "Rescan", "Rescan the whole drive");
+        const refresh = self.toolButton(&x, btn_y, .refresh, "Refresh", "Refresh this folder (F5)") or (input_enabled and rl.keyPressed(rl.key_f5));
+        const export_clicked = self.toolButton(&x, btn_y, .export_file, "Export", "Export this folder to a file");
+        const up = self.toolButton(&x, btn_y, .up, "Up", "Up to the parent folder");
+        const open_settings = self.toolButton(&x, btn_y, .settings, "Settings", "Settings");
 
         if (open_settings) self.settings_open = true;
         if (change) {
@@ -665,6 +672,81 @@ pub const App = struct {
         }
         self.typo.drawCentered(label, r.x + self.s(12), r.y, r.height, text_body, col_text);
         return hovered and clicked();
+    }
+
+    const ButtonTip = struct { text: [*:0]const u8, anchor: rl.Rectangle };
+
+    /// A toolbar button, right-anchored like `button`. Shows an icon, the
+    /// label, or both, as chosen in Settings. With the icon alone, `tip`
+    /// pops up under the button while the mouse is on it.
+    fn toolButton(self: *App, right: *f32, y: f32, icon: Icon, label: [*:0]const u8, tip: [*:0]const u8) bool {
+        const choice = self.settings.buttons;
+        const h = self.typo.pxF(text_body) + self.s(16);
+        const icon_size = @round(self.typo.pxF(text_body) + self.s(2));
+        const pad = if (choice.showsText()) self.s(12) else (h - icon_size) / 2;
+        const gap = self.s(8);
+
+        var w = pad * 2;
+        if (choice.showsIcon()) w += icon_size;
+        if (choice.showsText()) w += self.typo.measure(label, text_body);
+        if (choice == .both) w += gap;
+
+        const r = rl.Rectangle{ .x = right.* - w, .y = y, .width = w, .height = h };
+        right.* = r.x - self.s(8);
+
+        const hovered = hovering(r);
+        rl.drawRectangleRounded(r, 0.25, 6, if (hovered) col_panel_alt else col_bar);
+        rl.drawRectangleLines(r, 1, if (hovered) col_accent else col_border);
+
+        var x = r.x + pad;
+        if (choice.showsIcon()) {
+            self.drawIcon(icon, x, @round(r.y + (h - icon_size) / 2), icon_size, col_text);
+            x += icon_size + gap;
+        }
+        if (choice.showsText()) self.typo.drawCentered(label, x, r.y, r.height, text_body, col_text);
+
+        if (hovered and choice == .icon) self.button_tip = .{ .text = tip, .anchor = r };
+        return hovered and clicked();
+    }
+
+    /// Draw `icon` in a `size` pixel square whose top-left corner is (x, y).
+    fn drawIcon(self: *App, icon: Icon, x: f32, y: f32, size: f32, color: rl.Color) void {
+        const thick = @max(1.5, @round(self.s(2)));
+        for (icon.shapes()) |shape| {
+            switch (shape) {
+                .line => |l| drawIconLine(l, x, y, size, thick, color),
+                .head => |h| for (icons.headLines(h)) |l| drawIconLine(l, x, y, size, thick, color),
+                .dot => |d| rl.drawCircle(.{ .x = x + d.cx * size, .y = y + d.cy * size }, d.radius * size, color),
+                .arc => |a| rl.drawArc(.{ .x = x + a.cx * size, .y = y + a.cy * size }, a.radius * size, a.start, a.end, thick, color),
+            }
+        }
+    }
+
+    fn drawIconLine(l: icons.Line, x: f32, y: f32, size: f32, thick: f32, color: rl.Color) void {
+        rl.drawLine(
+            .{ .x = x + l.x1 * size, .y = y + l.y1 * size },
+            .{ .x = x + l.x2 * size, .y = y + l.y2 * size },
+            thick,
+            color,
+        );
+    }
+
+    /// The name of the icon button under the mouse, in a small box below it.
+    /// Drawn after everything else in the main view so nothing covers it.
+    fn drawButtonTip(self: *App) void {
+        const tip = self.button_tip orelse return;
+        const sw: f32 = @floatFromInt(rl.screenWidth());
+        const pad_x = self.s(10);
+        const pad_y = self.s(6);
+        const w = self.typo.measure(tip.text, text_status) + pad_x * 2;
+        const h = self.typo.pxF(text_status) + pad_y * 2;
+        // Centered under the button, kept inside the window.
+        var x = tip.anchor.x + (tip.anchor.width - w) / 2;
+        x = @max(self.s(4), @min(x, sw - w - self.s(4)));
+        const r = rl.Rectangle{ .x = @round(x), .y = @round(tip.anchor.y + tip.anchor.height + self.s(6)), .width = w, .height = h };
+        rl.drawRectangleRec(r, col_tooltip);
+        rl.drawRectangleLines(r, 1, col_border);
+        self.typo.drawCentered(tip.text, r.x + pad_x, r.y, r.height, text_status, col_text);
     }
 
     fn drawBreadcrumb(self: *App, left: f32, right_limit: f32) void {
@@ -1277,7 +1359,7 @@ pub const App = struct {
         rl.drawRectangle(0, 0, @intFromFloat(sw), @intFromFloat(sh), col_overlay);
 
         const pad = self.s(20);
-        const section_gap = self.s(18);
+        var section_gap = self.s(18);
         const label_gap = self.s(8);
         const seg_h = self.typo.pxF(text_body) + self.s(16);
         const preview_h = self.typo.pxF(text_body) + self.s(20);
@@ -1285,8 +1367,16 @@ pub const App = struct {
         const about_h = self.typo.pxF(text_body) + self.s(6);
 
         const panel_w = @min(sw - self.s(40), self.s(560));
+        // In a short window, squeeze the gaps between sections so the Done
+        // button stays on screen.
+        const section_gaps = 7;
+        const fixed_h = pad * 2 + self.typo.pxF(text_heading) +
+            (self.typo.pxF(text_status) + label_gap + seg_h) * 4 +
+            self.typo.pxF(text_status) + label_gap + preview_h +
+            self.typo.pxF(text_status) + label_gap + about_h + done_h;
+        section_gap = @max(self.s(6), @min(section_gap, (sh - self.s(20) - fixed_h) / section_gaps));
         const panel_h = pad + self.typo.pxF(text_heading) + section_gap +
-            (self.typo.pxF(text_status) + label_gap + seg_h + section_gap) * 3 +
+            (self.typo.pxF(text_status) + label_gap + seg_h + section_gap) * 4 +
             self.typo.pxF(text_status) + label_gap + preview_h + section_gap +
             self.typo.pxF(text_status) + label_gap + about_h + section_gap + done_h + pad;
         const panel = rl.Rectangle{
@@ -1341,6 +1431,17 @@ pub const App = struct {
         if (self.segmented(x, y, content_w, seg_h, &min_labels, @intFromEnum(self.settings.min_size))) |index| {
             var next = self.settings;
             next.min_size = @enumFromInt(index);
+            self.applySettings(next);
+        }
+        y += seg_h + section_gap;
+
+        // What the toolbar buttons show.
+        self.typo.draw("Button type", x, y, text_status, col_text_dim);
+        y += self.typo.pxF(text_status) + label_gap;
+        const button_labels = [_][:0]const u8{ ButtonChoice.icon.label(), ButtonChoice.text.label(), ButtonChoice.both.label() };
+        if (self.segmented(x, y, content_w, seg_h, &button_labels, @intFromEnum(self.settings.buttons))) |index| {
+            var next = self.settings;
+            next.buttons = @enumFromInt(index);
             self.applySettings(next);
         }
         y += seg_h + section_gap;

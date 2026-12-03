@@ -55,6 +55,8 @@ For Linux steps and build options, see [Getting Started](./GETTING_STARTED.md).
 2. Click a drive.
 3. Watch the list and the treemap fill in. Click any folder to look inside it.
 
+The buttons along the top show icons. Rest the mouse on one to see its name.
+
 | Action | How |
 |---|---|
 | Open a folder | Click its row in the list, or its tile in the treemap |
@@ -63,6 +65,7 @@ For Linux steps and build options, see [Getting Started](./GETTING_STARTED.md).
 | Open, show, or delete an item | Right-click its row or tile |
 | Change the font or text size | Click **Settings** |
 | Hide small files | Click **Settings**, then pick a size under **Hide files smaller than** |
+| Show names on the buttons | Click **Settings**, then pick **Text Only** or **Both** under **Button type** |
 | Get advice on what to clean up | Open the folder, click **Export**, and give the file to an AI assistant |
 | Scan only the open folder again | Click **Refresh**, or press F5 |
 | Scan the whole drive again | Click **Rescan** |

@@ -102,6 +102,8 @@ extern fn DrawRectangleRec(rec: Rectangle, color: Color) void;
 extern fn DrawRectangleLinesEx(rec: Rectangle, thick: f32, color: Color) void;
 extern fn DrawRectangleRounded(rec: Rectangle, roundness: f32, segments: c_int, color: Color) void;
 extern fn DrawLineEx(start: Vector2, end: Vector2, thick: f32, color: Color) void;
+extern fn DrawCircleV(center: Vector2, radius: f32, color: Color) void;
+extern fn DrawRing(center: Vector2, inner_radius: f32, outer_radius: f32, start_angle: f32, end_angle: f32, segments: c_int, color: Color) void;
 
 extern fn GetFontDefault() Font;
 extern fn LoadFontEx(file_name: [*:0]const u8, font_size: c_int, codepoints: ?[*]c_int, codepoint_count: c_int) Font;
@@ -213,6 +215,14 @@ pub fn drawRectangleRounded(rec: Rectangle, roundness: f32, segments: i32, color
 }
 pub fn drawLine(start: Vector2, end: Vector2, thick: f32, color: Color) void {
     DrawLineEx(start, end, thick, color);
+}
+pub fn drawCircle(center: Vector2, radius: f32, color: Color) void {
+    DrawCircleV(center, radius, color);
+}
+/// Part of a circle's outline, `thick` pixels wide. Angles are in degrees,
+/// 0 pointing right and growing clockwise on screen.
+pub fn drawArc(center: Vector2, radius: f32, start_angle: f32, end_angle: f32, thick: f32, color: Color) void {
+    DrawRing(center, radius - thick / 2, radius + thick / 2, start_angle, end_angle, 32, color);
 }
 
 pub fn fontDefault() Font {
