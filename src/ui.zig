@@ -89,6 +89,11 @@ const list_width_max: f32 = 560;
 const live_refresh_interval: f64 = 0.25;
 
 const base_footer_h: f32 = 30;
+/// The banner starts this tall, with larger text, so it is noticed; then it
+/// settles to `base_footer_h`.
+const base_footer_tall_h: f32 = 68;
+const footer_hold_seconds: f64 = 6;
+const footer_shrink_seconds: f64 = 0.9;
 const support_text = "Buy Me a Coffee at my Ko-Fi shop:";
 const support_url = "https://ko-fi.com/mcqforyoudesign";
 
@@ -438,9 +443,16 @@ pub const App = struct {
         rl.endDrawing();
     }
 
-    /// Height of the support banner along the bottom of the window.
+    /// 1 while the banner is fully tall just after launch, easing to 0.
+    fn footerExpansion() f32 {
+        return layout.bannerExpansion(rl.time(), footer_hold_seconds, footer_shrink_seconds);
+    }
+
+    /// Height of the support banner along the bottom of the window. The
+    /// screens above it use this too, so they resize as it settles.
     fn footerHeight(self: *const App) f32 {
-        return self.s(base_footer_h);
+        const extra = (base_footer_tall_h - base_footer_h) * footerExpansion();
+        return @round(self.s(base_footer_h + extra));
     }
 
     /// The support banner: a line of text and a link that opens in the
@@ -455,24 +467,29 @@ pub const App = struct {
         rl.drawRectangle(0, @intFromFloat(top), @intFromFloat(sw), @intFromFloat(@ceil(h)), col_panel);
         rl.drawLine(.{ .x = 0, .y = top }, .{ .x = sw, .y = top }, 1, col_border);
 
-        const gap = self.s(8);
-        const text_w = self.typo.measure(support_text, text_status);
-        const url_w = self.typo.measure(support_url, text_status);
+        // Two text sizes only, swapped halfway through the shrink. Sliding
+        // the size smoothly would rasterize the font at every step.
+        const expanded = footerExpansion() > 0.5;
+        const size: f32 = if (expanded) text_heading else text_status;
+
+        const gap = self.s(if (expanded) 12 else 8);
+        const text_w = self.typo.measure(support_text, size);
+        const url_w = self.typo.measure(support_url, size);
         // In a very narrow window, drop the sentence and keep the link.
         const show_text = text_w + gap + url_w <= sw - self.s(base_pad) * 2;
         const total_w = if (show_text) text_w + gap + url_w else url_w;
         var x = @round((sw - total_w) / 2);
 
         if (show_text) {
-            self.typo.drawCentered(support_text, x, top, h, text_status, col_text_dim);
+            self.typo.drawCentered(support_text, x, top, h, size, if (expanded) col_text else col_text_dim);
             x += text_w + gap;
         }
 
         const link = rl.Rectangle{ .x = x - self.s(4), .y = top, .width = url_w + self.s(8), .height = h };
         const hovered = hovering(link);
-        self.typo.drawCentered(support_url, x, top, h, text_status, if (hovered) col_text else col_accent);
+        self.typo.drawCentered(support_url, x, top, h, size, if (hovered) col_text else col_accent);
         if (hovered) {
-            const underline_y = @round(top + (h + self.typo.pxF(text_status)) / 2 + self.s(1));
+            const underline_y = @round(top + (h + self.typo.pxF(size)) / 2 + self.s(1));
             rl.drawLine(.{ .x = x, .y = underline_y }, .{ .x = x + url_w, .y = underline_y }, 1, col_text);
             if (clicked()) rl.openUrl(support_url);
         }

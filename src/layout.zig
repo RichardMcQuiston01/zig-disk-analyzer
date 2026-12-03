@@ -43,6 +43,36 @@ fn colsThatFit(count: usize, avail_w: f32, card_w: f32, gap: f32) usize {
     return @max(1, @min(fit, @max(count, 1)));
 }
 
+/// How expanded the support banner is, from 1 (fully tall) to 0 (resting
+/// height), `seconds` after the app started. It stays tall for `hold`
+/// seconds so the message is noticed, then eases down over `shrink` seconds
+/// and stays down.
+pub fn bannerExpansion(seconds: f64, hold: f64, shrink: f64) f32 {
+    if (!(seconds > hold)) return 1; // also catches NaN
+    if (shrink <= 0 or seconds >= hold + shrink) return 0;
+    const t: f32 = @floatCast((seconds - hold) / shrink);
+    // Smoothstep: starts and ends gently instead of at a constant speed.
+    const eased = t * t * (3 - 2 * t);
+    return 1 - eased;
+}
+
+test "the banner stays tall, eases down, then stays small" {
+    try std.testing.expectEqual(@as(f32, 1), bannerExpansion(0, 6, 1));
+    try std.testing.expectEqual(@as(f32, 1), bannerExpansion(6, 6, 1));
+    try std.testing.expectApproxEqAbs(@as(f32, 0.5), bannerExpansion(6.5, 6, 1), 0.001);
+    try std.testing.expectEqual(@as(f32, 0), bannerExpansion(7, 6, 1));
+    try std.testing.expectEqual(@as(f32, 0), bannerExpansion(3600, 6, 1));
+    // It only ever shrinks.
+    var previous: f32 = 1;
+    var s: f64 = 5.5;
+    while (s < 7.5) : (s += 0.05) {
+        const now = bannerExpansion(s, 6, 1);
+        try std.testing.expect(now <= previous);
+        previous = now;
+    }
+    try std.testing.expectEqual(@as(f32, 0), bannerExpansion(10, 6, 0));
+}
+
 test "a few cards grow to use a wide window" {
     // 3 drives in the default 1200 px window: bigger than the base size.
     const grid = cardGrid(3, 1140, 580, 260, 64, 16);
