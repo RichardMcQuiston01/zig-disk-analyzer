@@ -55,20 +55,16 @@ To build from source on Windows, Linux or macOS, and for a short guide to using 
 
 ## Features
 
-- Results appear while the scan runs, so you do not have to wait for it to finish.
-- A list view and a treemap view show the same folder side by side.
-- A right-click menu can open a folder, show a file in its folder, or move an item to the Recycle Bin.
-- Settings let you pick a font (Arial, Times New Roman, or Courier) and a text size.
-- Names with accented, Greek, or Cyrillic letters show correctly.
+DiskMosaic shows a drive as a sorted list and a treemap, filled in live while it scans. It can also suggest what is safe to clean up, move items to the Recycle Bin, and export a folder for an AI assistant to review.
 
-See [Features](./FEATURES.md) for how each part works.
+See [Features](./FEATURES.md) for the full list and how each part works.
 
 [Back to Top](#table-of-contents)
 
 ## More Information
 
 - [Getting Started](./GETTING_STARTED.md): building on Windows, Linux and macOS, build options, using the app, and tests.
-- [Features](./FEATURES.md): the views, live scanning, the right-click menu, and how sizes are counted.
+- [Features](./FEATURES.md): the views, live scanning, the right-click menu, cleanup suggestions, export, and how sizes are counted.
 - [Configuration](./CONFIGURATION.md): the settings and the settings file.
 - [Tech Stack](./TECH_STACK.md): the tools, the project layout, and design notes.
 - [Troubleshooting](./TROUBLESHOOTING.md): fixes for common problems.
