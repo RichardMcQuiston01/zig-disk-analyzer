@@ -96,6 +96,9 @@ const footer_hold_seconds: f64 = 6;
 const footer_shrink_seconds: f64 = 0.9;
 const support_text = "Buy Me a Coffee at my Ko-Fi shop:";
 const support_url = "https://ko-fi.com/mcqforyoudesign";
+const about_text = "Developed by Richard McQuiston using Zig. Available on";
+const about_link_label = "GitHub";
+const repo_url = "https://github.com/RichardMcQuiston01/zig-disk-analyzer";
 
 /// Sample text for the settings preview (includes accented and non-Latin
 /// letters, which only render with a TTF font).
@@ -1279,11 +1282,13 @@ pub const App = struct {
         const seg_h = self.typo.pxF(text_body) + self.s(16);
         const preview_h = self.typo.pxF(text_body) + self.s(20);
         const done_h = seg_h;
+        const about_h = self.typo.pxF(text_body) + self.s(6);
 
         const panel_w = @min(sw - self.s(40), self.s(560));
         const panel_h = pad + self.typo.pxF(text_heading) + section_gap +
             (self.typo.pxF(text_status) + label_gap + seg_h + section_gap) * 3 +
-            self.typo.pxF(text_status) + label_gap + preview_h + section_gap + done_h + pad;
+            self.typo.pxF(text_status) + label_gap + preview_h + section_gap +
+            self.typo.pxF(text_status) + label_gap + about_h + section_gap + done_h + pad;
         const panel = rl.Rectangle{
             .x = @round((sw - panel_w) / 2),
             .y = @round(@max(self.s(10), (sh - panel_h) / 2)),
@@ -1350,6 +1355,24 @@ pub const App = struct {
         const preview = self.typo.fit(&preview_buf, preview_text, content_w - self.s(20), text_body);
         self.typo.drawCentered(preview, x + self.s(10), y, preview_h, text_body, col_text);
         y += preview_h + section_gap;
+
+        // About: who made it, and a link to the source that opens in the browser.
+        self.typo.draw("About", x, y, text_status, col_text_dim);
+        y += self.typo.pxF(text_status) + label_gap;
+        const about_gap = self.typo.measure(" ", text_body);
+        const link_w = self.typo.measure(about_link_label, text_body);
+        var about_buf: [128]u8 = undefined;
+        const about = self.typo.fit(&about_buf, about_text, content_w - about_gap - link_w, text_body);
+        self.typo.drawCentered(about, x, y, about_h, text_body, col_text);
+        const link_x = x + self.typo.measure(about, text_body) + about_gap;
+        const link = rl.Rectangle{ .x = link_x - self.s(3), .y = y, .width = link_w + self.s(6), .height = about_h };
+        const link_hovered = hovering(link);
+        self.typo.drawCentered(about_link_label, link_x, y, about_h, text_body, if (link_hovered) col_text else col_accent);
+        // Always underlined, so it reads as a link inside a sentence.
+        const underline_y = @round(y + (about_h + self.typo.pxF(text_body)) / 2 + self.s(1));
+        rl.drawLine(.{ .x = link_x, .y = underline_y }, .{ .x = link_x + link_w, .y = underline_y }, 1, if (link_hovered) col_text else col_accent);
+        if (link_hovered and clicked()) rl.openUrl(repo_url);
+        y += about_h + section_gap;
 
         if (!self.typo.usingTtf()) {
             self.typo.draw("Font file not found - using the built-in font", x, y + (done_h - self.typo.pxF(text_small)) / 2, text_small, col_text_dim);
