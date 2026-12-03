@@ -1,5 +1,7 @@
 # DiskMosaic
 
+<img src="./assets/diskmosaic.png" alt="DiskMosaic icon" width="96">
+
 - Author: [Richard McQuiston](mailto:richard.mcquiston@gmail.com)
 - Website: https://richardmcquiston.com/
 

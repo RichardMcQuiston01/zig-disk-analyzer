@@ -41,6 +41,12 @@ pub fn build(b: *std.Build) void {
     });
     linkRaylib(exe.root_module, target, raylib_dirs);
 
+    // The app icon, for the .exe in File Explorer and for the window's title
+    // bar and taskbar button. Other systems take their icon from elsewhere.
+    if (target.result.os.tag == .windows) {
+        exe.root_module.addWin32ResourceFile(.{ .file = b.path("assets/diskmosaic.rc") });
+    }
+
     // Release builds on Windows are pure GUI apps (no console window behind
     // them). Debug keeps the console so panics and logs stay visible.
     // Compared case-insensitively: 0.16 spells the tag `.Debug`, 0.17 `.debug`.
