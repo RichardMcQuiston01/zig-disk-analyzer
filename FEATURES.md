@@ -2,7 +2,7 @@
 
 [Back to README](./README.md)
 
-| [Two Views](#two-views) | [Live Scanning](#live-scanning) | [Moving Around](#moving-around) | [Right-Click Menu](#right-click-menu) | [Deleting Items](#deleting-items) | [Exporting for an AI Assistant](#exporting-for-an-ai-assistant) | [How Sizes Are Counted](#how-sizes-are-counted) | [Drives](#drives) |
+| [Two Views](#two-views) | [Live Scanning](#live-scanning) | [Moving Around](#moving-around) | [Right-Click Menu](#right-click-menu) | [Deleting Items](#deleting-items) | [Cleanup Suggestions](#cleanup-suggestions) | [Exporting for an AI Assistant](#exporting-for-an-ai-assistant) | [How Sizes Are Counted](#how-sizes-are-counted) | [Drives](#drives) |
 
 ## Two Views
 
@@ -92,6 +92,28 @@ The `$Recycle.Bin` folder in the views does not grow until you rescan.
 If only part of a folder could be moved, the app says so and asks you to rescan.
 This can happen when files are in use or protected by Windows.
 The app does not guess the new sizes.
+
+[Back to Top](#features)
+
+## Cleanup Suggestions
+
+Click **Analyze** in the top bar after a scan finishes.
+DiskMosaic checks the whole scan against a list of folders it knows about, with no AI and nothing sent anywhere, and lists what it finds, largest first within each group:
+
+| Label | Meaning | Examples |
+|---|---|---|
+| **Safe to clear** | Caches and temporary files. Programs download or rebuild them when needed. | npm, Yarn, pnpm, Bun, pip, uv, NuGet, Go and Gradle caches; Temp folders; crash dumps; the Recycle Bin; Windows Update downloads; `Windows.old` |
+| **Review first** | May hold something you want. | Linux (WSL) disks, Docker's disk, old Node versions under nvm, `node_modules` folders (combined into one line), Downloads, and folders of 1 GB or more where no file has changed in two years |
+| **Leave alone** | Windows needs these. They are listed so they aren't deleted by hand. | `Windows\Installer`, `Windows\WinSxS` |
+
+Each suggestion shows its size, where it is, and what to do. The buttons on it:
+
+- **Copy Command** copies the command that clears it, such as `npm cache clean --force`, to paste into a terminal.
+- **Open Folder** opens it in File Explorer.
+- **Show in DiskMosaic** closes the list and opens that folder in the main view.
+
+The top of the list says how much is safe to clear in total. Suggestions smaller than 100 MB are left out.
+DiskMosaic never deletes anything from this list itself.
 
 [Back to Top](#features)
 

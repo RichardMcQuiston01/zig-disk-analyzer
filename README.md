@@ -66,7 +66,8 @@ The buttons along the top show icons. Rest the mouse on one to see its name.
 | Change the font or text size | Click **Settings** |
 | Hide small files | Click **Settings**, then pick a size under **Hide files smaller than** |
 | Show names on the buttons | Click **Settings**, then pick **Text Only** or **Both** under **Button type** |
-| Get advice on what to clean up | Open the folder, click **Export**, and give the file to an AI assistant |
+| See what is safe to clean up | Click **Analyze** |
+| Get advice from an AI assistant | Open the folder, click **Export**, and give the file to the assistant |
 | Scan only the open folder again | Click **Rescan Folder**, or press F5 |
 | Scan the whole drive again | Click **Rescan Drive** |
 | Pick another drive | Click **Change Drive** |

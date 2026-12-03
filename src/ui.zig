@@ -22,6 +22,7 @@ const shell = @import("shell.zig");
 const exporter = @import("export.zig");
 const layout = @import("layout.zig");
 const icons = @import("icons.zig");
+const advice = @import("advice.zig");
 
 const Node = model.Node;
 const Rect = treemap.Rect;
@@ -51,6 +52,7 @@ const col_danger = rl.rgb(214, 69, 69);
 const col_danger_hover = rl.rgb(232, 92, 92);
 const col_error_text = rl.rgb(255, 135, 135);
 const col_success_text = rl.rgb(129, 199, 132);
+const col_warning_text = rl.rgb(255, 202, 92);
 
 /// Directory tile colors. A tile's color comes from a hash of its name, so it
 /// keeps its color while sizes (and therefore sort order) change mid-scan.
@@ -129,7 +131,7 @@ fn rightClicked() bool {
 const Mode = enum { picker, browsing };
 
 /// Which (if any) layer is on top of the main screen and owns input.
-const Overlay = enum { none, menu, confirm, deleting, settings };
+const Overlay = enum { none, menu, confirm, deleting, settings, analysis };
 
 /// The right-click menu: what was clicked and where to draw the menu.
 const MenuState = struct {
@@ -210,6 +212,8 @@ pub const App = struct {
     list_scroll: f32 = 0,
 
     menu: ?MenuState = null,
+    /// Cleanup suggestions, while their dialog is open.
+    analysis: ?AnalysisState = null,
     confirm: ?ConfirmState = null,
     delete_job: ?*DeleteJob = null,
     notice: ?Notice = null,
@@ -241,6 +245,7 @@ pub const App = struct {
             self.delete_job = null;
         }
         self.closeConfirm();
+        self.closeAnalysis();
         if (self.scan) |active| active.deinit();
         self.typo.deinit();
         self.nav.deinit(self.gpa);
@@ -446,6 +451,7 @@ pub const App = struct {
             .confirm => self.drawConfirm(),
             .deleting => self.drawDeleting(),
             .settings => self.drawSettings(),
+            .analysis => self.drawAnalysis(),
         }
         input_enabled = true;
 
@@ -509,6 +515,7 @@ pub const App = struct {
         if (self.delete_job != null) return .deleting;
         if (self.confirm != null) return .confirm;
         if (self.settings_open) return .settings;
+        if (self.analysis != null) return .analysis;
         if (self.menu != null) return .menu;
         return .none;
     }
@@ -621,6 +628,7 @@ pub const App = struct {
         const change = self.toolButton(&x, btn_y, .drive, "Change Drive", "Change Drive");
         const rescan = self.toolButton(&x, btn_y, .rescan, "Rescan Drive", "Rescan Drive");
         const refresh = self.toolButton(&x, btn_y, .refresh, "Rescan Folder", "Rescan Folder (F5)") or (input_enabled and rl.keyPressed(rl.key_f5));
+        const analyze_clicked = self.toolButton(&x, btn_y, .analyze, "Analyze", "Analyze Drive");
         const export_clicked = self.toolButton(&x, btn_y, .export_file, "Export", "Export Folder");
         const up = self.toolButton(&x, btn_y, .up, "Up", "Go Up");
         const open_settings = self.toolButton(&x, btn_y, .settings, "Settings", "Settings");
@@ -639,6 +647,8 @@ pub const App = struct {
         }
         if (refresh) {
             self.refreshFolder();
+        } else if (analyze_clicked) {
+            self.openAnalysis();
         } else if (export_clicked) {
             self.exportFolder();
         } else if (up) {
@@ -1371,6 +1381,288 @@ pub const App = struct {
         if (has_detail) {
             self.typo.draw(detail, tx, r.y + pad + self.typo.pxF(text_body) + self.s(5), text_status, rl.fade(col_text_dim, alpha));
         }
+    }
+
+    // --- cleanup suggestions ---------------------------------------------------
+
+    const AnalysisState = struct {
+        report: advice.Report,
+        scroll: f32 = 0,
+    };
+
+    /// Check the whole scan against the cleanup rules and show the results.
+    fn openAnalysis(self: *App) void {
+        const active = self.scan orelse return;
+        if (active.isScanning()) {
+            self.notify(.info, "A scan is still running", .{}, "Analyze the drive once it finishes.", .{});
+            return;
+        }
+        if (self.nav.items.len == 0) return;
+        const now = Io.Timestamp.now(self.io, .real).toSeconds();
+        const report = advice.analyze(self.gpa, self.nav.items[0], now) catch {
+            self.notify(.failure, "Couldn't analyze the drive", .{}, "Out of memory.", .{});
+            return;
+        };
+        self.analysis = .{ .report = report };
+    }
+
+    fn closeAnalysis(self: *App) void {
+        if (self.analysis) |*state| state.report.deinit(self.gpa);
+        self.analysis = null;
+    }
+
+    fn safetyColor(safety: advice.Safety) rl.Color {
+        return switch (safety) {
+            .safe => col_success_text,
+            .review => col_warning_text,
+            .keep => col_text_dim,
+        };
+    }
+
+    fn drawAnalysis(self: *App) void {
+        const state = &(self.analysis orelse return);
+        const sw: f32 = @floatFromInt(rl.screenWidth());
+        const sh: f32 = @floatFromInt(rl.screenHeight());
+        rl.drawRectangle(0, 0, @intFromFloat(sw), @intFromFloat(sh), col_overlay);
+
+        const pad = self.s(20);
+        const panel_w = @min(sw - self.s(40), self.s(820));
+        const panel_h = @min(sh - self.s(40), self.s(860));
+        const panel = rl.Rectangle{
+            .x = @round((sw - panel_w) / 2),
+            .y = @round((sh - panel_h) / 2),
+            .width = panel_w,
+            .height = panel_h,
+        };
+        rl.drawRectangleRounded(panel, 0.02, 8, col_panel);
+        rl.drawRectangleLines(panel, 1, col_border);
+
+        const x = panel.x + pad;
+        const content_w = panel.width - pad * 2;
+        var y = panel.y + pad;
+        var buf: [512]u8 = undefined;
+
+        self.typo.draw("Cleanup Suggestions", x, y, text_heading, col_text);
+        y += self.typo.pxF(text_heading) + self.s(8);
+
+        const findings = state.report.findings.items;
+        var safe_buf: [32]u8 = undefined;
+        const summary = if (findings.len == 0)
+            printZ(&buf, "Nothing on the list was found in {s}.", .{self.nav.items[0].name})
+        else
+            printZ(&buf, "{d} suggestions for {s}. About {s} is safe to clear.", .{
+                findings.len,
+                self.nav.items[0].name,
+                format.bytesZ(&safe_buf, state.report.safeBytes()),
+            });
+        var fit_buf: [512]u8 = undefined;
+        self.typo.draw(self.typo.fit(&fit_buf, summary, content_w, text_status), x, y, text_status, col_text_dim);
+        y += self.typo.pxF(text_status) + self.s(14);
+
+        // Footer first, so the list knows how much room it has.
+        const btn_h = self.typo.pxF(text_body) + self.s(16);
+        const footer_y = panel.y + panel.height - pad - btn_h;
+        const list = rl.Rectangle{ .x = panel.x + 1, .y = y, .width = panel.width - 2, .height = footer_y - self.s(12) - y };
+        rl.drawLine(.{ .x = panel.x + 1, .y = list.y }, .{ .x = panel.x + panel.width - 1, .y = list.y }, 1, col_border);
+        rl.drawLine(.{ .x = panel.x + 1, .y = list.y + list.height }, .{ .x = panel.x + panel.width - 1, .y = list.y + list.height }, 1, col_border);
+
+        var right = panel.x + panel.width - pad;
+        const close = self.button(&right, footer_y, "Close");
+        self.typo.drawCentered(
+            self.typo.fit(&buf, "These are rules of thumb. Check a folder before deleting it.", right - x - self.s(10), text_small),
+            x,
+            footer_y,
+            btn_h,
+            text_small,
+            col_text_dim,
+        );
+
+        // Scrollable list of suggestion cards.
+        const card_gap = self.s(10);
+        var total_h: f32 = card_gap;
+        for (findings) |f| total_h += self.cardHeight(f, content_w) + card_gap;
+        const max_scroll = @max(0, total_h - list.height);
+        if (hovering(list)) state.scroll -= wheel() * self.s(60);
+        state.scroll = std.math.clamp(state.scroll, 0, max_scroll);
+
+        // Only the visible part of the list reacts to the mouse.
+        const saved_input = input_enabled;
+        input_enabled = saved_input and rl.pointInRect(rl.mousePosition(), list);
+        rl.beginScissor(@intFromFloat(list.x), @intFromFloat(list.y + 1), @intFromFloat(list.width), @intFromFloat(@max(0, list.height - 1)));
+        var cy = list.y + card_gap - state.scroll;
+        var action: ?struct { kind: CardAction, finding: advice.Finding } = null;
+        for (findings) |f| {
+            const h = self.cardHeight(f, content_w);
+            if (cy + h >= list.y and cy <= list.y + list.height) {
+                if (self.drawCard(f, x, cy, content_w, h)) |kind| action = .{ .kind = kind, .finding = f };
+            }
+            cy += h + card_gap;
+        }
+        rl.endScissor();
+        input_enabled = saved_input;
+
+        if (action) |a| {
+            switch (a.kind) {
+                .copy_command => {
+                    if (a.finding.rule.command) |command| {
+                        rl.setClipboardText(command.ptr);
+                        self.notify(.success, "Command copied", .{}, "{s}", .{command});
+                    }
+                },
+                .open => self.runOpen(.{ .node = a.finding.node, .size = a.finding.bytes }),
+                .show => {
+                    self.showNode(a.finding.node);
+                    self.closeAnalysis();
+                },
+            }
+            return;
+        }
+
+        const escape = input_enabled and rl.keyPressed(rl.key_escape);
+        const clicked_outside = clicked() and !rl.pointInRect(rl.mousePosition(), panel);
+        if (close or escape or clicked_outside) self.closeAnalysis();
+    }
+
+    const CardAction = enum { copy_command, open, show };
+
+    fn cardHeight(self: *App, f: advice.Finding, w: f32) f32 {
+        const inner = w - self.s(28);
+        var h = self.s(12) * 2 + self.typo.pxF(text_body) + self.s(6) + self.typo.pxF(text_small) + self.s(8);
+        h += self.wrappedHeight(f.rule.how, inner, text_small);
+        if (f.rule.command != null) h += self.s(6) + self.typo.pxF(text_small);
+        h += self.s(10) + self.typo.pxF(text_body) + self.s(16); // buttons
+        return h;
+    }
+
+    /// One suggestion: what it is, where, what to do, and buttons.
+    fn drawCard(self: *App, f: advice.Finding, x: f32, y: f32, w: f32, h: f32) ?CardAction {
+        const r = rl.Rectangle{ .x = x, .y = y, .width = w, .height = h };
+        rl.drawRectangleRounded(r, 0.04, 6, col_panel_alt);
+        // A strip down the left edge in the safety color.
+        rl.drawRectangleRec(.{ .x = x, .y = y + self.s(6), .width = self.s(4), .height = h - self.s(12) }, safetyColor(f.rule.safety));
+
+        const ix = x + self.s(16);
+        const inner = w - self.s(28);
+        var cy = y + self.s(12);
+        var buf: [512]u8 = undefined;
+        var buf2: [512]u8 = undefined;
+
+        // Line 1: size, title, and the safety label on the right.
+        var size_buf: [32]u8 = undefined;
+        const size = format.bytesZ(&size_buf, f.bytes);
+        const size_w = self.typo.measure(size, text_body);
+        self.typo.draw(size, ix, cy, text_body, col_accent);
+        const label = f.rule.safety.label();
+        const label_w = self.typo.measure(label, text_small);
+        self.typo.drawCentered(label, ix + inner - label_w, cy, self.typo.pxF(text_body), text_small, safetyColor(f.rule.safety));
+        const title = if (f.count > 1)
+            printZ(&buf, "{s} ({d} folders)", .{ f.rule.title, f.count })
+        else
+            printZ(&buf, "{s}", .{f.rule.title});
+        const title_x = ix + size_w + self.s(12);
+        self.typo.draw(self.typo.fit(&buf2, title, ix + inner - label_w - self.s(12) - title_x, text_body), title_x, cy, text_body, col_text);
+        cy += self.typo.pxF(text_body) + self.s(6);
+
+        // Line 2: where (the largest folder, for a group).
+        const path = scanner.buildPathAlloc(self.gpa, f.node) catch null;
+        defer if (path) |p| self.gpa.free(p);
+        const where = if (f.count > 1)
+            printZ(&buf, "Largest: {s}", .{path orelse f.node.name})
+        else
+            printZ(&buf, "{s}", .{path orelse f.node.name});
+        self.typo.draw(self.typo.fit(&buf2, where, inner, text_small), ix, cy, text_small, col_text_dim);
+        cy += self.typo.pxF(text_small) + self.s(8);
+
+        // What to do.
+        cy += self.drawWrapped(f.rule.how, ix, cy, inner, text_small, col_text);
+        if (f.rule.command) |command| {
+            cy += self.s(6);
+            const line = printZ(&buf, "Command:  {s}", .{command});
+            self.typo.draw(self.typo.fit(&buf2, line, inner, text_small), ix, cy, text_small, col_accent);
+            cy += self.typo.pxF(text_small);
+        }
+        cy += self.s(10);
+
+        // Buttons, right-aligned on the last line.
+        var right = ix + inner;
+        var result: ?CardAction = null;
+        if (f.node.is_dir and self.button(&right, cy, "Show in DiskMosaic")) result = .show;
+        if (self.button(&right, cy, "Open Folder")) result = .open;
+        if (f.rule.command != null and self.button(&right, cy, "Copy Command")) result = .copy_command;
+        return result;
+    }
+
+    /// Height of `text` wrapped at word boundaries to `width`.
+    fn wrappedHeight(self: *App, text: []const u8, width: f32, size: f32) f32 {
+        return @as(f32, @floatFromInt(self.wrapLines(text, width, size, false, 0, 0, col_text))) * self.lineHeight(size);
+    }
+
+    /// Draw `text` wrapped to `width`; returns the height used.
+    fn drawWrapped(self: *App, text: []const u8, x: f32, y: f32, width: f32, size: f32, color: rl.Color) f32 {
+        const lines = self.wrapLines(text, width, size, true, x, y, color);
+        return @as(f32, @floatFromInt(lines)) * self.lineHeight(size);
+    }
+
+    fn lineHeight(self: *App, size: f32) f32 {
+        return self.typo.pxF(size) + self.s(4);
+    }
+
+    /// Break `text` into lines that fit `width`, drawing them if `draw` is
+    /// set. Returns the number of lines.
+    fn wrapLines(self: *App, text: []const u8, width: f32, size: f32, draw: bool, x: f32, y: f32, color: rl.Color) usize {
+        var line_buf: [512]u8 = undefined;
+        var line_len: usize = 0;
+        var lines: usize = 0;
+        var words = std.mem.tokenizeScalar(u8, text, ' ');
+        while (words.next()) |word| {
+            const sep: usize = if (line_len == 0) 0 else 1;
+            if (line_len + sep + word.len + 1 > line_buf.len) break;
+            // Try the word on the current line.
+            var trial = line_buf;
+            if (sep == 1) trial[line_len] = ' ';
+            @memcpy(trial[line_len + sep ..][0..word.len], word);
+            trial[line_len + sep + word.len] = 0;
+            const fits = self.typo.measure(@ptrCast(&trial), size) <= width;
+            if (fits or line_len == 0) {
+                line_buf = trial;
+                line_len += sep + word.len;
+                continue;
+            }
+            // Finish the current line and start a new one with this word.
+            line_buf[line_len] = 0;
+            if (draw) self.typo.draw(@ptrCast(&line_buf), x, y + @as(f32, @floatFromInt(lines)) * self.lineHeight(size), size, color);
+            lines += 1;
+            @memcpy(line_buf[0..word.len], word);
+            line_len = word.len;
+        }
+        if (line_len > 0) {
+            line_buf[line_len] = 0;
+            if (draw) self.typo.draw(@ptrCast(&line_buf), x, y + @as(f32, @floatFromInt(lines)) * self.lineHeight(size), size, color);
+            lines += 1;
+        }
+        return lines;
+    }
+
+    /// Open `node` in the main view, with the path bar leading to it.
+    fn showNode(self: *App, node: *Node) void {
+        if (self.nav.items.len == 0) return;
+        const root = self.nav.items[0];
+        var chain: std.ArrayList(*Node) = .empty;
+        defer chain.deinit(self.gpa);
+        var up: ?*Node = if (node.is_dir) node else node.parent;
+        while (up) |n| : (up = n.parent) {
+            chain.append(self.gpa, n) catch return;
+            if (n == root) break;
+        }
+        if (chain.items.len == 0 or chain.items[chain.items.len - 1] != root) return;
+        self.nav.clearRetainingCapacity();
+        var i = chain.items.len;
+        while (i > 0) {
+            i -= 1;
+            self.nav.append(self.gpa, chain.items[i]) catch return;
+        }
+        self.invalidateCache();
+        self.list_scroll = 0;
     }
 
     // --- settings dialog -----------------------------------------------------
