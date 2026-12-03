@@ -22,6 +22,7 @@ The raylib copy in `vendor/raylib` uses the zlib license. Its terms are in `vend
 |---|---|
 | `build.zig` | Build steps, raylib linking, and the test list |
 | `build.zig.zon` | Package name, version, and minimum Zig version |
+| `assets/` | The app icon (`.png` and `.ico`) and the Windows resource file that puts it on the `.exe` and the window |
 | `src/main.zig` | Opens the window and runs the main loop |
 | `src/ui.zig` | The drive list, both views, the menus, the dialogs, and input |
 | `src/scanner.zig` | The background scan and the tree of files and folders |

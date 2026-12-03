@@ -84,7 +84,7 @@ pub fn writeJson(
 
     const summary = try summarize(arena, root, options);
 
-    try out.appendSlice(gpa, "{\"tool\":\"diskviz\"");
+    try out.appendSlice(gpa, "{\"tool\":\"diskmosaic\"");
     try out.print(gpa, ",\"format_version\":{d}", .{format_version});
     if (options.exported_at > 0) {
         var date_buf: [10]u8 = undefined;
@@ -337,7 +337,7 @@ pub fn dateString(buf: *[10]u8, unix_seconds: i64) []const u8 {
     }) catch buf[0..0];
 }
 
-/// A file name for the export: `diskviz-export-<folder>-<date>.json`, using
+/// A file name for the export: `diskmosaic-export-<folder>-<date>.json`, using
 /// only characters every filesystem accepts.
 pub fn fileName(buf: []u8, folder_path: []const u8, unix_seconds: i64) []const u8 {
     // Trailing separators, and the colon of a bare drive such as `C:\`.
@@ -356,7 +356,7 @@ pub fn fileName(buf: []u8, folder_path: []const u8, unix_seconds: i64) []const u
     const safe: []const u8 = if (safe_len == 0) "root" else safe_buf[0..safe_len];
 
     var date_buf: [10]u8 = undefined;
-    return std.fmt.bufPrint(buf, "diskviz-export-{s}-{s}.json", .{ safe, dateString(&date_buf, unix_seconds) }) catch buf[0..0];
+    return std.fmt.bufPrint(buf, "diskmosaic-export-{s}-{s}.json", .{ safe, dateString(&date_buf, unix_seconds) }) catch buf[0..0];
 }
 
 // --- tests -------------------------------------------------------------------
@@ -416,7 +416,7 @@ test "export nests big folders and rolls up the rest" {
     var parsed = try std.json.parseFromSlice(std.json.Value, gpa, out.items, .{});
     defer parsed.deinit();
     const top = parsed.value.object;
-    try std.testing.expectEqualStrings("diskviz", top.get("tool").?.string);
+    try std.testing.expectEqualStrings("diskmosaic", top.get("tool").?.string);
     try std.testing.expectEqualStrings("2025-04-22", top.get("exported_on").?.string);
 
     const r = top.get("root").?.object;
@@ -526,8 +526,8 @@ test "dateString and fileName" {
     try std.testing.expectEqualStrings("2024-02-29", dateString(&date_buf, 1_709_210_000));
 
     var buf: [128]u8 = undefined;
-    try std.testing.expectEqualStrings("diskviz-export-Users-2024-02-29.json", fileName(&buf, "C:\\Users", 1_709_210_000));
-    try std.testing.expectEqualStrings("diskviz-export-My_Files-2024-02-29.json", fileName(&buf, "/home/me/My Files/", 1_709_210_000));
-    try std.testing.expectEqualStrings("diskviz-export-C-2024-02-29.json", fileName(&buf, "C:\\", 1_709_210_000));
-    try std.testing.expectEqualStrings("diskviz-export-root-2024-02-29.json", fileName(&buf, "/", 1_709_210_000));
+    try std.testing.expectEqualStrings("diskmosaic-export-Users-2024-02-29.json", fileName(&buf, "C:\\Users", 1_709_210_000));
+    try std.testing.expectEqualStrings("diskmosaic-export-My_Files-2024-02-29.json", fileName(&buf, "/home/me/My Files/", 1_709_210_000));
+    try std.testing.expectEqualStrings("diskmosaic-export-C-2024-02-29.json", fileName(&buf, "C:\\", 1_709_210_000));
+    try std.testing.expectEqualStrings("diskmosaic-export-root-2024-02-29.json", fileName(&buf, "/", 1_709_210_000));
 }

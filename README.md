@@ -1,4 +1,6 @@
-# Disk Usage Analyzer
+# DiskMosaic
+
+<img src="./assets/diskmosaic.png" alt="DiskMosaic icon" width="96">
 
 - Author: [Richard McQuiston](mailto:richard.mcquiston@gmail.com)
 - Website: https://richardmcquiston.com/
@@ -9,7 +11,7 @@
 
 ## Overview
 
-Disk Usage Analyzer shows you what is using the space on a drive.
+DiskMosaic shows you what is using the space on a drive.
 Pick a drive, and the app scans it in the background.
 The results fill in live, in two views side by side.
 The list view shows each file and folder with its size, largest first.
@@ -44,12 +46,12 @@ Windows is the main target, and it also runs on Linux.
    zig build -Doptimize=ReleaseFast
    ```
 
-The app is saved as `zig-out\bin\diskviz.exe` on Windows, or `zig-out/bin/diskviz` on Linux.
+The app is saved as `zig-out\bin\diskmosaic.exe` on Windows, or `zig-out/bin/diskmosaic` on Linux.
 For Linux steps and build options, see [Getting Started](./GETTING_STARTED.md).
 
 ### Usage
 
-1. Start the app with `zig build run -Doptimize=ReleaseFast`, or open `zig-out\bin\diskviz.exe`.
+1. Start the app with `zig build run -Doptimize=ReleaseFast`, or open `zig-out\bin\diskmosaic.exe`.
 2. Click a drive.
 3. Watch the list and the treemap fill in. Click any folder to look inside it.
 

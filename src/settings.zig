@@ -80,7 +80,10 @@ pub const Settings = struct {
     min_size: MinSizeChoice = .off,
 };
 
-pub const file_name = "diskviz.ini";
+pub const file_name = "diskmosaic.ini";
+/// The settings file's name before the app was renamed. Read once when the
+/// new file doesn't exist yet, so an upgrade keeps the user's choices.
+pub const legacy_file_name = "diskviz.ini";
 
 /// Parse `key=value` lines. Unknown keys, bad values, blank lines and `#`
 /// comments are ignored, so a damaged file falls back to defaults per key.
@@ -109,7 +112,7 @@ pub fn parse(text: []const u8) Settings {
 pub fn format(buf: []u8, settings: Settings) ?[:0]u8 {
     const written = std.fmt.bufPrint(
         buf[0 .. buf.len - 1],
-        "# Disk Usage Analyzer settings\nfont={s}\nsize={s}\nmin_size={s}\n",
+        "# DiskMosaic settings\nfont={s}\nsize={s}\nmin_size={s}\n",
         .{ @tagName(settings.font), @tagName(settings.size), @tagName(settings.min_size) },
     ) catch return null;
     buf[written.len] = 0;

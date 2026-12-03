@@ -66,13 +66,15 @@ The line under the path says how many files are hidden in the open folder.
 
 ## Settings File
 
-Your choices are saved in `diskviz.ini`, in the same folder as the app.
-After a normal build, that is `zig-out\bin\diskviz.ini`.
+Your choices are saved in `diskmosaic.ini`, in the same folder as the app.
+After a normal build, that is `zig-out\bin\diskmosaic.ini`.
+
+The app used to be called `diskviz`. If it finds an old `diskviz.ini` and no `diskmosaic.ini`, it reads the old file, so your choices carry over.
 
 The file looks like this:
 
 ```ini
-# Disk Usage Analyzer settings
+# DiskMosaic settings
 font=arial
 size=normal
 min_size=off

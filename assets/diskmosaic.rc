@@ -1,0 +1,6 @@
+// Windows resources for DiskMosaic.
+//
+// The name GLFW_ICON matters: raylib's window layer (GLFW) looks for an icon
+// resource with exactly this name and uses it for the title bar and taskbar.
+// As the only icon in the file, File Explorer also shows it for the .exe.
+GLFW_ICON ICON "diskmosaic.ico"
