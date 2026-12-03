@@ -12,6 +12,7 @@ pub const Icon = enum {
     rescan,
     refresh,
     export_file,
+    analyze,
     up,
     settings,
 
@@ -21,6 +22,7 @@ pub const Icon = enum {
             .rescan => &rescan_shapes,
             .refresh => &refresh_shapes,
             .export_file => &export_shapes,
+            .analyze => &analyze_shapes,
             .up => &up_shapes,
             .settings => &settings_shapes,
         };
@@ -122,6 +124,12 @@ const export_shapes = [_]Shape{
     line(0.88, 0.88, 0.88, 0.62),
     line(0.5, 0.08, 0.5, 0.64),
     head(0.5, 0.66, 90, 0.28),
+};
+
+// A magnifying glass: look for things to clean up.
+const analyze_shapes = [_]Shape{
+    arc(0.42, 0.42, 0.28, 0, 360),
+    line(0.62, 0.62, 0.90, 0.90),
 };
 
 // An arrow leaving a folder level: go to the parent folder.
