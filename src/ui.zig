@@ -441,7 +441,6 @@ pub const App = struct {
         }
 
         self.drawFooter();
-        self.drawButtonTip();
 
         const top_now = self.overlay();
         input_enabled = top_now == top_at_start;
@@ -455,6 +454,8 @@ pub const App = struct {
         }
         input_enabled = true;
 
+        // Last, so a tooltip shows above any dialog its button is in.
+        self.drawButtonTip();
         self.drawNotice();
         rl.endDrawing();
     }
@@ -753,7 +754,11 @@ pub const App = struct {
         // Centered under the button, kept inside the window.
         var x = tip.anchor.x + (tip.anchor.width - w) / 2;
         x = @max(self.s(4), @min(x, sw - w - self.s(4)));
-        const r = rl.Rectangle{ .x = @round(x), .y = @round(tip.anchor.y + tip.anchor.height + self.s(6)), .width = w, .height = h };
+        // Below the button, or above it if that would leave the window.
+        const sh: f32 = @floatFromInt(rl.screenHeight());
+        var y = tip.anchor.y + tip.anchor.height + self.s(6);
+        if (y + h > sh - self.s(4)) y = tip.anchor.y - h - self.s(6);
+        const r = rl.Rectangle{ .x = @round(x), .y = @round(y), .width = w, .height = h };
         rl.drawRectangleRec(r, col_tooltip);
         rl.drawRectangleLines(r, 1, col_border);
         self.typo.drawCentered(tip.text, r.x + pad_x, r.y, r.height, text_status, col_text);
@@ -1471,7 +1476,7 @@ pub const App = struct {
         rl.drawLine(.{ .x = panel.x + 1, .y = list.y + list.height }, .{ .x = panel.x + panel.width - 1, .y = list.y + list.height }, 1, col_border);
 
         var right = panel.x + panel.width - pad;
-        const close = self.button(&right, footer_y, "Close");
+        const close = self.toolButton(&right, footer_y, .close, "Close", "Close");
         self.typo.drawCentered(
             self.typo.fit(&buf, "These are rules of thumb. Check a folder before deleting it.", right - x - self.s(10), text_small),
             x,
@@ -1614,9 +1619,9 @@ pub const App = struct {
         // Buttons, right-aligned on the last line.
         var right = ix + inner;
         var result: ?CardAction = null;
-        if (f.node.is_dir and self.button(&right, cy, "Show in DiskMosaic")) result = .show;
-        if (self.button(&right, cy, "Open Folder")) result = .open;
-        if (f.rule.command != null and self.button(&right, cy, "Copy Command")) result = .copy_command;
+        if (f.node.is_dir and self.toolButton(&right, cy, .show, "Show in DiskMosaic", "Show in DiskMosaic")) result = .show;
+        if (self.toolButton(&right, cy, .open_folder, "Open Folder", "Open Folder")) result = .open;
+        if (f.rule.command != null and self.toolButton(&right, cy, .copy, "Copy Command", "Copy Command")) result = .copy_command;
         if (f.rule.action) |tool| {
             if (self.button(&right, cy, tool.label())) result = .tool;
         }

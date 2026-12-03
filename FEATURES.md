@@ -106,7 +106,7 @@ DiskMosaic checks the whole scan against a list of folders it knows about, with 
 | **Review first** | May hold something you want. | Linux (WSL) disks, Docker's disk, old Node versions under nvm, `node_modules` folders (combined into one line), Downloads, and folders of 1 GB or more where no file has changed in two years |
 | **Leave alone** | Windows needs these. They are listed so they aren't deleted by hand. | `Windows\Installer`, `Windows\WinSxS` |
 
-Each suggestion shows its size, where it is, and what to do. The buttons on it:
+Each suggestion shows its size, where it is, and what to do. The buttons on it show icons, text or both, following **Button type** in **Settings**; with icons only, rest the mouse on a button to see its name.
 
 - **Open Disk Cleanup**, **Open Storage Settings** or **Empty Recycle Bin** starts the Windows tool that clears it. Emptying the Recycle Bin asks you to confirm first. An **Open Disk Cleanup** button is also at the top of the list, since Disk Cleanup clears several of these at once.
 - **Copy Command** copies the command that clears it, such as `npm cache clean --force`, to paste into a terminal.

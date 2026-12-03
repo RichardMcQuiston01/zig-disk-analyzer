@@ -15,6 +15,10 @@ pub const Icon = enum {
     analyze,
     up,
     settings,
+    open_folder,
+    show,
+    copy,
+    close,
 
     pub fn shapes(self: Icon) []const Shape {
         return switch (self) {
@@ -25,6 +29,10 @@ pub const Icon = enum {
             .analyze => &analyze_shapes,
             .up => &up_shapes,
             .settings => &settings_shapes,
+            .open_folder => &open_folder_shapes,
+            .show => &show_shapes,
+            .copy => &copy_shapes,
+            .close => &close_shapes,
         };
     }
 };
@@ -148,6 +156,43 @@ const settings_shapes = [_]Shape{
     dot(0.60, 0.78, 0.11),
 };
 
+// A folder outline with its tab.
+const open_folder_shapes = [_]Shape{
+    line(0.08, 0.22, 0.38, 0.22),
+    line(0.38, 0.22, 0.48, 0.34),
+    line(0.48, 0.34, 0.92, 0.34),
+    line(0.92, 0.34, 0.92, 0.82),
+    line(0.92, 0.82, 0.08, 0.82),
+    line(0.08, 0.82, 0.08, 0.22),
+};
+
+// An eye: two lids and a pupil.
+const show_shapes = [_]Shape{
+    arc(0.5, 0.86, 0.56, 220, 320),
+    arc(0.5, 0.14, 0.56, 40, 140),
+    dot(0.5, 0.5, 0.13),
+};
+
+// Two overlapping pages.
+const copy_shapes = [_]Shape{
+    // Back page, only the parts the front page doesn't cover.
+    line(0.34, 0.30, 0.34, 0.08),
+    line(0.34, 0.08, 0.90, 0.08),
+    line(0.90, 0.08, 0.90, 0.64),
+    line(0.90, 0.64, 0.70, 0.64),
+    // Front page.
+    line(0.10, 0.30, 0.66, 0.30),
+    line(0.66, 0.30, 0.66, 0.90),
+    line(0.66, 0.90, 0.10, 0.90),
+    line(0.10, 0.90, 0.10, 0.30),
+};
+
+// An X.
+const close_shapes = [_]Shape{
+    line(0.18, 0.18, 0.82, 0.82),
+    line(0.82, 0.18, 0.18, 0.82),
+};
+
 fn inUnitSquare(x: f32, y: f32) bool {
     return x >= 0 and x <= 1 and y >= 0 and y <= 1;
 }
@@ -161,8 +206,12 @@ test "every icon has shapes that stay inside the unit square" {
                 .line => |l| try std.testing.expect(inUnitSquare(l.x1, l.y1) and inUnitSquare(l.x2, l.y2)),
                 .arc => |a| {
                     try std.testing.expect(a.start < a.end);
-                    try std.testing.expect(inUnitSquare(a.cx - a.radius, a.cy - a.radius));
-                    try std.testing.expect(inUnitSquare(a.cx + a.radius, a.cy + a.radius));
+                    // Check points along the drawn part of the circle.
+                    var step: f32 = 0;
+                    while (step <= 1) : (step += 0.05) {
+                        const angle = std.math.degreesToRadians(a.start + (a.end - a.start) * step);
+                        try std.testing.expect(inUnitSquare(a.cx + a.radius * @cos(angle), a.cy + a.radius * @sin(angle)));
+                    }
                 },
                 .dot => |d| {
                     try std.testing.expect(inUnitSquare(d.cx - d.radius, d.cy - d.radius));
