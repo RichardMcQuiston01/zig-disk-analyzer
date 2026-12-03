@@ -130,6 +130,7 @@ Refresh the folder before exporting if you changed files since the scan.
 - On Windows, the app lists every drive letter from `A:\` to `Z:\` that it can open.
 - On Linux, it lists `/` plus any folders under `/media` and `/mnt`.
 - On macOS, it also lists the folders under `/Volumes`.
+- The drive buttons grow when there are only a few drives and shrink when there are many, so they fit the window.
 
 [Back to Top](#features)
 

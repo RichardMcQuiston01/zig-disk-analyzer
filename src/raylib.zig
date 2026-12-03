@@ -80,6 +80,13 @@ extern fn CloseWindow() void;
 extern fn WindowShouldClose() bool;
 extern fn SetTargetFPS(fps: c_int) void;
 extern fn SetConfigFlags(flags: c_uint) void;
+extern fn GetWindowScaleDPI() Vector2;
+extern fn SetWindowSize(width: c_int, height: c_int) void;
+extern fn SetWindowPosition(x: c_int, y: c_int) void;
+extern fn GetCurrentMonitor() c_int;
+extern fn GetMonitorWidth(monitor: c_int) c_int;
+extern fn GetMonitorHeight(monitor: c_int) c_int;
+extern fn GetMonitorPosition(monitor: c_int) Vector2;
 extern fn SetExitKey(key: c_int) void;
 extern fn SetWindowMinSize(width: c_int, height: c_int) void;
 
@@ -145,6 +152,31 @@ pub fn setExitKey(key: c_int) void {
 }
 pub fn setWindowMinSize(width: i32, height: i32) void {
     SetWindowMinSize(@intCast(width), @intCast(height));
+}
+/// The display scale of the monitor the window is on: 1.0 at 100%, 1.5 at
+/// 150%, and so on. Clamped to a sane range in case the system reports junk.
+pub fn windowScaleDpi() f32 {
+    const scale = GetWindowScaleDPI().x;
+    if (!(scale >= 1.0)) return 1.0; // also catches NaN
+    return @min(scale, 4.0);
+}
+pub fn setWindowSize(width: i32, height: i32) void {
+    SetWindowSize(@intCast(width), @intCast(height));
+}
+pub fn setWindowPosition(x: i32, y: i32) void {
+    SetWindowPosition(@intCast(x), @intCast(y));
+}
+pub const MonitorArea = struct { x: i32, y: i32, width: i32, height: i32 };
+/// Position and size, in pixels, of the monitor the window is on.
+pub fn currentMonitorArea() MonitorArea {
+    const monitor = GetCurrentMonitor();
+    const pos = GetMonitorPosition(monitor);
+    return .{
+        .x = @intFromFloat(pos.x),
+        .y = @intFromFloat(pos.y),
+        .width = @intCast(GetMonitorWidth(monitor)),
+        .height = @intCast(GetMonitorHeight(monitor)),
+    };
 }
 
 pub fn beginDrawing() void {
