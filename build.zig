@@ -1,5 +1,6 @@
 const std = @import("std");
 const builtin = @import("builtin");
+const package = @import("build.zig.zon");
 
 /// Where to find a prebuilt raylib: its library and header directories.
 const RaylibDirs = struct {
@@ -42,9 +43,13 @@ pub fn build(b: *std.Build) void {
     linkRaylib(exe.root_module, target, raylib_dirs);
 
     // The app icon, for the .exe in File Explorer and for the window's title
-    // bar and taskbar button. Other systems take their icon from elsewhere.
+    // bar and taskbar button, plus the version details on the .exe's
+    // Properties > Details tab. Other systems take these from elsewhere.
     if (target.result.os.tag == .windows) {
-        exe.root_module.addWin32ResourceFile(.{ .file = b.path("assets/diskmosaic.rc") });
+        exe.root_module.addWin32ResourceFile(.{
+            .file = b.path("assets/diskmosaic.rc"),
+            .flags = versionResourceFlags(b),
+        });
     }
 
     // Release builds on Windows are pure GUI apps (no console window behind
@@ -109,6 +114,17 @@ pub fn build(b: *std.Build) void {
 fn installBinDir(b: *std.Build) std.Build.LazyPath {
     if (@hasDecl(std.Build, "getInstallPath")) return .{ .cwd_relative = b.getInstallPath(.bin, "") };
     return b.graph.path(.install_bin, "");
+}
+
+/// Preprocessor defines that give the resource script the version from
+/// build.zig.zon, so Properties > Details always matches the package.
+fn versionResourceFlags(b: *std.Build) []const []const u8 {
+    const version = std.SemanticVersion.parse(package.version) catch
+        @panic("build.zig.zon: .version is not a valid semantic version");
+    return b.dupeStrings(&.{
+        b.fmt("/dDM_VERSION_NUM={d},{d},{d},0", .{ version.major, version.minor, version.patch }),
+        b.fmt("/dDM_VERSION_STR=\"{d}.{d}.{d}\"", .{ version.major, version.minor, version.patch }),
+    });
 }
 
 fn linkRaylib(

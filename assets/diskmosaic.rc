@@ -4,3 +4,46 @@
 // resource with exactly this name and uses it for the title bar and taskbar.
 // As the only icon in the file, File Explorer also shows it for the .exe.
 GLFW_ICON ICON "diskmosaic.ico"
+
+// Version details shown on the .exe's Properties > Details tab.
+// build.zig passes the version from build.zig.zon as DM_VERSION_NUM
+// (four numbers, e.g. 0,1,0,0) and DM_VERSION_STR (e.g. "0.1.0"), so the
+// version only has to be changed in one place. The fallbacks below are only
+// used if this file is compiled some other way.
+#ifndef DM_VERSION_NUM
+#define DM_VERSION_NUM 0,0,0,0
+#endif
+#ifndef DM_VERSION_STR
+#define DM_VERSION_STR "0.0.0"
+#endif
+
+1 VERSIONINFO
+FILEVERSION DM_VERSION_NUM
+PRODUCTVERSION DM_VERSION_NUM
+FILEFLAGSMASK 0x3fL
+FILEFLAGS 0x0L
+FILEOS 0x40004L
+FILETYPE 0x1L
+FILESUBTYPE 0x0L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        // 0409 = US English, 04b0 = Unicode.
+        BLOCK "040904b0"
+        BEGIN
+            VALUE "CompanyName", "Richard McQuiston"
+            VALUE "FileDescription", "DiskMosaic - disk usage treemap"
+            VALUE "FileVersion", DM_VERSION_STR
+            VALUE "InternalName", "diskmosaic"
+            VALUE "LegalCopyright", "Copyright (c) 2026 Richard McQuiston. Apache License 2.0."
+            VALUE "OriginalFilename", "diskmosaic.exe"
+            VALUE "ProductName", "DiskMosaic"
+            VALUE "ProductVersion", DM_VERSION_STR
+            VALUE "Comments", "https://github.com/RichardMcQuiston01/zig-disk-analyzer"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END
