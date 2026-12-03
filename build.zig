@@ -1,5 +1,6 @@
 const std = @import("std");
 const builtin = @import("builtin");
+const package = @import("build.zig.zon");
 
 /// Where to find a prebuilt raylib: its library and header directories.
 const RaylibDirs = struct {
@@ -42,9 +43,13 @@ pub fn build(b: *std.Build) void {
     linkRaylib(exe.root_module, target, raylib_dirs);
 
     // The app icon, for the .exe in File Explorer and for the window's title
-    // bar and taskbar button. Other systems take their icon from elsewhere.
+    // bar and taskbar button, plus the version details on the .exe's
+    // Properties > Details tab. Other systems take these from elsewhere.
     if (target.result.os.tag == .windows) {
-        exe.root_module.addWin32ResourceFile(.{ .file = b.path("assets/diskmosaic.rc") });
+        exe.root_module.addWin32ResourceFile(.{
+            .file = b.path("assets/diskmosaic.rc"),
+            .flags = versionResourceFlags(b),
+        });
     }
 
     // Release builds on Windows are pure GUI apps (no console window behind
@@ -54,7 +59,25 @@ pub fn build(b: *std.Build) void {
     if (target.result.os.tag == .windows and !is_debug) {
         exe.subsystem = .windows;
     }
-    b.installArtifact(exe);
+    const install_exe = b.addInstallArtifact(exe, .{});
+    b.getInstallStep().dependOn(&install_exe.step);
+
+    // On Windows, move a running copy of the app out of the way before
+    // installing over it, so building while DiskMosaic is open works.
+    if (builtin.os.tag == .windows and target.result.os.tag == .windows) {
+        const mover = b.addExecutable(.{
+            .name = "move_running_exe",
+            .root_module = b.createModule(.{
+                .root_source_file = b.path("tools/move_running_exe.zig"),
+                .target = b.graph.host,
+            }),
+        });
+        const move_aside = b.addRunArtifact(mover);
+        move_aside.has_side_effects = true;
+        move_aside.addDirectoryArg(installBinDir(b));
+        move_aside.addArg(b.fmt("{s}.exe", .{exe.name}));
+        install_exe.step.dependOn(&move_aside.step);
+    }
 
     const run_cmd = b.addRunArtifact(exe);
     run_cmd.step.dependOn(b.getInstallStep());
@@ -84,6 +107,24 @@ pub fn build(b: *std.Build) void {
         });
         test_step.dependOn(&b.addRunArtifact(t).step);
     }
+}
+
+/// The install `bin` folder. Zig 0.16 gives its path while configuring;
+/// 0.17 only knows it while building, so it is passed as a lazy path.
+fn installBinDir(b: *std.Build) std.Build.LazyPath {
+    if (@hasDecl(std.Build, "getInstallPath")) return .{ .cwd_relative = b.getInstallPath(.bin, "") };
+    return b.graph.path(.install_bin, "");
+}
+
+/// Preprocessor defines that give the resource script the version from
+/// build.zig.zon, so Properties > Details always matches the package.
+fn versionResourceFlags(b: *std.Build) []const []const u8 {
+    const version = std.SemanticVersion.parse(package.version) catch
+        @panic("build.zig.zon: .version is not a valid semantic version");
+    return b.dupeStrings(&.{
+        b.fmt("/dDM_VERSION_NUM={d},{d},{d},0", .{ version.major, version.minor, version.patch }),
+        b.fmt("/dDM_VERSION_STR=\"{d}.{d}.{d}\"", .{ version.major, version.minor, version.patch }),
+    });
 }
 
 fn linkRaylib(
