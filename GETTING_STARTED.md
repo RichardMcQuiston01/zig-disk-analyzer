@@ -2,9 +2,11 @@
 
 [Back to README](./README.md)
 
-| [Requirements](#requirements) | [Windows](#windows) | [Linux](#linux) | [macOS](#macos) | [Build Options](#build-options) | [Running the Tests](#running-the-tests) |
+| [Requirements](#requirements) | [Windows](#windows) | [Linux](#linux) | [macOS](#macos) | [Build Options](#build-options) | [Using the App](#using-the-app) | [Running the Tests](#running-the-tests) |
 
 ## Requirements
+
+On Windows you can skip building: download the app from the [Releases page](https://github.com/RichardMcQuiston01/zig-disk-analyzer/releases). See [Download](./README.md#download).
 
 - Zig 0.16.0 or 0.17.0. Both are tested. Check your version with `zig version`.
 - Older versions of Zig will not work. The code uses the newer file system interface added in 0.16.
@@ -107,6 +109,51 @@ The Microsoft Visual C++ (MSVC) build will not link with the default target.
 
 [Back to Top](#getting-started)
 
+## Using the App
+
+1. Start the app: open `diskmosaic.exe`, or run `zig build run -Doptimize=ReleaseFast`.
+2. Click a drive.
+3. Watch the list and the treemap fill in. Click any folder to look inside it.
+
+The buttons along the top show icons. Rest the mouse on one to see its name.
+
+| Action | How |
+|---|---|
+| Open a folder | Click its row in the list, or its tile in the treemap |
+| Go back up | Click **Up**, or click a folder name in the path at the top |
+| Scroll the list | Use the mouse wheel over the list |
+| Open, show, copy the path of, or delete an item | Right-click its row or tile |
+| Change the font or text size | Click **Settings** |
+| Hide small files | Click **Settings**, then pick a size under **Hide files smaller than** |
+| Show names on the buttons | Click **Settings**, then pick **Text Only** or **Both** under **Button type** |
+| See what is safe to clean up | Click **Analyze** |
+| Get advice from an AI assistant | Open the folder, click **Export**, and give the file to the assistant |
+| Scan only the open folder again | Click **Rescan Folder**, or press F5 |
+| Scan the whole drive again | Click **Rescan Drive** |
+| Pick another drive | Click **Change Drive** |
+
+### Examples
+
+**Find what is filling up drive C**
+
+1. Start the app and click `C:\`.
+2. The largest item is at the top of the list. It is also the largest tile.
+3. Click it to see what is inside. Repeat until you find the cause.
+
+**Free up space safely**
+
+1. Wait for the scan to finish.
+2. Right-click a file or folder you no longer need.
+3. Click **Delete (to Recycle Bin)**, then click **Move to Recycle Bin**.
+4. Empty the Recycle Bin to get the space back.
+
+**Make the text bigger**
+
+1. Click **Settings**.
+2. Under **Text size**, click **Larger**. The app saves your choice for next time.
+
+[Back to Top](#getting-started)
+
 ## Running the Tests
 
 Run all the unit tests with:
@@ -115,12 +162,15 @@ Run all the unit tests with:
 zig build test
 ```
 
-There are 20 tests. They check:
+They check:
 
 - the byte size labels, like `1.4 GB`
-- the treemap layout
-- the scanner, using small folders it creates and then deletes
+- the treemap and screen layouts
+- the scanner and the folder tree, using small folders it creates and then deletes
 - the settings file
+- the export file
+- the cleanup suggestion rules
+- the toolbar icons
 - the text tools that cut long names short
 
 The tests do not open a window, so they also run on a server or in a terminal.
