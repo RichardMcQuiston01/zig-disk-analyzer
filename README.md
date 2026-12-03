@@ -62,13 +62,13 @@ The buttons along the top show icons. Rest the mouse on one to see its name.
 | Open a folder | Click its row in the list, or its tile in the treemap |
 | Go back up | Click **Up**, or click a folder name in the path at the top |
 | Scroll the list | Use the mouse wheel over the list |
-| Open, show, or delete an item | Right-click its row or tile |
+| Open, show, copy the path of, or delete an item | Right-click its row or tile |
 | Change the font or text size | Click **Settings** |
 | Hide small files | Click **Settings**, then pick a size under **Hide files smaller than** |
 | Show names on the buttons | Click **Settings**, then pick **Text Only** or **Both** under **Button type** |
 | Get advice on what to clean up | Open the folder, click **Export**, and give the file to an AI assistant |
-| Scan only the open folder again | Click **Refresh**, or press F5 |
-| Scan the whole drive again | Click **Rescan** |
+| Scan only the open folder again | Click **Rescan Folder**, or press F5 |
+| Scan the whole drive again | Click **Rescan Drive** |
 | Pick another drive | Click **Change Drive** |
 
 ### Examples

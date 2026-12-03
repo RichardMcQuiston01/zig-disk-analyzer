@@ -126,6 +126,7 @@ extern fn Fade(color: Color, alpha: f32) Color;
 
 extern fn GetWindowHandle() ?*anyopaque;
 extern fn OpenURL(url: [*:0]const u8) void;
+extern fn SetClipboardText(text: [*:0]const u8) void;
 extern fn FileExists(file_name: [*:0]const u8) bool;
 extern fn GetApplicationDirectory() [*:0]const u8;
 extern fn LoadFileText(file_name: [*:0]const u8) ?[*:0]u8;
@@ -285,6 +286,10 @@ pub fn windowHandle() ?*anyopaque {
     return GetWindowHandle();
 }
 /// Open a URL or path with the system's default handler.
+/// Put UTF-8 `text` on the system clipboard.
+pub fn setClipboardText(text: [*:0]const u8) void {
+    SetClipboardText(text);
+}
 pub fn openUrl(url: [*:0]const u8) void {
     OpenURL(url);
 }

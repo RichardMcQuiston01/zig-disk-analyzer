@@ -48,8 +48,8 @@ You can click into a folder before the scan is done and watch it fill in.
 - The buttons along the top show icons, and each one's name pops up when the mouse rests on it. To show names instead, or both, click **Settings** and pick under **Button type**.
 - The bottom of **Settings** has an **About** line with a **GitHub** link that opens this project's page in your browser.
 - Click **Export** to save a summary of the open folder for an AI assistant. See [Exporting for an AI Assistant](#exporting-for-an-ai-assistant).
-- Click **Refresh**, or press F5, to scan only the open folder again. The rest of the drive keeps its sizes, so this is much faster than a full rescan.
-- Click **Rescan** to scan the whole drive again.
+- Click **Rescan Folder**, or press F5, to scan only the open folder again. The rest of the drive keeps its sizes, so this is much faster than a full rescan.
+- Click **Rescan Drive** to scan the whole drive again.
 - Click **Change Drive** to go back to the drive list.
 
 [Back to Top](#features)
@@ -63,6 +63,7 @@ The menu shows the item's name at the top, then these choices:
 |---|---|---|
 | **Open Folder** | Folders | Opens the folder in File Explorer. |
 | **Open Containing Folder** | Files | Opens the file's folder in File Explorer, with the file selected. |
+| **Copy Path** | Both | Copies the item's full path, such as `C:\Program Files\Windows Kits`, so you can paste it elsewhere. |
 | **Delete (to Recycle Bin)** | Both | Asks you to confirm, then moves the item to the Recycle Bin. |
 
 While a scan is running, Delete is grayed out and reads **Delete (after the scan finishes)**.

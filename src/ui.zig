@@ -619,8 +619,8 @@ pub const App = struct {
         const btn_y = (top_bar_h - btn_h) / 2;
         var x = sw - self.s(base_pad);
         const change = self.toolButton(&x, btn_y, .drive, "Change Drive", "Change Drive");
-        const rescan = self.toolButton(&x, btn_y, .rescan, "Rescan", "Rescan Drive");
-        const refresh = self.toolButton(&x, btn_y, .refresh, "Refresh", "Rescan Folder (F5)") or (input_enabled and rl.keyPressed(rl.key_f5));
+        const rescan = self.toolButton(&x, btn_y, .rescan, "Rescan Drive", "Rescan Drive");
+        const refresh = self.toolButton(&x, btn_y, .refresh, "Rescan Folder", "Rescan Folder (F5)") or (input_enabled and rl.keyPressed(rl.key_f5));
         const export_clicked = self.toolButton(&x, btn_y, .export_file, "Export", "Export Folder");
         const up = self.toolButton(&x, btn_y, .up, "Up", "Go Up");
         const open_settings = self.toolButton(&x, btn_y, .settings, "Settings", "Settings");
@@ -1012,7 +1012,7 @@ pub const App = struct {
         self.menu = .{ .target = target, .x = mouse.x, .y = mouse.y };
     }
 
-    const MenuAction = enum { open, delete };
+    const MenuAction = enum { open, copy_path, delete };
 
     fn drawMenu(self: *App) void {
         const m = self.menu orelse return;
@@ -1033,6 +1033,7 @@ pub const App = struct {
         const Item = struct { label: [:0]const u8, enabled: bool, action: MenuAction };
         const items = [_]Item{
             .{ .label = open_label, .enabled = true, .action = .open },
+            .{ .label = "Copy Path", .enabled = true, .action = .copy_path },
             .{ .label = delete_label, .enabled = can_delete, .action = .delete },
         };
 
@@ -1075,6 +1076,7 @@ pub const App = struct {
             self.menu = null;
             switch (action) {
                 .open => self.runOpen(m.target),
+                .copy_path => self.copyPath(m.target),
                 .delete => self.askDelete(m.target),
             }
             return;
@@ -1104,6 +1106,26 @@ pub const App = struct {
             };
             self.notify(.failure, "Couldn't open \"{s}\"", .{node.name}, "{s}", .{reason});
         };
+    }
+
+    /// Put the item's full path on the clipboard, e.g. to paste into
+    /// Explorer's address bar or a terminal.
+    fn copyPath(self: *App, target: ChildSnapshot) void {
+        const node = target.node;
+        const path = scanner.buildPathAlloc(self.gpa, node) catch {
+            self.notify(.failure, "Couldn't copy the path of \"{s}\"", .{node.name}, "Out of memory.", .{});
+            return;
+        };
+        defer self.gpa.free(path);
+        const path_z = self.gpa.allocSentinel(u8, path.len, 0) catch {
+            self.notify(.failure, "Couldn't copy the path of \"{s}\"", .{node.name}, "Out of memory.", .{});
+            return;
+        };
+        defer self.gpa.free(path_z);
+        @memcpy(path_z, path);
+
+        rl.setClipboardText(path_z);
+        self.notify(.success, "Path copied", .{}, "{s}", .{path});
     }
 
     // --- delete: confirm, run, report ----------------------------------------
