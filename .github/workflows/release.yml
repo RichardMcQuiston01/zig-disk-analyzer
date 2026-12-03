@@ -1,0 +1,68 @@
+# Builds DiskMosaic for Windows and publishes a GitHub Release when a version
+# tag such as v0.2.0 is pushed. See RELEASING.md.
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+
+permissions:
+  contents: write # create the release and upload the zip
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - name: Check out the tagged commit
+        uses: actions/checkout@v4
+
+      - name: Install Zig
+        uses: mlugg/setup-zig@v2
+        with:
+          version: 0.16.0
+
+      # The tag names the release and build.zig.zon's version goes into the
+      # .exe's Properties > Details, so they must agree.
+      - name: Check the tag matches build.zig.zon
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $zon = Get-Content build.zig.zon -Raw
+          if ($zon -notmatch '\.version\s*=\s*"([^"]+)"') {
+            Write-Error "Couldn't find .version in build.zig.zon."
+            exit 1
+          }
+          $version = $Matches[1]
+          if ("v$version" -ne $tag) {
+            Write-Error "Tag $tag doesn't match .version = `"$version`" in build.zig.zon. Bump the version, merge it, then tag that commit."
+            exit 1
+          }
+          "VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Run the tests
+        run: zig build test
+
+      - name: Build the release exe
+        run: zig build -Doptimize=ReleaseFast
+
+      - name: Package the zip
+        shell: pwsh
+        run: |
+          $name = "DiskMosaic-v$env:VERSION-windows-x64"
+          New-Item -ItemType Directory -Path $name | Out-Null
+          Copy-Item zig-out/bin/diskmosaic.exe, README.md, LICENSE -Destination $name
+          Compress-Archive -Path "$name/*" -DestinationPath "$name.zip"
+          "ZIP=$name.zip" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Publish the release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ${{ env.ZIP }}
+          generate_release_notes: true
+          body: |
+            ## Download
+
+            Download `${{ env.ZIP }}` below, unzip it anywhere, and run `diskmosaic.exe`. No installer is needed.
+
+            **Windows SmartScreen:** the first time you run it, Windows may say "Windows protected your PC". This is because the app isn't signed with a paid certificate, not because anything harmful was found. Click **More info**, then **Run anyway**. The zip was built by GitHub Actions from the source code in this repository, so you can read exactly what it does. See the README for more.
