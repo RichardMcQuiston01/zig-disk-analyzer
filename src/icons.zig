@@ -19,6 +19,7 @@ pub const Icon = enum {
     show,
     copy,
     close,
+    disk_cleanup,
 
     pub fn shapes(self: Icon) []const Shape {
         return switch (self) {
@@ -33,6 +34,7 @@ pub const Icon = enum {
             .show => &show_shapes,
             .copy => &copy_shapes,
             .close => &close_shapes,
+            .disk_cleanup => &disk_cleanup_shapes,
         };
     }
 };
@@ -191,6 +193,27 @@ const copy_shapes = [_]Shape{
 const close_shapes = [_]Shape{
     line(0.18, 0.18, 0.82, 0.82),
     line(0.82, 0.18, 0.18, 0.82),
+};
+
+// A drive with a scrubbing brush resting on it: Windows' Disk Cleanup.
+const disk_cleanup_shapes = [_]Shape{
+    // Drive.
+    line(0.06, 0.62, 0.94, 0.62),
+    line(0.94, 0.62, 0.94, 0.92),
+    line(0.94, 0.92, 0.06, 0.92),
+    line(0.06, 0.92, 0.06, 0.62),
+    dot(0.80, 0.77, 0.06),
+    // Brush back, handle and knob.
+    line(0.40, 0.14, 0.90, 0.14),
+    line(0.90, 0.14, 0.90, 0.30),
+    line(0.90, 0.30, 0.40, 0.30),
+    line(0.40, 0.30, 0.40, 0.14),
+    line(0.40, 0.22, 0.18, 0.14),
+    dot(0.12, 0.12, 0.09),
+    // Bristles.
+    line(0.48, 0.30, 0.48, 0.50),
+    line(0.65, 0.30, 0.65, 0.50),
+    line(0.82, 0.30, 0.82, 0.50),
 };
 
 fn inUnitSquare(x: f32, y: f32) bool {

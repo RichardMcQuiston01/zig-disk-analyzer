@@ -720,6 +720,15 @@ pub const App = struct {
         return hovered and clicked();
     }
 
+    /// A button that starts a Windows tool. Disk Cleanup has an icon and
+    /// follows the Button type setting; the others always show their name.
+    fn actionButton(self: *App, right: *f32, y: f32, tool: advice.Action) bool {
+        return switch (tool) {
+            .disk_cleanup => self.toolButton(right, y, .disk_cleanup, tool.label(), tool.label()),
+            .storage_settings, .empty_recycle_bin => self.button(right, y, tool.label()),
+        };
+    }
+
     /// Draw `icon` in a `size` pixel square whose top-left corner is (x, y).
     fn drawIcon(self: *App, icon: Icon, x: f32, y: f32, size: f32, color: rl.Color) void {
         const thick = @max(1.5, @round(self.s(2)));
@@ -1451,7 +1460,7 @@ pub const App = struct {
         // Disk Cleanup covers many of these at once, so it's always offered.
         var header_right = panel.x + panel.width - pad;
         const header_btn_y = y + (self.typo.pxF(text_heading) - (self.typo.pxF(text_body) + self.s(16))) / 2;
-        if (self.button(&header_right, header_btn_y, advice.Action.disk_cleanup.label())) self.runTool(.disk_cleanup);
+        if (self.actionButton(&header_right, header_btn_y, .disk_cleanup)) self.runTool(.disk_cleanup);
         y += self.typo.pxF(text_heading) + self.s(8);
 
         const findings = state.report.findings.items;
@@ -1623,7 +1632,7 @@ pub const App = struct {
         if (self.toolButton(&right, cy, .open_folder, "Open Folder", "Open Folder")) result = .open;
         if (f.rule.command != null and self.toolButton(&right, cy, .copy, "Copy Command", "Copy Command")) result = .copy_command;
         if (f.rule.action) |tool| {
-            if (self.button(&right, cy, tool.label())) result = .tool;
+            if (self.actionButton(&right, cy, tool)) result = .tool;
         }
         return result;
     }
