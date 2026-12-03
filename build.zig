@@ -54,7 +54,25 @@ pub fn build(b: *std.Build) void {
     if (target.result.os.tag == .windows and !is_debug) {
         exe.subsystem = .windows;
     }
-    b.installArtifact(exe);
+    const install_exe = b.addInstallArtifact(exe, .{});
+    b.getInstallStep().dependOn(&install_exe.step);
+
+    // On Windows, move a running copy of the app out of the way before
+    // installing over it, so building while DiskMosaic is open works.
+    if (builtin.os.tag == .windows and target.result.os.tag == .windows) {
+        const mover = b.addExecutable(.{
+            .name = "move_running_exe",
+            .root_module = b.createModule(.{
+                .root_source_file = b.path("tools/move_running_exe.zig"),
+                .target = b.graph.host,
+            }),
+        });
+        const move_aside = b.addRunArtifact(mover);
+        move_aside.has_side_effects = true;
+        move_aside.addDirectoryArg(installBinDir(b));
+        move_aside.addArg(b.fmt("{s}.exe", .{exe.name}));
+        install_exe.step.dependOn(&move_aside.step);
+    }
 
     const run_cmd = b.addRunArtifact(exe);
     run_cmd.step.dependOn(b.getInstallStep());
@@ -84,6 +102,13 @@ pub fn build(b: *std.Build) void {
         });
         test_step.dependOn(&b.addRunArtifact(t).step);
     }
+}
+
+/// The install `bin` folder. Zig 0.16 gives its path while configuring;
+/// 0.17 only knows it while building, so it is passed as a lazy path.
+fn installBinDir(b: *std.Build) std.Build.LazyPath {
+    if (@hasDecl(std.Build, "getInstallPath")) return .{ .cwd_relative = b.getInstallPath(.bin, "") };
+    return b.graph.path(.install_bin, "");
 }
 
 fn linkRaylib(

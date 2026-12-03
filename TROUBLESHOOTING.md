@@ -6,10 +6,14 @@
 
 ## Build Fails While the App Is Open
 
-Windows locks a program while it runs.
-If the app is open, `zig build` cannot replace `zig-out\bin\diskmosaic.exe`, and the build fails.
+Windows locks a program while it runs, so `zig build` cannot write over `zig-out\bin\diskmosaic.exe` while the app is open.
 
-Close the app, then build again.
+The build handles this for you.
+Before installing, it renames the running copy to `diskmosaic.exe.old`, which Windows allows, then installs the new one.
+The open window keeps running the old version. Close it and start the app again to use the new build.
+The `.old` file is deleted by the next build once nothing is running it.
+
+If the build still fails with `AccessDenied`, something else has the file open, such as an antivirus scan. Close the app and build again.
 
 [Back to Top](#troubleshooting)
 
