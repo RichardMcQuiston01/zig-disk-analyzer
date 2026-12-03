@@ -186,6 +186,8 @@ pub const App = struct {
     settings_open: bool = false,
     /// The icon button under the mouse this frame, if its name should pop up.
     button_tip: ?ButtonTip = null,
+    /// When a web link was last clicked, for the "Opening browser" spinner.
+    link_opened_at: ?f64 = null,
 
     scan: ?*scanner.Scan = null,
     mode: Mode = .picker,
@@ -456,6 +458,7 @@ pub const App = struct {
 
         // Last, so a tooltip shows above any dialog its button is in.
         self.drawButtonTip();
+        self.drawLinkSpinner();
         self.drawNotice();
         rl.endDrawing();
     }
@@ -508,7 +511,7 @@ pub const App = struct {
         if (hovered) {
             const underline_y = @round(top + (h + self.typo.pxF(size)) / 2 + self.s(1));
             rl.drawLine(.{ .x = x, .y = underline_y }, .{ .x = x + url_w, .y = underline_y }, 1, col_text);
-            if (clicked()) rl.openUrl(support_url);
+            if (clicked()) self.openLink(support_url);
         }
     }
 
@@ -1354,6 +1357,58 @@ pub const App = struct {
         self.notice = n;
     }
 
+    /// Open a web link without freezing the window, and show a spinner
+    /// until the browser has had time to come up.
+    fn openLink(self: *App, url: [:0]const u8) void {
+        if (shell.openLinkInBackground(url)) self.link_opened_at = rl.time();
+    }
+
+    /// The spinner stays at least this long, since the browser window
+    /// usually appears a moment after Windows accepts the link.
+    const link_spinner_min_seconds = 1.5;
+    /// And at most this long, in case the browser never answers.
+    const link_spinner_max_seconds = 15.0;
+
+    /// A small "Opening browser..." box with a spinner, next to the mouse.
+    fn drawLinkSpinner(self: *App) void {
+        const opened_at = self.link_opened_at orelse return;
+        const now = rl.time();
+        const elapsed = now - opened_at;
+        const busy = shell.linkOpening() and elapsed < link_spinner_max_seconds;
+        if (!busy and elapsed >= link_spinner_min_seconds) {
+            self.link_opened_at = null;
+            return;
+        }
+
+        const label = "Opening browser...";
+        const pad = self.s(8);
+        const spin = @round(self.typo.pxF(text_status) + self.s(2));
+        const gap = self.s(8);
+        const w = pad * 2 + spin + gap + self.typo.measure(label, text_status);
+        const h = pad * 2 + spin;
+
+        // Below and to the right of the mouse, kept inside the window.
+        const sw: f32 = @floatFromInt(rl.screenWidth());
+        const sh: f32 = @floatFromInt(rl.screenHeight());
+        const mouse = rl.mousePosition();
+        var x = mouse.x + self.s(16);
+        var y = mouse.y + self.s(20);
+        if (x + w > sw - self.s(4)) x = mouse.x - w - self.s(8);
+        if (y + h > sh - self.s(4)) y = mouse.y - h - self.s(8);
+        x = @round(@max(self.s(4), x));
+        y = @round(@max(self.s(4), y));
+
+        const r = rl.Rectangle{ .x = x, .y = y, .width = w, .height = h };
+        rl.drawRectangleRounded(r, 0.3, 6, col_tooltip);
+        rl.drawRectangleLines(r, 1, col_border);
+
+        // A three-quarter ring turning once a second.
+        const start: f32 = @floatCast(@mod(now * 360.0, 360.0));
+        const center = rl.Vector2{ .x = x + pad + spin / 2, .y = y + pad + spin / 2 };
+        rl.drawArc(center, spin / 2 - self.s(1), start, start + 270, @max(1.5, @round(self.s(2))), col_accent);
+        self.typo.drawCentered(label, x + pad + spin + gap, y, h, text_status, col_text);
+    }
+
     fn drawNotice(self: *App) void {
         if (self.notice == null) return;
         const notice = &self.notice.?;
@@ -1831,7 +1886,7 @@ pub const App = struct {
         // Always underlined, so it reads as a link inside a sentence.
         const underline_y = @round(y + (about_h + self.typo.pxF(text_body)) / 2 + self.s(1));
         rl.drawLine(.{ .x = link_x, .y = underline_y }, .{ .x = link_x + link_w, .y = underline_y }, 1, if (link_hovered) col_text else col_accent);
-        if (link_hovered and clicked()) rl.openUrl(repo_url);
+        if (link_hovered and clicked()) self.openLink(repo_url);
         y += about_h + section_gap;
 
         if (!self.typo.usingTtf()) {

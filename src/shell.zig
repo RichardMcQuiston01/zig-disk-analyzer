@@ -67,6 +67,46 @@ pub fn emptyRecycleBin(owner: ?*anyopaque) bool {
     return win32.SHEmptyRecycleBinW(owner, null, 0) >= 0;
 }
 
+/// True while a link is being handed to the browser on a background thread.
+var link_opening = std.atomic.Value(bool).init(false);
+
+/// Open a web link in the default browser on a background thread. Starting
+/// the browser can take a few seconds, and doing it here keeps the window
+/// drawing meanwhile. `url` must live for the whole program, such as a
+/// string literal. Returns false if a link is already being opened.
+pub fn openLinkInBackground(url: [:0]const u8) bool {
+    if (link_opening.swap(true, .acq_rel)) return false;
+    const thread = std.Thread.spawn(.{}, openLink, .{url}) catch {
+        // No thread: open it here instead, and freeze for a moment.
+        openLink(url);
+        return true;
+    };
+    thread.detach();
+    return true;
+}
+
+/// True until the browser has been asked to open the last link.
+pub fn linkOpening() bool {
+    return link_opening.load(.acquire);
+}
+
+fn openLink(url: [:0]const u8) void {
+    defer link_opening.store(false, .release);
+    if (is_windows) {
+        ensureComOnThisThread();
+        defer if (com_initialized) {
+            win32.CoUninitialize();
+            com_initialized = false;
+        };
+        const gpa = std.heap.page_allocator;
+        const wide = toWide(gpa, url) catch return;
+        defer gpa.free(wide);
+        _ = win32.ShellExecuteW(null, win32.verb_open, wide.ptr, null, null, win32.sw_shownormal);
+        return;
+    }
+    rl.openUrl(url.ptr);
+}
+
 /// Open the folder containing `path`, with the item selected where supported.
 pub fn revealInFolder(gpa: std.mem.Allocator, path: []const u8) OpenError!void {
     if (is_windows) {
