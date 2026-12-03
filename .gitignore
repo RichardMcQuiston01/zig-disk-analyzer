@@ -20,9 +20,11 @@ zig-pkg/
 
 # --- App runtime files -----------------------------------------------------------
 # Per-user settings, written next to the executable.
+diskmosaic.ini
+# The settings file's name before the app was renamed.
 diskviz.ini
 # Folder summaries saved by the Export button, next to the executable.
-diskviz-export-*.json
+diskmosaic-export-*.json
 
 # Temporary folders created by the unit tests (normally removed automatically,
 # but left behind if a test run is interrupted).

@@ -31,7 +31,7 @@ pub fn build(b: *std.Build) void {
     } else null;
 
     const exe = b.addExecutable(.{
-        .name = "diskviz",
+        .name = "diskmosaic",
         .root_module = b.createModule(.{
             .root_source_file = b.path("src/main.zig"),
             .target = target,

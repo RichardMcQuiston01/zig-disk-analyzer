@@ -99,7 +99,7 @@ A scan can hold millions of files, which is too much to paste into a chat.
 
 1. Open the folder you want advice on, for example `C:\Users`.
 2. Wait for the scan to finish, then click **Export**.
-3. The app saves `diskviz-export-<folder>-<date>.json` next to the app and shows it in File Explorer.
+3. The app saves `diskmosaic-export-<folder>-<date>.json` next to the app and shows it in File Explorer.
 4. Attach or paste the file into an AI assistant and ask what is safe to remove or move.
 
 The file contains:

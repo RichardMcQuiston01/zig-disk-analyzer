@@ -31,7 +31,7 @@ You do not need to download anything else.
    zig build run -Doptimize=ReleaseFast
    ```
 
-The app is saved as `zig-out\bin\diskviz.exe`.
+The app is saved as `zig-out\bin\diskmosaic.exe`.
 It is one file. You can copy it anywhere and run it.
 
 On Windows, the build uses the `x86_64-windows-gnu` target by default.
@@ -65,7 +65,7 @@ Ubuntu does not have a raylib package, so you use the official raylib release in
 4. Start it:
 
    ```sh
-   ./zig-out/bin/diskviz
+   ./zig-out/bin/diskmosaic
    ```
 
 The app looks for the Liberation fonts first, then DejaVu.

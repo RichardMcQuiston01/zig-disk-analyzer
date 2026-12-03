@@ -19,7 +19,7 @@ Planned quality-of-life improvements, with implementation notes.
 ## Settings menu
 
 A **Settings** button in the top bar opens a panel. Choices persist between
-runs in a small config file next to the executable (`diskviz.ini`).
+runs in a small config file next to the executable (`diskmosaic.ini`).
 
 ### Font
 

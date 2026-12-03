@@ -7,7 +7,7 @@
 ## Build Fails While the App Is Open
 
 Windows locks a program while it runs.
-If the app is open, `zig build` cannot replace `zig-out\bin\diskviz.exe`, and the build fails.
+If the app is open, `zig build` cannot replace `zig-out\bin\diskmosaic.exe`, and the build fails.
 
 Close the app, then build again.
 

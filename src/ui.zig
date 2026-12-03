@@ -504,7 +504,7 @@ pub const App = struct {
         const sw: f32 = @floatFromInt(rl.screenWidth());
         const margin = self.s(30);
 
-        self.typo.draw("Disk Usage Analyzer", margin, self.s(36), text_title, col_text);
+        self.typo.draw("DiskMosaic", margin, self.s(36), text_title, col_text);
         self.typo.draw("Choose a drive or volume to scan", margin, self.s(36) + self.typo.pxF(text_title) + self.s(10), text_subtitle, col_text_dim);
 
         var right = sw - margin;
@@ -1374,18 +1374,27 @@ pub const App = struct {
 
 // --- settings persistence ----------------------------------------------------
 
-/// `<exe dir>/diskviz.ini`, NUL-terminated in `buf`.
+/// `<exe dir>/diskmosaic.ini`, NUL-terminated in `buf`.
 fn settingsPath(buf: []u8) ?[:0]const u8 {
+    return settingsPathNamed(buf, settings_mod.file_name);
+}
+
+fn settingsPathNamed(buf: []u8, name: []const u8) ?[:0]const u8 {
     const dir = std.mem.span(rl.applicationDirectory());
-    const written = std.fmt.bufPrint(buf[0 .. buf.len - 1], "{s}{s}", .{ dir, settings_mod.file_name }) catch return null;
+    const written = std.fmt.bufPrint(buf[0 .. buf.len - 1], "{s}{s}", .{ dir, name }) catch return null;
     buf[written.len] = 0;
     return buf[0..written.len :0];
 }
 
 fn loadSettings() Settings {
     var path_buf: [1024]u8 = undefined;
-    const path = settingsPath(&path_buf) orelse return .{};
-    if (!rl.fileExists(path.ptr)) return .{};
+    var path = settingsPath(&path_buf) orelse return .{};
+    if (!rl.fileExists(path.ptr)) {
+        // First run after the rename: fall back to the old file. The next
+        // change in Settings saves under the new name.
+        path = settingsPathNamed(&path_buf, settings_mod.legacy_file_name) orelse return .{};
+        if (!rl.fileExists(path.ptr)) return .{};
+    }
     const text = rl.loadFileText(path.ptr) orelse return .{};
     defer rl.unloadFileText(text);
     return settings_mod.parse(std.mem.span(text));

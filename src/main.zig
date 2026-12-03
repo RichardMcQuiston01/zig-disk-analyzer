@@ -1,4 +1,4 @@
-//! Disk Usage Analyzer — entry point.
+//! DiskMosaic — entry point.
 //!
 //! Opens a resizable window, builds the app, and runs the render loop. The
 //! heavy work (scanning) happens on a background thread owned by the app, so
@@ -58,7 +58,7 @@ pub fn main() !void {
     const io = threaded.io();
 
     rl.setConfigFlags(rl.flag_window_resizable | rl.flag_vsync_hint | rl.flag_msaa_4x_hint);
-    rl.initWindow(base_width, base_height, "Disk Usage Analyzer");
+    rl.initWindow(base_width, base_height, "DiskMosaic");
     defer rl.closeWindow();
     fitWindowToDisplayScale();
     rl.setTargetFps(60);
