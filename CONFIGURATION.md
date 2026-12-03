@@ -74,7 +74,8 @@ Under **Button type**, pick what the buttons along the top show.
 | `Text Only` | The name of each button, with no picture. |
 | `Both` | The picture and the name. |
 
-Buttons inside dialogs, such as **Done** and **Cancel**, always show text.
+The same choice applies to the **Copy Command**, **Open Folder**, **Show in DiskMosaic**, **Open Disk Cleanup** and **Close** buttons in the Cleanup Suggestions list.
+Other dialog buttons, such as **Done**, **Cancel** and **Empty Recycle Bin**, always show text.
 
 [Back to Top](#configuration)
 

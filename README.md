@@ -25,6 +25,28 @@ Windows is the main target, and it also runs on Linux.
 
 ## Getting Started
 
+### Download
+
+Windows users can skip building. Open the [Releases page](https://github.com/RichardMcQuiston01/zig-disk-analyzer/releases), download the newest `DiskMosaic-...-windows-x64.zip`, unzip it anywhere, and run `diskmosaic.exe`.
+There is no installer, and nothing is added to the system.
+
+#### Windows SmartScreen
+
+The first time you run the downloaded app, Windows may show a blue box saying **Windows protected your PC**.
+
+This does not mean anything harmful was found.
+Windows shows it for any program that is not signed with a paid code-signing certificate and that few people have downloaded yet.
+DiskMosaic is a free hobby project and is not signed.
+
+To run it, click **More info**, then **Run anyway**. Windows remembers the choice for that copy.
+
+If you would rather check first:
+
+- All the source code is in this repository. Every release zip is built from it by GitHub Actions, and the build log is public on the [Actions tab](https://github.com/RichardMcQuiston01/zig-disk-analyzer/actions).
+- The app only reads your drives. Apart from saving its settings file (`diskmosaic.ini`) next to the exe, it changes something only when you choose **Delete** (to the Recycle Bin), **Export**, or **Empty Recycle Bin**, or click a button that opens a Windows tool such as Disk Cleanup.
+- It never sends anything over the internet. The only link it opens is the Ko-fi or GitHub page, and only when you click it.
+- You can also build it yourself from the source, as described below.
+
 ### Prerequisites
 
 - Zig 0.16.0 or 0.17.0. Check your version with `zig version`.
@@ -113,6 +135,7 @@ See [Features](./FEATURES.md) for how each part works.
 - [Configuration](./CONFIGURATION.md): the settings and the settings file.
 - [Tech Stack](./TECH_STACK.md): the tools, the project layout, and design notes.
 - [Troubleshooting](./TROUBLESHOOTING.md): fixes for common problems.
+- [Releasing](./RELEASING.md): how a new version is published.
 - [Ideas](./IDEAS.md): planned improvements.
 
 [Back to Top](#table-of-contents)
