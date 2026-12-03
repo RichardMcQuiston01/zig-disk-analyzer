@@ -2,7 +2,7 @@
 
 [Back to README](./README.md)
 
-| [Settings Window](#settings-window) | [Font](#font) | [Text Size](#text-size) | [Small Files](#small-files) | [Settings File](#settings-file) |
+| [Settings Window](#settings-window) | [Font](#font) | [Text Size](#text-size) | [Small Files](#small-files) | [Button Type](#button-type) | [Settings File](#settings-file) |
 
 ## Settings Window
 
@@ -64,6 +64,20 @@ The line under the path says how many files are hidden in the open folder.
 
 [Back to Top](#configuration)
 
+## Button Type
+
+Under **Button type**, pick what the buttons along the top show.
+
+| Choice | What you see |
+|---|---|
+| `Icon Only` | A small picture on each button. Rest the mouse on a button to see its name. This is the default. |
+| `Text Only` | The name of each button, with no picture. |
+| `Both` | The picture and the name. |
+
+Buttons inside dialogs, such as **Done** and **Cancel**, always show text.
+
+[Back to Top](#configuration)
+
 ## Settings File
 
 Your choices are saved in `diskmosaic.ini`, in the same folder as the app.
@@ -78,6 +92,7 @@ The file looks like this:
 font=arial
 size=normal
 min_size=off
+buttons=icon
 ```
 
 | Key | Allowed values |
@@ -85,6 +100,7 @@ min_size=off
 | `font` | `arial`, `times`, `courier` |
 | `size` | `smaller`, `normal`, `larger` |
 | `min_size` | `off`, `mb1`, `mb10`, `mb100`, `gb1` |
+| `buttons` | `icon`, `text`, `both` |
 
 You can edit the file by hand while the app is closed.
 A value the app does not know is ignored, and that setting uses its default.

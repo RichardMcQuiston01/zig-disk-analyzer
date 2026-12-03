@@ -1,4 +1,5 @@
-//! User settings: font family, text size, and the small-file filter.
+//! User settings: font family, text size, the small-file filter, and what
+//! the toolbar buttons show.
 //!
 //! Pure data plus a tiny `key=value` text format, so it is unit-testable with
 //! no raylib or filesystem. Reading and writing the file is done by the UI.
@@ -74,10 +75,35 @@ pub const MinSizeChoice = enum {
     }
 };
 
+/// What the toolbar buttons show. With icons only, the name appears as a
+/// tooltip when the mouse rests on a button.
+pub const ButtonChoice = enum {
+    icon,
+    text,
+    both,
+
+    pub fn label(self: ButtonChoice) [:0]const u8 {
+        return switch (self) {
+            .icon => "Icon Only",
+            .text => "Text Only",
+            .both => "Both",
+        };
+    }
+
+    pub fn showsIcon(self: ButtonChoice) bool {
+        return self != .text;
+    }
+
+    pub fn showsText(self: ButtonChoice) bool {
+        return self != .icon;
+    }
+};
+
 pub const Settings = struct {
     font: FontChoice = .arial,
     size: SizeChoice = .normal,
     min_size: MinSizeChoice = .off,
+    buttons: ButtonChoice = .icon,
 };
 
 pub const file_name = "diskmosaic.ini";
@@ -103,6 +129,8 @@ pub fn parse(text: []const u8) Settings {
             if (std.meta.stringToEnum(SizeChoice, value)) |s| result.size = s;
         } else if (std.mem.eql(u8, key, "min_size")) {
             if (std.meta.stringToEnum(MinSizeChoice, value)) |m| result.min_size = m;
+        } else if (std.mem.eql(u8, key, "buttons")) {
+            if (std.meta.stringToEnum(ButtonChoice, value)) |b| result.buttons = b;
         }
     }
     return result;
@@ -112,8 +140,8 @@ pub fn parse(text: []const u8) Settings {
 pub fn format(buf: []u8, settings: Settings) ?[:0]u8 {
     const written = std.fmt.bufPrint(
         buf[0 .. buf.len - 1],
-        "# DiskMosaic settings\nfont={s}\nsize={s}\nmin_size={s}\n",
-        .{ @tagName(settings.font), @tagName(settings.size), @tagName(settings.min_size) },
+        "# DiskMosaic settings\nfont={s}\nsize={s}\nmin_size={s}\nbuttons={s}\n",
+        .{ @tagName(settings.font), @tagName(settings.size), @tagName(settings.min_size), @tagName(settings.buttons) },
     ) catch return null;
     buf[written.len] = 0;
     return buf[0..written.len :0];
@@ -121,7 +149,7 @@ pub fn format(buf: []u8, settings: Settings) ?[:0]u8 {
 
 test "parse round-trips format" {
     var buf: [128]u8 = undefined;
-    const original = Settings{ .font = .courier, .size = .larger, .min_size = .mb100 };
+    const original = Settings{ .font = .courier, .size = .larger, .min_size = .mb100, .buttons = .both };
     const text = format(&buf, original).?;
     const parsed = parse(text);
     try std.testing.expectEqual(original, parsed);
@@ -134,6 +162,9 @@ test "parse tolerates junk and keeps defaults" {
     try std.testing.expectEqual(MinSizeChoice.off, parsed.min_size);
     // A file written before the filter existed still loads.
     try std.testing.expectEqual(MinSizeChoice.off, parse("font=times\nsize=larger\n").min_size);
+    // A file written before the button setting existed gets icons.
+    try std.testing.expectEqual(ButtonChoice.icon, parse("font=times\n").buttons);
+    try std.testing.expectEqual(ButtonChoice.text, parse("buttons=text\n").buttons);
     try std.testing.expectEqual(Settings{}, parse(""));
 }
 

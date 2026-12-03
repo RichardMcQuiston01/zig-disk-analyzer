@@ -82,8 +82,8 @@ The message at the bottom of the window gives the reason. Common ones:
 |---|---|
 | Access denied | The item may be a protected system file, or it may need administrator rights. |
 | A file is in use by another program | Close the program using the file, then try again. |
-| The item no longer exists | It was moved or deleted after the scan. Click **Rescan**. |
-| Some items couldn't be moved | Part of the folder was moved. Click **Rescan** to see what is left. |
+| The item no longer exists | It was moved or deleted after the scan. Click **Rescan Drive**. |
+| Some items couldn't be moved | Part of the folder was moved. Click **Rescan Drive** to see what is left. |
 | Nothing was deleted | You said no when Windows asked about deleting for good. Nothing changed. |
 
 [Back to Top](#troubleshooting)
