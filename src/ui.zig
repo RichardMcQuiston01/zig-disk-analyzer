@@ -621,7 +621,7 @@ pub const App = struct {
         const change = self.toolButton(&x, btn_y, .drive, "Change Drive", "Change Drive");
         const rescan = self.toolButton(&x, btn_y, .rescan, "Rescan", "Rescan Drive");
         const refresh = self.toolButton(&x, btn_y, .refresh, "Refresh", "Rescan Folder (F5)") or (input_enabled and rl.keyPressed(rl.key_f5));
-        const export_clicked = self.toolButton(&x, btn_y, .export_file, "Export", "Export this folder to a file");
+        const export_clicked = self.toolButton(&x, btn_y, .export_file, "Export", "Export Folder");
         const up = self.toolButton(&x, btn_y, .up, "Up", "Go Up");
         const open_settings = self.toolButton(&x, btn_y, .settings, "Settings", "Settings");
 
