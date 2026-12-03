@@ -20,6 +20,7 @@ const settings_mod = @import("settings.zig");
 const typography = @import("typography.zig");
 const shell = @import("shell.zig");
 const exporter = @import("export.zig");
+const layout = @import("layout.zig");
 
 const Node = model.Node;
 const Rect = treemap.Rect;
@@ -86,6 +87,10 @@ const list_width_max: f32 = 560;
 /// How often (seconds) the view re-reads the growing tree while scanning.
 /// Re-sorting a large folder every frame would waste CPU the scan could use.
 const live_refresh_interval: f64 = 0.25;
+
+const base_footer_h: f32 = 30;
+const support_text = "Buy Me a Coffee at my Ko-Fi shop:";
+const support_url = "https://ko-fi.com/mcqforyoudesign";
 
 /// Sample text for the settings preview (includes accented and non-Latin
 /// letters, which only render with a TTF font).
@@ -395,6 +400,10 @@ pub const App = struct {
     }
 
     pub fn frame(self: *App) void {
+        // Checked every frame so dragging the window to a monitor with a
+        // different scale takes effect at once.
+        self.typo.setDisplayScale(rl.windowScaleDpi());
+
         rl.beginDrawing();
         rl.clearBackground(col_bg);
 
@@ -412,6 +421,8 @@ pub const App = struct {
             .browsing => self.drawBrowser(),
         }
 
+        self.drawFooter();
+
         const top_now = self.overlay();
         input_enabled = top_now == top_at_start;
         switch (top_now) {
@@ -425,6 +436,46 @@ pub const App = struct {
 
         self.drawNotice();
         rl.endDrawing();
+    }
+
+    /// Height of the support banner along the bottom of the window.
+    fn footerHeight(self: *const App) f32 {
+        return self.s(base_footer_h);
+    }
+
+    /// The support banner: a line of text and a link that opens in the
+    /// browser. Drawn under any open dialog, so it dims and stops reacting
+    /// to clicks along with the rest of the screen.
+    fn drawFooter(self: *App) void {
+        const sw: f32 = @floatFromInt(rl.screenWidth());
+        const sh: f32 = @floatFromInt(rl.screenHeight());
+        const h = self.footerHeight();
+        const top = sh - h;
+
+        rl.drawRectangle(0, @intFromFloat(top), @intFromFloat(sw), @intFromFloat(@ceil(h)), col_panel);
+        rl.drawLine(.{ .x = 0, .y = top }, .{ .x = sw, .y = top }, 1, col_border);
+
+        const gap = self.s(8);
+        const text_w = self.typo.measure(support_text, text_status);
+        const url_w = self.typo.measure(support_url, text_status);
+        // In a very narrow window, drop the sentence and keep the link.
+        const show_text = text_w + gap + url_w <= sw - self.s(base_pad) * 2;
+        const total_w = if (show_text) text_w + gap + url_w else url_w;
+        var x = @round((sw - total_w) / 2);
+
+        if (show_text) {
+            self.typo.drawCentered(support_text, x, top, h, text_status, col_text_dim);
+            x += text_w + gap;
+        }
+
+        const link = rl.Rectangle{ .x = x - self.s(4), .y = top, .width = url_w + self.s(8), .height = h };
+        const hovered = hovering(link);
+        self.typo.drawCentered(support_url, x, top, h, text_status, if (hovered) col_text else col_accent);
+        if (hovered) {
+            const underline_y = @round(top + (h + self.typo.pxF(text_status)) / 2 + self.s(1));
+            rl.drawLine(.{ .x = x, .y = underline_y }, .{ .x = x + url_w, .y = underline_y }, 1, col_text);
+            if (clicked()) rl.openUrl(support_url);
+        }
     }
 
     fn overlay(self: *const App) Overlay {
@@ -459,17 +510,28 @@ pub const App = struct {
         var right = sw - margin;
         if (self.button(&right, self.s(36), "Settings")) self.settings_open = true;
 
-        const btn_w = self.s(260);
-        const btn_h = self.s(64);
+        // Cards grow when there are only a few drives and shrink when there
+        // are many, so they use the window instead of sitting in a corner.
+        const sh: f32 = @floatFromInt(rl.screenHeight());
         const gap = self.s(16);
-        const cols: usize = @max(1, @as(usize, @intFromFloat((sw - margin * 2 + gap) / (btn_w + gap))));
         const start_y = self.s(150);
+        const grid = layout.cardGrid(
+            self.roots.len,
+            sw - margin * 2,
+            sh - start_y - margin - self.footerHeight(),
+            self.s(260),
+            self.s(64),
+            gap,
+        );
+        const cols = grid.cols;
+        const btn_w = self.s(260) * grid.scale;
+        const btn_h = self.s(64) * grid.scale;
 
         for (self.roots, 0..) |root_entry, i| {
             const cx = margin + @as(f32, @floatFromInt(i % cols)) * (btn_w + gap);
             const cy = start_y + @as(f32, @floatFromInt(i / cols)) * (btn_h + gap);
             const r = rl.Rectangle{ .x = cx, .y = cy, .width = btn_w, .height = btn_h };
-            if (self.drawDriveButton(r, root_entry)) {
+            if (self.drawDriveButton(r, root_entry, grid.scale)) {
                 self.startScan(root_entry.path) catch {};
             }
         }
@@ -479,15 +541,21 @@ pub const App = struct {
         }
     }
 
-    fn drawDriveButton(self: *App, r: rl.Rectangle, root_entry: drives.Root) bool {
+    /// `scale` is the card grid's size multiplier; text and padding follow it.
+    fn drawDriveButton(self: *App, r: rl.Rectangle, root_entry: drives.Root, scale: f32) bool {
         const hovered = hovering(r);
         rl.drawRectangleRounded(r, 0.18, 8, if (hovered) col_panel_alt else col_panel);
         rl.drawRectangleLines(r, if (hovered) 2 else 1, if (hovered) col_accent else col_border);
 
+        const label_size = 24 * scale;
+        const hint_size = text_tile * scale;
+        const pad_x = self.s(18) * scale;
+        const pad_y = self.s(10) * scale;
+
         var buf: [256]u8 = undefined;
-        const label = self.typo.fit(&buf, root_entry.label, r.width - self.s(36), 24);
-        self.typo.draw(label, r.x + self.s(18), r.y + self.s(10), 24, col_text);
-        self.typo.draw("Scan >", r.x + self.s(18), r.y + r.height - self.s(10) - self.typo.pxF(text_tile), text_tile, col_text_dim);
+        const label = self.typo.fit(&buf, root_entry.label, r.width - pad_x * 2, label_size);
+        self.typo.draw(label, r.x + pad_x, r.y + pad_y, label_size, col_text);
+        self.typo.draw("Scan >", r.x + pad_x, r.y + r.height - pad_y - self.typo.pxF(hint_size), hint_size, col_text_dim);
         return hovered and clicked();
     }
 
@@ -506,8 +574,9 @@ pub const App = struct {
         if (list_w > list_width_max * self.typo.factor()) list_w = list_width_max * self.typo.factor();
         list_w = @min(list_w, sw * 0.6);
 
-        const list_area = rl.Rectangle{ .x = 0, .y = top_bar_h, .width = list_w, .height = sh - top_bar_h };
-        const map_area = rl.Rectangle{ .x = list_w, .y = top_bar_h, .width = sw - list_w, .height = sh - top_bar_h };
+        const content_h = sh - top_bar_h - self.footerHeight();
+        const list_area = rl.Rectangle{ .x = 0, .y = top_bar_h, .width = list_w, .height = content_h };
+        const map_area = rl.Rectangle{ .x = list_w, .y = top_bar_h, .width = sw - list_w, .height = content_h };
 
         self.drawList(list_area);
         self.drawTreemap(map_area);
@@ -1162,7 +1231,7 @@ pub const App = struct {
         const text_w = @max(self.typo.measure(title, text_body), if (has_detail) self.typo.measure(detail, text_status) else 0);
         const w = text_w + pad * 2 + bar_w;
         const h = pad * 2 + self.typo.pxF(text_body) + if (has_detail) self.s(5) + self.typo.pxF(text_status) else 0;
-        const r = rl.Rectangle{ .x = @round((sw - w) / 2), .y = @round(sh - h - self.s(20)), .width = w, .height = h };
+        const r = rl.Rectangle{ .x = @round((sw - w) / 2), .y = @round(sh - h - self.s(20) - self.footerHeight()), .width = w, .height = h };
 
         const accent = switch (notice.kind) {
             .success => col_success_text,

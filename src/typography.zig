@@ -5,8 +5,9 @@
 //! asks for, cached, and drawn at whole-pixel positions: text stays crisp at
 //! all three size settings.
 //!
-//! Callers pass *base* sizes (the sizes at "Normal"); this module applies the
-//! size factor. If the chosen font file can't be found, it falls back to
+//! Callers pass *base* sizes (the sizes at "Normal" on a 100% display); this
+//! module applies the size setting and the display's scale, so text and layout
+//! are the same physical size on a high-DPI laptop as on an ordinary monitor. If the chosen font file can't be found, it falls back to
 //! raylib's built-in font (ASCII only).
 
 const std = @import("std");
@@ -64,6 +65,8 @@ const CachedFont = struct {
 pub const Typography = struct {
     font_choice: FontChoice,
     size_choice: SizeChoice,
+    /// The monitor's display scale (1.0 at 100%, 2.0 at 200%).
+    display_scale: f32 = 1.0,
 
     /// Resolved path of the chosen font file. Stored as a length into
     /// `path_buf`, never as a slice: `Typography` is copied by value, and a
@@ -110,11 +113,19 @@ pub const Typography = struct {
         return @ptrCast(&self.path_buf);
     }
 
-    pub fn factor(self: *const Typography) f32 {
-        return self.size_choice.factor();
+    /// Follow the display scale of the monitor the window is on. Cheap to
+    /// call every frame; fonts are cached by pixel size, so they stay valid.
+    pub fn setDisplayScale(self: *Typography, scale: f32) void {
+        self.display_scale = scale;
     }
 
-    /// Scale a layout metric (padding, row height, ...) by the size setting.
+    /// Everything the UI draws is multiplied by this: the size setting times
+    /// the display scale.
+    pub fn factor(self: *const Typography) f32 {
+        return self.size_choice.factor() * self.display_scale;
+    }
+
+    /// Scale a layout metric (padding, row height, ...) by `factor`.
     pub fn s(self: *const Typography, value: f32) f32 {
         return value * self.factor();
     }

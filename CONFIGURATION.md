@@ -44,6 +44,9 @@ The built-in font only has basic English letters, so other letters show as `?`.
 
 The whole layout grows or shrinks with the text, including rows, buttons, and icons.
 
+The app also follows your display's scale setting.
+On a laptop set to 150% or 200% in Windows display settings, everything is drawn that much larger, so `Normal` looks the same size as on an ordinary monitor.
+
 The first time a size is used, the app draws each letter at that exact size.
 This keeps text sharp, but it can cause a short pause after you change a setting.
 
