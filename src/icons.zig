@@ -21,6 +21,14 @@ pub const Icon = enum {
     close,
     disk_cleanup,
     scan,
+    new_file,
+    revert,
+    check,
+    edit,
+    trash,
+    moon,
+    sun,
+    system_theme,
 
     pub fn shapes(self: Icon) []const Shape {
         return switch (self) {
@@ -37,6 +45,14 @@ pub const Icon = enum {
             .close => &close_shapes,
             .disk_cleanup => &disk_cleanup_shapes,
             .scan => &scan_shapes,
+            .new_file => &new_file_shapes,
+            .revert => &revert_shapes,
+            .check => &check_shapes,
+            .edit => &edit_shapes,
+            .trash => &trash_shapes,
+            .moon => &moon_shapes,
+            .sun => &sun_shapes,
+            .system_theme => &system_theme_shapes,
         };
     }
 };
@@ -224,6 +240,101 @@ const scan_shapes = [_]Shape{
     line(0.40, 0.29, 0.40, 0.71),
     line(0.40, 0.71, 0.72, 0.50),
     line(0.72, 0.50, 0.40, 0.29),
+};
+
+// A page with a folded corner and a plus: a new palette.
+const new_file_shapes = [_]Shape{
+    line(0.18, 0.08, 0.60, 0.08),
+    line(0.60, 0.08, 0.82, 0.30),
+    line(0.82, 0.30, 0.82, 0.92),
+    line(0.82, 0.92, 0.18, 0.92),
+    line(0.18, 0.92, 0.18, 0.08),
+    line(0.60, 0.08, 0.60, 0.30),
+    line(0.60, 0.30, 0.82, 0.30),
+    line(0.50, 0.46, 0.50, 0.78),
+    line(0.34, 0.62, 0.66, 0.62),
+};
+
+/// An arrowhead at the counterclockwise end of an arc, pointing back along it.
+fn arcTailHead(comptime a: Arc, size: f32) Shape {
+    const radians = std.math.degreesToRadians(a.start);
+    return head(a.cx + a.radius * @cos(radians), a.cy + a.radius * @sin(radians), a.start - 90 - 18, size);
+}
+
+// The refresh arrow, mirrored to turn counterclockwise: undo the changes.
+const revert_arc = Arc{ .cx = 0.5, .cy = 0.54, .radius = 0.33, .start = -120, .end = 150 };
+const revert_shapes = [_]Shape{
+    .{ .arc = revert_arc },
+    arcTailHead(revert_arc, 0.22),
+};
+
+// A check mark: use this.
+const check_shapes = [_]Shape{
+    line(0.12, 0.52, 0.40, 0.80),
+    line(0.40, 0.80, 0.88, 0.22),
+};
+
+// A pencil, point down to the left: edit.
+const edit_shapes = [_]Shape{
+    line(0.304, 0.824, 0.864, 0.264),
+    line(0.176, 0.696, 0.736, 0.136),
+    line(0.864, 0.264, 0.736, 0.136),
+    line(0.304, 0.824, 0.12, 0.88),
+    line(0.176, 0.696, 0.12, 0.88),
+    // The band above the eraser.
+    line(0.764, 0.364, 0.636, 0.236),
+};
+
+// A waste bin with its lid: delete.
+const trash_shapes = [_]Shape{
+    line(0.10, 0.22, 0.90, 0.22),
+    line(0.38, 0.22, 0.38, 0.10),
+    line(0.38, 0.10, 0.62, 0.10),
+    line(0.62, 0.10, 0.62, 0.22),
+    line(0.20, 0.22, 0.26, 0.90),
+    line(0.26, 0.90, 0.74, 0.90),
+    line(0.74, 0.90, 0.80, 0.22),
+    line(0.42, 0.36, 0.42, 0.76),
+    line(0.58, 0.36, 0.58, 0.76),
+};
+
+// A crescent: one circle with a second circle cut out of its upper right.
+// The arcs end where the two circles cross.
+const moon_shapes = [_]Shape{
+    arc(0.5, 0.5, 0.38, 6.97, 263.03),
+    arc(0.68, 0.32, 0.30, 48.90, 221.10),
+};
+
+// A circle with eight rays.
+const sun_shapes = blk: {
+    var list: [9]Shape = undefined;
+    list[0] = arc(0.5, 0.5, 0.20, 0, 360);
+    for (1..9) |i| {
+        const angle = std.math.degreesToRadians(@as(f32, @floatFromInt(i - 1)) * 45);
+        list[i] = line(0.5 + 0.31 * @cos(angle), 0.5 + 0.31 * @sin(angle), 0.5 + 0.44 * @cos(angle), 0.5 + 0.44 * @sin(angle));
+    }
+    break :blk list;
+};
+
+// Half sun, half moon, apart, with a dotted line between: follow Windows.
+const system_theme_shapes = blk: {
+    var list: [11]Shape = undefined;
+    // Left: half a sun, with three rays.
+    list[0] = arc(0.42, 0.5, 0.22, 90, 270);
+    for (1..4, [_]f32{ 135, 180, 225 }) |i, degrees| {
+        const angle = std.math.degreesToRadians(degrees);
+        list[i] = line(0.42 + 0.30 * @cos(angle), 0.5 + 0.30 * @sin(angle), 0.42 + 0.40 * @cos(angle), 0.5 + 0.40 * @sin(angle));
+    }
+    // Right: half a crescent. The inner arc meets the outer one at its
+    // ends, (0.58, 0.28) and (0.58, 0.72).
+    list[4] = arc(0.58, 0.5, 0.22, -90, 90);
+    list[5] = arc(0.3175, 0.5, 0.3425, -39.97, 39.97);
+    // The dotted split.
+    for (6..11) |i| {
+        const top = 0.06 + @as(f32, @floatFromInt(i - 6)) * 0.2;
+        list[i] = line(0.5, top, 0.5, top + 0.08);
+    }
+    break :blk list;
 };
 
 fn inUnitSquare(x: f32, y: f32) bool {
