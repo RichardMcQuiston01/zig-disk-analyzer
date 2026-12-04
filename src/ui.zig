@@ -2448,7 +2448,7 @@ pub const App = struct {
 
         // Done button (bottom right). Escape or a click outside also closes.
         var right = panel.x + panel.width - pad;
-        const done = self.button(&right, y, "Done");
+        const done = self.toolButton(&right, y, .close, "Close", "Close");
         const clicked_outside = clicked() and !rl.pointInRect(rl.mousePosition(), panel);
         const escape = input_enabled and rl.keyPressed(rl.key_escape);
         if (done or clicked_outside or escape) self.settings_open = false;
