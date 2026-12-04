@@ -128,6 +128,20 @@ pub const ButtonChoice = enum {
     }
 };
 
+/// How tiles pick their color: by name (each folder its own color), or by
+/// the kind of file (all videos one color, all images another).
+pub const ColorByChoice = enum {
+    name,
+    type,
+
+    pub fn label(self: ColorByChoice) [:0]const u8 {
+        return switch (self) {
+            .name => "Name",
+            .type => "File type",
+        };
+    }
+};
+
 /// The app's colors: always dark, always light, or following Windows'
 /// "default app mode" (dark on other systems).
 pub const ThemeChoice = enum {
@@ -147,6 +161,7 @@ pub const ThemeChoice = enum {
 pub const Settings = struct {
     theme: ThemeChoice = .dark,
     tiles: TileKey = .{},
+    color_by: ColorByChoice = .name,
     font: FontChoice = .arial,
     size: SizeChoice = .normal,
     min_size: MinSizeChoice = .off,
@@ -174,6 +189,8 @@ pub fn parse(text: []const u8) Settings {
             if (std.meta.stringToEnum(ThemeChoice, value)) |t| result.theme = t;
         } else if (std.mem.eql(u8, key, "tiles")) {
             if (TileKey.init(value)) |t| result.tiles = t;
+        } else if (std.mem.eql(u8, key, "color_by")) {
+            if (std.meta.stringToEnum(ColorByChoice, value)) |c| result.color_by = c;
         } else if (std.mem.eql(u8, key, "font")) {
             if (std.meta.stringToEnum(FontChoice, value)) |f| result.font = f;
         } else if (std.mem.eql(u8, key, "size")) {
@@ -191,16 +208,16 @@ pub fn parse(text: []const u8) Settings {
 pub fn format(buf: []u8, settings: Settings) ?[:0]u8 {
     const written = std.fmt.bufPrint(
         buf[0 .. buf.len - 1],
-        "# DiskMosaic settings\ntheme={s}\ntiles={s}\nfont={s}\nsize={s}\nmin_size={s}\nbuttons={s}\n",
-        .{ @tagName(settings.theme), settings.tiles.slice(), @tagName(settings.font), @tagName(settings.size), @tagName(settings.min_size), @tagName(settings.buttons) },
+        "# DiskMosaic settings\ntheme={s}\ntiles={s}\ncolor_by={s}\nfont={s}\nsize={s}\nmin_size={s}\nbuttons={s}\n",
+        .{ @tagName(settings.theme), settings.tiles.slice(), @tagName(settings.color_by), @tagName(settings.font), @tagName(settings.size), @tagName(settings.min_size), @tagName(settings.buttons) },
     ) catch return null;
     buf[written.len] = 0;
     return buf[0..written.len :0];
 }
 
 test "parse round-trips format" {
-    var buf: [192]u8 = undefined;
-    const original = Settings{ .theme = .system, .tiles = TileKey.init("custom:My palette").?, .font = .courier, .size = .larger, .min_size = .mb100, .buttons = .both };
+    var buf: [256]u8 = undefined;
+    const original = Settings{ .theme = .system, .tiles = TileKey.init("custom:My palette").?, .color_by = .type, .font = .courier, .size = .larger, .min_size = .mb100, .buttons = .both };
     const text = format(&buf, original).?;
     const parsed = parse(text);
     try std.testing.expectEqual(original, parsed);
@@ -222,6 +239,9 @@ test "parse tolerates junk and keeps defaults" {
     // A file written before tile palettes existed keeps today's colors.
     try std.testing.expectEqualStrings("default", parse("font=times\n").tiles.slice());
     try std.testing.expectEqualStrings("colorblind", parse("tiles=colorblind\n").tiles.slice());
+    // A file written before "Color tiles by" existed colors by name.
+    try std.testing.expectEqual(ColorByChoice.name, parse("font=times\n").color_by);
+    try std.testing.expectEqual(ColorByChoice.type, parse("color_by=type\n").color_by);
     try std.testing.expectEqual(Settings{}, parse(""));
 }
 

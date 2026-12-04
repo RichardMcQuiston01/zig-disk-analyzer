@@ -9,7 +9,6 @@ Finished features are described in [Features](./FEATURES.md) and [Configuration]
 
 ## Status
 
-- [ ] Setting: **Color tiles by**: Name or File type
 - [ ] **System** theme follows Windows' contrast themes
 - [ ] Setting: **Visualization method**: Squares, Circles, Spheres
 - [ ] Delete while a scan is running
@@ -19,17 +18,13 @@ Finished features are described in [Features](./FEATURES.md) and [Configuration]
 
 ## Suggested Order
 
-1. **Color tiles by file type**. It builds on the palettes, and the export's grouping of files by extension can be reused.
+1. **Windows contrast themes**. A small change: when Windows' high contrast mode is on, **System** switches to the **High contrast** palette.
 
 [Back to Top](#roadmap)
 
 ## Tile Colors
 
-The **Tile colors** setting, its built-in palettes (including **Colorblind-safe** and **High contrast**), and **Seasonal** are done; see [Configuration](./CONFIGURATION.md#tile-colors). What's left:
-
-### Color tiles by
-
-A **Color tiles by** setting, either **Name** (today) or **File type**. By file type, all videos would share a color, all images another, and so on, so you can see at a glance what kind of data fills a folder. The export already groups files by extension, so that list could be reused.
+The **Tile colors** setting, its built-in palettes (including **Colorblind-safe** and **High contrast**), **Seasonal**, and **Color tiles by** are done; see [Configuration](./CONFIGURATION.md#tile-colors). What's left:
 
 ### Windows contrast themes
 

@@ -19,6 +19,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const Io = std.Io;
 const model = @import("model.zig");
+const file_types = @import("file_types.zig");
 
 const Node = model.Node;
 
@@ -28,6 +29,8 @@ pub const Phase = enum(u8) { idle, scanning, done, cancelled, failed };
 pub const ChildSnapshot = struct {
     node: *Node,
     size: u64,
+    /// For a file, its kind; for a folder, the kind with the most bytes.
+    kind: file_types.Kind = .other,
 };
 
 /// Minimal spinlock. Critical sections are a pointer append plus an ancestor
@@ -79,7 +82,9 @@ pub const Scan = struct {
 
         const path_copy = try arena.dupe(u8, path);
         const root = try arena.create(Node);
-        root.* = .{ .name = path_copy, .is_dir = true };
+        const root_kinds = try arena.create(file_types.Totals);
+        root_kinds.* = @splat(0);
+        root.* = .{ .name = path_copy, .is_dir = true, .kinds = root_kinds };
 
         self.* = .{
             .gpa = gpa,
@@ -144,9 +149,18 @@ pub const Scan = struct {
         out.clearRetainingCapacity();
         try out.ensureTotalCapacity(gpa, node.children.items.len);
         for (node.children.items) |child| {
-            out.appendAssumeCapacity(.{ .node = child, .size = child.size });
+            const kind = if (child.kinds) |k| file_types.dominant(k) else file_types.kindOf(child.name);
+            out.appendAssumeCapacity(.{ .node = child, .size = child.size, .kind = kind });
         }
         return node.size;
+    }
+
+    /// The bytes of each kind of file under the folder `node`, from one
+    /// consistent locked view. All zero for a file.
+    pub fn kindTotals(self: *Scan, node: *Node) file_types.Totals {
+        self.mutex.lock();
+        defer self.mutex.unlock();
+        return if (node.kinds) |k| k.* else @splat(0);
     }
 
     /// Unlink `node` (after it was deleted on disk) and subtract its size and
@@ -164,9 +178,11 @@ pub const Scan = struct {
         _ = parent.children.orderedRemove(index);
 
         const removed_size = node.size;
+        const removed_kinds = kindsOf(node);
         var ancestor: ?*Node = parent;
         while (ancestor) |a| : (ancestor = a.parent) {
             a.size -|= removed_size;
+            subtractKinds(a, &removed_kinds);
         }
 
         const removed_items = countNodes(node);
@@ -194,6 +210,7 @@ pub const Scan = struct {
             defer self.mutex.unlock();
 
             const old_size = node.size;
+            const old_kinds = kindsOf(node);
             const old_items = countNodes(node) - 1;
             node.children.clearRetainingCapacity();
             node.unreadable = false;
@@ -201,6 +218,7 @@ pub const Scan = struct {
             var cursor: ?*Node = node;
             while (cursor) |n| : (cursor = n.parent) {
                 n.size -|= old_size;
+                subtractKinds(n, &old_kinds);
             }
             _ = self.items_done.fetchSub(@min(old_items, self.items_done.load(.monotonic)), .monotonic);
             _ = self.bytes_done.fetchSub(@min(old_size, self.bytes_done.load(.monotonic)), .monotonic);
@@ -332,6 +350,9 @@ pub const Scan = struct {
         switch (entry_kind) {
             .directory => {
                 node.is_dir = true;
+                const kinds = self.arena.create(file_types.Totals) catch return;
+                kinds.* = @splat(0);
+                node.kinds = kinds;
                 // Publish the empty folder first so it shows up right away and
                 // grows as its contents are found.
                 self.publish(node, 0);
@@ -365,6 +386,7 @@ pub const Scan = struct {
     /// atomic step with respect to readers.
     fn publish(self: *Scan, node: *Node, size: u64) void {
         const parent = node.parent orelse return;
+        const kind = @intFromEnum(file_types.kindOf(node.name));
         self.mutex.lock();
         defer self.mutex.unlock();
         parent.children.append(self.arena, node) catch return;
@@ -372,6 +394,7 @@ pub const Scan = struct {
         var ancestor: ?*Node = parent;
         while (ancestor) |a| : (ancestor = a.parent) {
             a.size +|= size;
+            if (a.kinds) |k| k[kind] +|= size;
         }
         _ = self.items_done.fetchAdd(1, .monotonic);
     }
@@ -492,6 +515,20 @@ const DirRecordIterator = struct {
 };
 
 /// Number of nodes in the subtree rooted at `node`, including `node`.
+/// The bytes of each kind of file `node` holds: its totals for a folder,
+/// or its own size under its kind for a file. Call with the lock held.
+fn kindsOf(node: *const Node) file_types.Totals {
+    if (node.kinds) |k| return k.*;
+    var totals: file_types.Totals = @splat(0);
+    totals[@intFromEnum(file_types.kindOf(node.name))] = node.size;
+    return totals;
+}
+
+fn subtractKinds(node: *Node, amounts: *const file_types.Totals) void {
+    const k = node.kinds orelse return;
+    for (k, amounts) |*total, amount| total.* -|= amount;
+}
+
 fn countNodes(node: *const Node) u64 {
     var total: u64 = 1;
     for (node.children.items) |child| total += countNodes(child);
@@ -633,7 +670,7 @@ test "rescan re-reads one folder and leaves the rest alone" {
     defer threaded.deinit();
     const io = threaded.io();
 
-    //   root/{keep.bin=100, sub/{a.bin=40, deep/{b.bin=7}}}
+    //   root/{keep.bin=100, sub/{a.bin=40, deep/{b.jpg=7}}}
     const base = "ztmp_scanner_rescan";
     var cwd = Io.Dir.cwd();
     cwd.deleteTree(io, base) catch {};
@@ -643,7 +680,7 @@ test "rescan re-reads one folder and leaves the rest alone" {
     @memset(&fill, 'x');
     try cwd.writeFile(io, .{ .sub_path = base ++ "/keep.bin", .data = fill[0..100] });
     try cwd.writeFile(io, .{ .sub_path = base ++ "/sub/a.bin", .data = fill[0..40] });
-    try cwd.writeFile(io, .{ .sub_path = base ++ "/sub/deep/b.bin", .data = fill[0..7] });
+    try cwd.writeFile(io, .{ .sub_path = base ++ "/sub/deep/b.jpg", .data = fill[0..7] });
 
     var path_buf: [std.fs.max_path_bytes]u8 = undefined;
     const abs_len = try cwd.realPathFile(io, base, &path_buf);
@@ -651,6 +688,9 @@ test "rescan re-reads one folder and leaves the rest alone" {
     defer scan.deinit();
     scan.wait();
     try std.testing.expectEqual(@as(u64, 147), scan.rootSize());
+    const images = @intFromEnum(file_types.Kind.images);
+    const video = @intFromEnum(file_types.Kind.video);
+    try std.testing.expectEqual(@as(u64, 7), scan.kindTotals(scan.root)[images]);
     try std.testing.expectEqual(@as(u64, 5), scan.itemsScanned());
 
     var sub: ?*Node = null;
@@ -662,7 +702,7 @@ test "rescan re-reads one folder and leaves the rest alone" {
 
     // Change the disk inside and outside `sub`: only the inside may show up.
     try cwd.deleteTree(io, base ++ "/sub/deep");
-    try cwd.writeFile(io, .{ .sub_path = base ++ "/sub/new.bin", .data = fill[0..60] });
+    try cwd.writeFile(io, .{ .sub_path = base ++ "/sub/new.mp4", .data = fill[0..60] });
     try cwd.writeFile(io, .{ .sub_path = base ++ "/outside.bin", .data = fill[0..30] });
 
     try scan.rescan(sub.?);
@@ -670,16 +710,26 @@ test "rescan re-reads one folder and leaves the rest alone" {
 
     try std.testing.expectEqual(Phase.done, scan.phase());
     try std.testing.expect(scan.isPartial());
-    // sub is now {a.bin=40, new.bin=60}; the same node, still under the root.
+    // sub is now {a.bin=40, new.mp4=60}; the same node, still under the root.
     try std.testing.expectEqual(@as(u64, 100), sub.?.size);
     try std.testing.expectEqual(@as(usize, 2), sub.?.children.items.len);
     try std.testing.expectEqual(@as(usize, 2), scan.root.children.items.len);
     try std.testing.expectEqual(@as(u64, 100), keep.?.size);
     try std.testing.expectEqual(@as(u64, 200), scan.rootSize());
     try std.testing.expectEqual(@as(u64, 200), scan.bytesScanned());
-    // keep.bin, sub, a.bin, new.bin
+    // keep.bin, sub, a.bin, new.mp4
     try std.testing.expectEqual(@as(u64, 4), scan.itemsScanned());
     try expectConsistent(scan.root);
+    // The image went with deep/, and the video came in.
+    try std.testing.expectEqual(@as(u64, 0), scan.kindTotals(scan.root)[images]);
+    try std.testing.expectEqual(@as(u64, 60), scan.kindTotals(sub.?)[video]);
+    var kids: std.ArrayList(ChildSnapshot) = .empty;
+    defer kids.deinit(gpa);
+    _ = try scan.snapshotChildren(scan.root, &kids, gpa);
+    for (kids.items) |k| {
+        const expected: file_types.Kind = if (k.node == sub.?) .video else .other;
+        try std.testing.expectEqual(expected, k.kind);
+    }
 
     // A folder that vanished fails cleanly and counts as empty.
     try cwd.deleteTree(io, base ++ "/sub");
@@ -764,12 +814,21 @@ test "buildPathAlloc joins the parent chain" {
 /// children and that every child points back at its parent.
 fn expectConsistent(node: *const Node) !void {
     var sum: u64 = 0;
+    var kinds: file_types.Totals = @splat(0);
     for (node.children.items) |child| {
         try std.testing.expectEqual(@as(?*Node, @constCast(node)), child.parent);
         try expectConsistent(child);
         sum += child.size;
+        for (&kinds, kindsOf(child)) |*total, amount| total.* += amount;
     }
-    if (node.is_dir) try std.testing.expectEqual(sum, node.size);
+    if (node.is_dir) {
+        try std.testing.expectEqual(sum, node.size);
+        // The kind totals match the children, and add up to the size.
+        try std.testing.expectEqualSlices(u64, &kinds, node.kinds.?);
+        var kinds_sum: u64 = 0;
+        for (kinds) |amount| kinds_sum += amount;
+        try std.testing.expectEqual(node.size, kinds_sum);
+    }
 }
 
 test "scanner aggregates a known tree" {

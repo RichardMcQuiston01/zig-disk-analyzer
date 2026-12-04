@@ -174,6 +174,7 @@ They check:
 - the settings file and the Last scanned dates
 - the tile palettes' WCAG contrast ratios
 - the Easter date and which palette **Seasonal** picks on each day
+- sorting files into kinds by extension, and each folder's bytes per kind as the scanner adds, deletes and rescans
 - reading and writing `palettes.json`, including the messages for a damaged file
 - importing palettes (new, replaced, kept both, skipped) and the names of exported files
 - the export file
