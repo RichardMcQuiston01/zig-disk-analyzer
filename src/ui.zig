@@ -115,6 +115,10 @@ const light_theme = Theme{
     .tile_text = rl.rgb(24, 26, 31),
 };
 
+fn rgbOf(c: rl.Color) system_theme.Rgb {
+    return .{ .r = c.r, .g = c.g, .b = c.b };
+}
+
 /// The colors in use, set from the Theme setting (and for System, from
 /// Windows' app mode). Drawing is single-threaded, so a global is safe.
 var theme: *const Theme = &dark_theme;
@@ -259,7 +263,8 @@ pub const App = struct {
     /// When to read Windows' app mode again.
     next_system_check: f64 = 0,
     /// Whether the title bar was last set dark, or null before the first set.
-    title_bar_dark: ?bool = null,
+    /// The theme the title bar was last colored for.
+    title_bar_theme: ?*const Theme = null,
     typo: Typography,
     settings_open: bool = false,
     /// The icon button under the mouse this frame, if its name should pop up.
@@ -658,9 +663,10 @@ pub const App = struct {
             },
         };
         theme = if (light) &light_theme else &dark_theme;
-        if (self.title_bar_dark != !light) {
-            system_theme.setDarkTitleBar(rl.windowHandle(), !light);
-            self.title_bar_dark = !light;
+        if (self.title_bar_theme != theme) {
+            // Match the top bar, so the title bar and app read as one.
+            system_theme.setTitleBar(rl.windowHandle(), !light, rgbOf(theme.panel), rgbOf(theme.text));
+            self.title_bar_theme = theme;
         }
     }
 
