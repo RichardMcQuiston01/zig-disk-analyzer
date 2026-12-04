@@ -73,7 +73,6 @@ See [Configuration](./CONFIGURATION.md#font).
 
 ## Delete Is Grayed Out
 
-- **Delete (after the scan finishes)**: wait for the status line to say `Done`. Delete is off during a scan, because the scan might still be adding to that part of the tree.
 - **Delete (Windows only)**: the Recycle Bin feature only works on Windows for now.
 
 [Back to Top](#troubleshooting)

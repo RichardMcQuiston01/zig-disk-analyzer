@@ -370,14 +370,31 @@ const ConfirmState = struct {
 /// redrawing while Windows works (and shows its own progress or prompts).
 const DeleteJob = struct {
     gpa: std.mem.Allocator,
+    io: Io,
     target: ChildSnapshot,
     path: []u8,
     owner: ?*anyopaque,
+    /// Set when the running scan was inside the folder and has been told to
+    /// back out of it (`Scan.abandon`). The job waits for that first, since
+    /// Windows won't move a folder the scanner has open.
+    leaving_scan: ?*scanner.Scan = null,
     thread: std.Thread = undefined,
     done: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
     outcome: shell.RecycleOutcome = .unsupported,
 
+    /// Longest wait for the scanner to leave the folder. It checks between
+    /// entries, so this is only reached if the disk stalls; the delete then
+    /// goes ahead and Windows reports anything it couldn't move.
+    const leave_timeout_ms = 3000;
+    const leave_poll_ms = 5;
+
     fn run(job: *DeleteJob) void {
+        if (job.leaving_scan) |active| {
+            var waited: u32 = 0;
+            while (active.workerInside(job.target.node) and waited < leave_timeout_ms) : (waited += leave_poll_ms) {
+                job.io.sleep(.fromMilliseconds(leave_poll_ms), .awake) catch break;
+            }
+        }
         job.outcome = shell.moveToRecycleBin(job.gpa, job.path, job.owner);
         job.done.store(true, .release);
     }
@@ -407,6 +424,10 @@ pub const App = struct {
     /// The drive the running scan will mark as scanned once it finishes,
     /// or null for a scan that shouldn't count. Points into `roots_arena`.
     pending_history_key: ?[]const u8 = null,
+    /// Folders the scan left part-scanned because they were being deleted,
+    /// and the delete didn't happen (cancelled or failed). Each is scanned
+    /// again once the scan finishes, so its size is right.
+    pending_rescans: std.ArrayList(*Node) = .empty,
     /// The local time zone's offset from UTC, for showing scan times.
     utc_offset: i64,
     /// Windows' app mode as last read, for the System theme.
@@ -547,6 +568,7 @@ pub const App = struct {
         if (self.scan) |active| active.deinit();
         self.typo.deinit();
         self.nav.deinit(self.gpa);
+        self.pending_rescans.deinit(self.gpa);
         self.view_cache.deinit(self.gpa);
         self.tm_entries.deinit(self.gpa);
         self.tm_sizes.deinit(self.gpa);
@@ -576,6 +598,7 @@ pub const App = struct {
             old.deinit();
             self.scan = null;
         }
+        self.pending_rescans.clearRetainingCapacity();
         // Drop references into the now-freed arena before any draw can read them.
         self.menu = null;
         self.closeConfirm();
@@ -617,6 +640,63 @@ pub const App = struct {
             },
         }
         self.pending_history_key = null;
+    }
+
+    fn rescanLater(self: *App, node: *Node) void {
+        self.pending_rescans.append(self.gpa, node) catch {
+            self.notify(.failure, "\"{s}\" was only partly scanned", .{node.name}, "Use Rescan Folder on it once the scan finishes.", .{});
+        };
+    }
+
+    /// Once the scan finishes, rescan the next folder it left part-scanned
+    /// for a delete that didn't happen. Runs after `recordFinishedScan`,
+    /// which must see the finished whole-drive scan first.
+    fn runPendingRescan(self: *App) void {
+        if (self.pending_rescans.items.len == 0) return;
+        const active = self.scan orelse {
+            self.pending_rescans.clearRetainingCapacity();
+            return;
+        };
+        switch (active.phase()) {
+            .idle, .scanning => return,
+            // The whole tree is incomplete anyway.
+            .cancelled, .failed => {
+                self.pending_rescans.clearRetainingCapacity();
+                return;
+            },
+            .done => {},
+        }
+        // An earlier rescan may have replaced a folder's contents, unlinking
+        // ones listed after it; skip those.
+        const node = while (self.pending_rescans.pop()) |n| {
+            if (isLinked(n)) break n;
+        } else return;
+
+        // Its old contents are about to be unlinked: step out of it if it is
+        // open, and drop everything that points into it.
+        for (self.nav.items, 0..) |n, i| {
+            if (n == node) {
+                self.nav.shrinkRetainingCapacity(i + 1);
+                break;
+            }
+        }
+        self.menu = null;
+        self.closeConfirm();
+        self.view_cache.clearRetainingCapacity();
+        self.invalidateCache();
+        active.rescan(node) catch {
+            self.notify(.failure, "Couldn't rescan \"{s}\"", .{node.name}, "Use Rescan Folder to update its size.", .{});
+        };
+    }
+
+    /// True if `node` is still in the tree: each folder above it lists it.
+    /// Only call while no scan is running.
+    fn isLinked(node: *Node) bool {
+        var cursor = node;
+        while (cursor.parent) |parent| : (cursor = parent) {
+            if (std.mem.indexOfScalar(*Node, parent.children.items, cursor) == null) return false;
+        }
+        return true;
     }
 
     fn saveConfig(self: *const App) void {
@@ -759,6 +839,7 @@ pub const App = struct {
 
         self.pollDeleteJob();
         self.recordFinishedScan();
+        self.runPendingRescan();
 
         // An overlay that opens during this frame must not also react to the
         // click that opened it (e.g. read it as "clicked outside, close").
@@ -1538,13 +1619,10 @@ pub const App = struct {
         const sw: f32 = @floatFromInt(rl.screenWidth());
         const sh: f32 = @floatFromInt(rl.screenHeight());
 
-        const scanning = if (self.scan) |active| active.isScanning() else false;
-        const can_delete = shell.recycleSupported() and !scanning;
+        const can_delete = shell.recycleSupported();
         const open_label: [:0]const u8 = if (node.is_dir) "Open Folder" else "Open Containing Folder";
         const delete_label: [:0]const u8 = if (!shell.recycleSupported())
             "Delete (Windows only)"
-        else if (scanning)
-            "Delete (after the scan finishes)"
         else
             "Delete (to Recycle Bin)";
 
@@ -1739,13 +1817,22 @@ pub const App = struct {
             self.notify(.failure, "Couldn't start the delete", .{}, "Out of memory.", .{});
             return;
         };
+        // Mid-scan, the scanner may be inside this folder: have it back out
+        // first, and stop adding to it.
+        const leaving_scan: ?*scanner.Scan = if (self.scan) |active|
+            (if (active.abandon(pending.target.node)) active else null)
+        else
+            null;
         job.* = .{
             .gpa = self.gpa,
+            .io = self.io,
+            .leaving_scan = leaving_scan,
             .target = pending.target,
             .path = pending.path,
             .owner = rl.windowHandle(),
         };
         job.thread = std.Thread.spawn(.{}, DeleteJob.run, .{job}) catch {
+            if (leaving_scan != null) self.rescanLater(pending.target.node);
             self.gpa.free(job.path);
             self.gpa.destroy(job);
             self.notify(.failure, "Couldn't start the delete", .{}, "The system refused to start a worker thread.", .{});
@@ -1769,6 +1856,10 @@ pub const App = struct {
         const name = job.target.node.name;
         var size_buf: [32]u8 = undefined;
         const size_str = format.bytes(&size_buf, job.target.size);
+        // The scan backed out of the folder, so unless it is gone, its size
+        // is short until it is scanned again.
+        const part_scanned = job.leaving_scan != null and job.outcome != .recycled;
+        if (part_scanned) self.rescanLater(job.target.node);
 
         switch (job.outcome) {
             .recycled => {
@@ -1782,14 +1873,14 @@ pub const App = struct {
                     .{size_str},
                 );
             },
-            .cancelled => self.notify(.info, "Nothing was deleted", .{}, "\"{s}\" was left where it was.", .{name}),
-            .partial => self.notify(
-                .failure,
-                "Some items in \"{s}\" couldn't be moved",
-                .{name},
-                "Rescan to see what's left and refresh the sizes.",
-                .{},
-            ),
+            .cancelled => if (part_scanned)
+                self.notify(.info, "Nothing was deleted", .{}, "\"{s}\" will be scanned again when the scan finishes.", .{name})
+            else
+                self.notify(.info, "Nothing was deleted", .{}, "\"{s}\" was left where it was.", .{name}),
+            .partial => if (part_scanned)
+                self.notify(.failure, "Some items in \"{s}\" couldn't be moved", .{name}, "It will be scanned again when the scan finishes.", .{})
+            else
+                self.notify(.failure, "Some items in \"{s}\" couldn't be moved", .{name}, "Rescan to see what's left and refresh the sizes.", .{}),
             .failed => |code| self.notify(
                 .failure,
                 "Couldn't move \"{s}\" to the Recycle Bin",

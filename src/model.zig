@@ -22,6 +22,10 @@ pub const Node = struct {
     modified: i64 = 0,
     /// Set when a directory could not be opened (permissions, vanished).
     unreadable: bool = false,
+    /// Set (under the scan lock) when the scanner should stop scanning this
+    /// folder, because it is being deleted. Nothing more is published into
+    /// it, so its size stops growing.
+    abandoned: bool = false,
     /// For directories: bytes of each kind of file in the subtree, kept in
     /// step with `size` under the scan lock. Null for files.
     kinds: ?*file_types.Totals = null,
