@@ -40,10 +40,28 @@ Under **Tile colors**, pick the treemap's palette. Each button shows its palette
 | `High contrast` | Follows the WCAG 2.2 contrast guidelines; see below |
 | `Pastel` | Softer colors |
 | `Ocean`, `Forest`, `Sunset` | Shades of one family, for a calmer look |
+| `Seasonal` | Changes with the calendar; see below |
 
 Folders get a color from the palette based on their name. Files stay gray.
 Each palette works in both themes.
 Tile names and sizes are black or white, whichever stands out more on that tile.
+
+**Seasonal** picks a holiday or season palette by today's date. While you hover over it, or have it picked, the heading shows which one, as in **Tile colors: Seasonal (Christmas)**. It changes by itself at midnight, even with the app open.
+
+| Palette | Dates |
+|---|---|
+| New Year | Jan 1 to Jan 7 |
+| Valentine's Day | Feb 1 to Feb 14 |
+| St. Patrick's Day | Mar 10 to Mar 17 |
+| Easter | Palm Sunday to Easter Sunday (moves every year) |
+| Halloween | Oct 1 to Oct 31 |
+| Christmas | Dec 1 to Dec 25 |
+| Spring | Mar 20 to Jun 20 |
+| Summer | Jun 21 to Sep 22 |
+| Fall | Sep 23 to Nov 30 |
+| Winter | Dec 26 to Mar 19 |
+
+A holiday wins over the season it falls in. The seasons are for the northern hemisphere.
 
 **High contrast** meets these WCAG 2.2 guidelines in both themes:
 
@@ -143,7 +161,7 @@ last_scan.\\?\Volume{0e5f6c3a-1b2c-4d5e-8f90-123456789abc}\=1796396700
 | Key | Allowed values |
 |---|---|
 | `theme` | `dark`, `light`, `system` |
-| `tiles` | `default`, `colorblind`, `high_contrast`, `pastel`, `ocean`, `forest`, `sunset` |
+| `tiles` | `default`, `colorblind`, `high_contrast`, `pastel`, `ocean`, `forest`, `sunset`, `seasonal` |
 | `font` | `arial`, `times`, `courier` |
 | `size` | `smaller`, `normal`, `larger` |
 | `min_size` | `off`, `mb1`, `mb10`, `mb100`, `gb1` |

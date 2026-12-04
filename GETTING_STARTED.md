@@ -171,6 +171,7 @@ They check:
 - the scanner and the folder tree, using small folders it creates and then deletes
 - the settings file and the Last scanned dates
 - the tile palettes' WCAG contrast ratios
+- the Easter date and which palette **Seasonal** picks on each day
 - the export file
 - the cleanup suggestion rules
 - the toolbar icons

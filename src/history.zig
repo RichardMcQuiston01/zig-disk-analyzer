@@ -7,6 +7,7 @@
 
 const std = @import("std");
 const builtin = @import("builtin");
+const daysFromCivil = @import("calendar.zig").daysFromCivil;
 
 pub const key_prefix = "last_scan.";
 pub const max_entries = 64;
@@ -146,17 +147,6 @@ fn systemTimeSeconds(t: win32.SYSTEMTIME) i64 {
         @as(i64, t.hour) * 3600 + @as(i64, t.minute) * 60 + @as(i64, t.second);
 }
 
-/// Days since 1970-01-01 for a date in the Gregorian calendar.
-fn daysFromCivil(year_in: i64, month: i64, day: i64) i64 {
-    const year = if (month <= 2) year_in - 1 else year_in;
-    const era = @divFloor(year, 400);
-    const year_of_era = year - era * 400;
-    const month_index = if (month > 2) month - 3 else month + 9;
-    const day_of_year = @divFloor(153 * month_index + 2, 5) + day - 1;
-    const day_of_era = year_of_era * 365 + @divFloor(year_of_era, 4) - @divFloor(year_of_era, 100) + day_of_year;
-    return era * 146097 + day_of_era - 719468;
-}
-
 const win32 = struct {
     const SYSTEMTIME = extern struct {
         year: u16,
@@ -227,10 +217,4 @@ test "describe: today, yesterday, and older dates" {
     try std.testing.expectEqualStrings("Feb 29, 2024", describe(&buf, 1_709_210_000, now, 0));
     // Five hours behind UTC, 3:05 PM UTC is 10:05 AM local.
     try std.testing.expectEqualStrings("Today, 10:05 AM", describe(&buf, now, now, -5 * 3600));
-}
-
-test "daysFromCivil matches known dates" {
-    try std.testing.expectEqual(@as(i64, 0), daysFromCivil(1970, 1, 1));
-    try std.testing.expectEqual(@as(i64, 19782), daysFromCivil(2024, 2, 29));
-    try std.testing.expectEqual(@as(i64, 20791), daysFromCivil(2026, 12, 4));
 }
