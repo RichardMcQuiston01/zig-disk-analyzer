@@ -69,7 +69,7 @@ See [Features](./FEATURES.md) for the full list and how each part works.
 - [Tech Stack](./TECH_STACK.md): the tools, the project layout, and design notes.
 - [Troubleshooting](./TROUBLESHOOTING.md): fixes for common problems.
 - [Releasing](./RELEASING.md): how a new version is published.
-- [Ideas](./IDEAS.md): planned improvements.
+- [Roadmap](./ROADMAP.md): planned features and how they could be built.
 
 [Back to Top](#table-of-contents)
 
