@@ -2,7 +2,7 @@
 
 [Back to README](./README.md)
 
-| [Settings Window](#settings-window) | [Theme](#theme) | [Font](#font) | [Text Size](#text-size) | [Small Files](#small-files) | [Button Type](#button-type) | [Settings File](#settings-file) |
+| [Settings Window](#settings-window) | [Theme](#theme) | [Tile Colors](#tile-colors) | [Font](#font) | [Text Size](#text-size) | [Small Files](#small-files) | [Button Type](#button-type) | [Settings File](#settings-file) |
 
 ## Settings Window
 
@@ -26,7 +26,33 @@ Under **Theme**, pick the app's colors.
 | `System` | Follows Windows: Settings > Personalization > Colors > **Choose your default app mode**. If you change that while the app is open, the app follows within about two seconds. On Linux and macOS, and on Windows versions without that setting, System means Dark. |
 
 On Windows 11, the title bar takes the color of the app's top bar, so the two blend together. On Windows 10 (version 20H1 or later), it turns dark or light to match, but Windows picks the exact color, and may use your accent color.
-The treemap tile colors are the same in both themes.
+
+[Back to Top](#configuration)
+
+## Tile Colors
+
+Under **Tile colors**, pick the treemap's palette. Each button shows its palette's colors; hover over one to see its name.
+
+| Choice | What you get |
+|---|---|
+| `Default` | The original colors. This is the default. |
+| `Colorblind-safe` | The Okabe-Ito colors, which stay distinct with the common kinds of color blindness |
+| `High contrast` | Follows the WCAG 2.2 contrast guidelines; see below |
+| `Pastel` | Softer colors |
+| `Ocean`, `Forest`, `Sunset` | Shades of one family, for a calmer look |
+
+Folders get a color from the palette based on their name. Files stay gray.
+Each palette works in both themes.
+Tile names and sizes are black or white, whichever stands out more on that tile.
+
+**High contrast** meets these WCAG 2.2 guidelines in both themes:
+
+- Tile names and sizes have at least 4.5:1 contrast with their tile (1.4.3), and sizes are not faded.
+- Every tile, files included, has at least 3:1 contrast with the background (1.4.11).
+- Tiles are 2 pixels apart, so neighbors never blend.
+- File tiles have diagonal lines, so files and folders differ by more than color (1.4.1).
+
+Unit tests check these ratios for every built-in palette, so a later color change can't quietly break them.
 
 [Back to Top](#configuration)
 
@@ -106,6 +132,7 @@ The file looks like this:
 ```ini
 # DiskMosaic settings
 theme=dark
+tiles=default
 font=arial
 size=normal
 min_size=off
@@ -116,6 +143,7 @@ last_scan.\\?\Volume{0e5f6c3a-1b2c-4d5e-8f90-123456789abc}\=1796396700
 | Key | Allowed values |
 |---|---|
 | `theme` | `dark`, `light`, `system` |
+| `tiles` | `default`, `colorblind`, `high_contrast`, `pastel`, `ocean`, `forest`, `sunset` |
 | `font` | `arial`, `times`, `courier` |
 | `size` | `smaller`, `normal`, `larger` |
 | `min_size` | `off`, `mb1`, `mb10`, `mb100`, `gb1` |

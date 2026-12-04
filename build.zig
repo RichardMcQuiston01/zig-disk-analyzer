@@ -100,6 +100,7 @@ pub fn build(b: *std.Build) void {
         "src/advice.zig",
         "src/history.zig",
         "src/system_theme.zig",
+        "src/palette.zig",
     }) |path| {
         const t = b.addTest(.{
             .root_module = b.createModule(.{

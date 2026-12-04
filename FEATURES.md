@@ -16,7 +16,7 @@ Names that are too long end with `...`.
 
 **Treemap view (right).**
 Each item is a tile, and the tile's area matches its size.
-Folders get a color based on their name, so a folder keeps its color while the scan runs.
+Folders get a color based on their name, so a folder keeps its color while the scan runs. The colors come from the **Tile colors** palette in [Settings](./CONFIGURATION.md#tile-colors).
 Files are gray.
 Big tiles show the name and size.
 Hover over any tile to see its name and size in a small box.
