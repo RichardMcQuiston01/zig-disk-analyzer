@@ -12,7 +12,7 @@ Finished features are described in [Features](./FEATURES.md) and [Configuration]
 - [ ] Drive picker: **Scan** icon on each drive card
 - [ ] Drive picker: **Last scanned** date under each drive
 - [ ] Setting: **Theme**: Dark, Light, or System
-- [ ] Setting: **Tile colors**: choose a color palette for the treemap
+- [ ] Setting: **Tile colors**: choose a color palette for the treemap, including **Colorblind-safe** and **High contrast** (WCAG)
 - [ ] Seasonal and holiday palettes, plus a **Seasonal** choice that follows the calendar
 - [ ] Palette editor: change colors and date rules, and create new palettes
 - [ ] Import and export palettes as JSON files, for sharing
@@ -62,7 +62,7 @@ A **Theme** setting with three choices: **Dark** (default, today's look), **Ligh
 - If the value is missing (older Windows) or on Linux and macOS, **System** means Dark.
 - Make the window title bar match with `DwmSetWindowAttribute` and `DWMWA_USE_IMMERSIVE_DARK_MODE` (attribute 20, Windows 10 20H1 and later).
 - Move the `col_*` constants in `src/ui.zig` into a `Theme` struct with one value for Dark and one for Light, and read colors through it. Check every screen in both themes: dialogs, tooltips, the notice, and the danger buttons.
-- Tile palettes need a light-theme version too, or tile label colors chosen by contrast (dark text on light tiles, light text on dark tiles).
+- Tile palettes need a light-theme version too, and tile label colors chosen by contrast (dark text on light tiles, light text on dark tiles). See [High contrast and WCAG](#high-contrast-and-wcag).
 
 [Back to Top](#roadmap)
 
@@ -78,10 +78,29 @@ Suggested built-in palettes:
 |---|---|
 | **Default** | Today's colors |
 | **Colorblind-safe** | Based on the Okabe-Ito colors, which stay distinct with the common kinds of color blindness |
+| **High contrast** | Meets the WCAG contrast guidelines; see below |
 | **Pastel** | Softer colors, easier on the eyes in the Light theme |
 | **Ocean**, **Forest**, **Sunset** | Shades of one family, for a calmer look |
 
 Another idea: a **Color tiles by** setting, either **Name** (today) or **File type**. By file type, all videos would share a color, all images another, and so on, so you can see at a glance what kind of data fills a folder. The export already groups files by extension, so that list could be reused.
+
+### High contrast and WCAG
+
+The **High contrast** palette follows the WCAG 2.2 contrast guidelines (success criteria 1.4.3 and 1.4.11). Contrast is measured as a ratio from 1:1 (no difference) to 21:1 (black on white):
+
+| What | Minimum | WCAG rule |
+|---|---|---|
+| Tile labels against their tile | 4.5:1 (7:1 for the stricter AAA level) | 1.4.3 Contrast, for text |
+| Each tile against the treemap background | 3:1 | 1.4.11 Non-text Contrast |
+| Tile against tile | No WCAG number applies | Tiles already have a 1px border in the background color; make it 2px, so neighbors never blend even when two colors are close |
+
+- Pick label colors per tile, black or white, whichever has more contrast. Today labels are always drawn in the background color, and the size line is faded to 75%; High contrast should draw both at full strength. The other palettes would benefit from per-tile label colors too.
+- It needs a dark and a light version, one for each theme, since a color that stands out on a dark background may not on a light one.
+- Add a unit test that computes these ratios for every built-in palette in both themes, using the WCAG relative-luminance formula. Then a later color tweak can't quietly break them.
+- **Windows contrast themes**: when Windows' own high contrast mode is on (`SystemParametersInfoW` with `SPI_GETHIGHCONTRAST`), the **System** theme could switch to the High contrast palette and colors automatically.
+- Don't rely on color alone (WCAG 1.4.1). Today files are gray and folders are colored, and that is the only difference between them. High contrast should add a second cue, such as a light diagonal hatch on file tiles. Small tiles have no label, but the hover tooltip shows their name and size.
+
+The same checks help with custom palettes. In the editor, each swatch shows its contrast ratio against the background and the label color it gets, with a warning icon below 3:1. It's a warning, not a block, since some people want a low-contrast look.
 
 ### Seasonal palettes
 
