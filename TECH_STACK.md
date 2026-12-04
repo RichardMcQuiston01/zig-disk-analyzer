@@ -31,7 +31,7 @@ The raylib copy in `vendor/raylib` uses the zlib license. Its terms are in `vend
 | `src/drives.zig` | Finds the drives you can scan |
 | `src/format.zig` | Turns byte counts into labels like `1.4 GB` |
 | `src/settings.zig` | The Settings choices and the settings file format |
-| `src/system_theme.zig` | Reads Windows' light or dark app mode and sets the title bar to match |
+| `src/system_theme.zig` | Reads Windows' light or dark app mode and contrast theme colors, and sets the title bar to match |
 | `src/palette.zig` | The tile palettes, which one **Seasonal** picks, and the WCAG contrast math that checks them |
 | `src/file_types.zig` | Sorts file names into kinds (video, images, ...) by extension, for coloring tiles by file type |
 | `src/calendar.zig` | Date math, the Easter date, and the date rules for seasonal palettes |

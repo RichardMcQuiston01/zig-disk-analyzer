@@ -9,7 +9,6 @@ Finished features are described in [Features](./FEATURES.md) and [Configuration]
 
 ## Status
 
-- [ ] **System** theme follows Windows' contrast themes
 - [ ] Setting: **Visualization method**: Squares, Circles, Spheres
 - [ ] Delete while a scan is running
 - [ ] Delete on Linux and macOS (to the Trash)
@@ -18,17 +17,15 @@ Finished features are described in [Features](./FEATURES.md) and [Configuration]
 
 ## Suggested Order
 
-1. **Windows contrast themes**. A small change: when Windows' high contrast mode is on, **System** switches to the **High contrast** palette.
+1. **Delete while a scan is running**. A small change to the scanner's locking; see [Deleting](#deleting).
+2. **Delete on Linux and macOS**, to the Trash.
+3. **Visualization method**. The largest change: a second layout and drawing mode.
 
 [Back to Top](#roadmap)
 
 ## Tile Colors
 
-The **Tile colors** setting, its built-in palettes (including **Colorblind-safe** and **High contrast**), **Seasonal**, and **Color tiles by** are done; see [Configuration](./CONFIGURATION.md#tile-colors). What's left:
-
-### Windows contrast themes
-
-When Windows' own high contrast mode is on (`SystemParametersInfoW` with `SPI_GETHIGHCONTRAST`), the **System** theme could switch to the **High contrast** palette automatically.
+The **Tile colors** setting, its built-in palettes (including **Colorblind-safe** and **High contrast**), **Seasonal**, **Color tiles by**, and following Windows' contrast themes are done; see [Configuration](./CONFIGURATION.md#tile-colors). What's left:
 
 ### Thanksgiving and other moving holidays
 
