@@ -2306,7 +2306,8 @@ pub const App = struct {
         self.typo.draw(theme_label, x, y, text_status, theme.text_dim);
         y += self.typo.pxF(text_status) + label_gap;
         const theme_labels = [_][:0]const u8{ ThemeChoice.dark.label(), ThemeChoice.light.label(), ThemeChoice.system.label() };
-        if (self.segmented(x, y, content_w, seg_h, &theme_labels, @intFromEnum(self.settings.theme))) |index| {
+        const theme_icons = [_]Icon{ .moon, .sun, .system_theme };
+        if (self.segmentedIcons(x, y, content_w, seg_h, &theme_labels, &theme_icons, @intFromEnum(self.settings.theme))) |index| {
             var next = self.settings;
             next.theme = @enumFromInt(index);
             self.applySettings(next);
@@ -2319,7 +2320,10 @@ pub const App = struct {
         const swatches = self.paletteSwatches(x, swatches_y, content_w, seg_h, self.settings.tiles.slice());
         const shown = if (swatches.hovered) |i| swatchKey(i) else self.settings.tiles.slice();
         const edit_label = "Edit palettes...";
-        const edit_w = self.typo.measure(edit_label, text_status);
+        const edit_icon_size = @round(self.typo.pxF(text_status) + self.s(2));
+        const edit_text_w = if (self.settings.buttons.showsText()) self.typo.measure(edit_label, text_status) else 0;
+        const edit_icon_w = if (self.settings.buttons.showsIcon()) edit_icon_size + (if (edit_text_w > 0) self.s(6) else 0) else 0;
+        const edit_w = edit_icon_w + edit_text_w;
         var heading_buf: [96]u8 = undefined;
         var name_buf: [64]u8 = undefined;
         var fit_buf: [128]u8 = undefined;
@@ -2337,10 +2341,13 @@ pub const App = struct {
         const edit_x = x + content_w - edit_w;
         const edit_rect = rl.Rectangle{ .x = edit_x - self.s(4), .y = y - self.s(2), .width = edit_w + self.s(8), .height = self.typo.pxF(text_status) + self.s(4) };
         const edit_hovered = hovering(edit_rect);
-        self.typo.draw(edit_label, edit_x, y, text_status, if (edit_hovered) theme.text else theme.accent);
+        const edit_color = if (edit_hovered) theme.text else theme.accent;
+        if (edit_icon_w > 0) self.drawIcon(.edit, edit_x, @round(y + (self.typo.pxF(text_status) - edit_icon_size) / 2), edit_icon_size, edit_color);
+        if (edit_text_w > 0) self.typo.draw(edit_label, edit_x + edit_icon_w, y, text_status, edit_color);
+        if (edit_hovered and edit_text_w == 0) self.button_tip = .{ .text = "Edit palettes", .anchor = edit_rect };
         if (edit_hovered) {
             const underline_y = @round(y + self.typo.pxF(text_status) + self.s(1));
-            rl.drawLine(.{ .x = edit_x, .y = underline_y }, .{ .x = edit_x + edit_w, .y = underline_y }, 1, theme.text);
+            if (edit_text_w > 0) rl.drawLine(.{ .x = edit_x + edit_icon_w, .y = underline_y }, .{ .x = edit_x + edit_w, .y = underline_y }, 1, theme.text);
             if (clicked()) self.openPaletteEditor();
         }
         y = swatches_y + seg_h + section_gap;
@@ -2552,6 +2559,36 @@ pub const App = struct {
         return hovered and clicked();
     }
 
+    /// `boxButton` with an icon, the label, or both, as chosen in Settings.
+    /// With the icon alone, the label pops up while the mouse is on it.
+    fn iconBoxButton(self: *App, r: rl.Rectangle, icon: Icon, label: [*:0]const u8, enabled: bool) bool {
+        const choice = self.settings.buttons;
+        const hovered = enabled and hovering(r);
+        rl.drawRectangleRounded(r, 0.25, 6, if (hovered) theme.panel_alt else theme.bar);
+        rl.drawRectangleLines(r, 1, if (hovered) theme.accent else theme.border);
+        const color = if (enabled) theme.text else rl.fade(theme.text_dim, 0.6);
+        self.drawIconLabel(r, icon, label, text_status, color);
+        if (hovering(r) and choice == .icon) self.button_tip = .{ .text = label, .anchor = r };
+        return hovered and clicked();
+    }
+
+    /// An icon, `label`, or both (per the Button type setting), centered in `r`.
+    fn drawIconLabel(self: *App, r: rl.Rectangle, icon: Icon, label: [*:0]const u8, size: f32, color: rl.Color) void {
+        const choice = self.settings.buttons;
+        const icon_size = @round(@max(self.typo.pxF(size) + self.s(2), r.height - self.s(12)));
+        const gap = self.s(6);
+        var w: f32 = 0;
+        if (choice.showsIcon()) w += icon_size;
+        if (choice.showsText()) w += self.typo.measure(label, size);
+        if (choice == .both) w += gap;
+        var x = @round(r.x + (r.width - w) / 2);
+        if (choice.showsIcon()) {
+            self.drawIcon(icon, x, @round(r.y + (r.height - icon_size) / 2), icon_size, color);
+            x += icon_size + gap;
+        }
+        if (choice.showsText()) self.typo.drawCentered(label, x, r.y, r.height, size, color);
+    }
+
     /// "<  value  >". Returns -1 or 1 when an arrow is clicked, else 0.
     fn stepper(self: *App, r: rl.Rectangle, value: [*:0]const u8) i32 {
         rl.drawRectangleRounded(r, 0.25, 6, theme.bar);
@@ -2659,16 +2696,16 @@ pub const App = struct {
         self.typo.draw("Palettes", panel.x + pad, panel.y + pad, text_heading, theme.text);
         const was_naming = ed.focus == .name;
 
-        // Bottom row: Done, and Use this palette.
+        // Bottom row: Close, and Use Palette.
         const btn_h = self.typo.pxF(text_body) + self.s(16);
         const btn_y = panel.y + panel.height - pad - btn_h;
         var right = panel.x + panel.width - pad;
-        const done = self.button(&right, btn_y, "Done");
+        const done = self.toolButton(&right, btn_y, .close, "Close", "Close");
         if (self.isInUse(ed.selected)) {
             const label = "Tile colors are using this palette";
             const lw = self.typo.measure(label, text_status);
             self.typo.drawCentered(label, right - lw, btn_y, btn_h, text_status, theme.text_dim);
-        } else if (self.button(&right, btn_y, "Use this palette")) {
+        } else if (self.toolButton(&right, btn_y, .check, "Use Palette", "Use Palette")) {
             self.commitName(ed);
             self.usePalette(ed.selected);
         }
@@ -2766,25 +2803,25 @@ pub const App = struct {
         const bw = (area.width - gap * 2) / 3;
         const p = self.editedPalette(ed);
         const room = self.palettes.len < palette_mod.max_palettes;
-        if (self.boxButton(.{ .x = area.x, .y = by, .width = bw, .height = btn_h }, "New", room)) {
+        if (self.iconBoxButton(.{ .x = area.x, .y = by, .width = bw, .height = btn_h }, .new_file, "New", room)) {
             var fresh = palette_mod.builtin(.default);
             fresh.setName("New palette");
             fresh.priority = 0;
             fresh.rule_count = 0;
             if (self.palettes.add(fresh)) |i| self.addedPalette(i);
         }
-        if (self.boxButton(.{ .x = area.x + bw + gap, .y = by, .width = bw, .height = btn_h }, "Duplicate", room)) {
+        if (self.iconBoxButton(.{ .x = area.x + bw + gap, .y = by, .width = bw, .height = btn_h }, .copy, "Duplicate", room)) {
             self.commitName(ed);
             if (self.palettes.add(p.*)) |i| self.addedPalette(i);
         }
         const third = rl.Rectangle{ .x = area.x + (bw + gap) * 2, .y = by, .width = bw, .height = btn_h };
         if (p.builtin != null) {
-            if (self.boxButton(third, "Reset", self.palettes.isEdited(ed.selected))) {
+            if (self.iconBoxButton(third, .revert, "Reset", self.palettes.isEdited(ed.selected))) {
                 self.palettes.resetBuiltin(ed.selected);
                 ed.dirty = true;
                 self.selectPalette(ed.selected);
             }
-        } else if (self.boxButton(third, "Delete", true)) {
+        } else if (self.iconBoxButton(third, .trash, "Delete", true)) {
             const was_in_use = self.isInUse(ed.selected);
             if (self.palettes.remove(ed.selected)) {
                 ed.dirty = true;
@@ -3523,6 +3560,12 @@ pub const App = struct {
 
     /// A row of equal-width toggle buttons. Returns the index clicked, if any.
     fn segmented(self: *App, x: f32, y: f32, w: f32, h: f32, labels: []const [:0]const u8, selected: usize) ?usize {
+        return self.segmentedIcons(x, y, w, h, labels, null, selected);
+    }
+
+    /// `segmented`, with an icon on each button when `seg_icons` is given.
+    /// The icons and labels follow the Button type setting.
+    fn segmentedIcons(self: *App, x: f32, y: f32, w: f32, h: f32, labels: []const [:0]const u8, seg_icons: ?[]const Icon, selected: usize) ?usize {
         const gap = self.s(6);
         const count: f32 = @floatFromInt(labels.len);
         const seg_w = (w - gap * (count - 1)) / count;
@@ -3536,10 +3579,16 @@ pub const App = struct {
             rl.drawRectangleRounded(r, 0.25, 6, fill);
             if (!is_selected) rl.drawRectangleLines(r, 1, if (hovered) theme.accent else theme.border);
 
-            var buf: [64]u8 = undefined;
-            const text = self.typo.fit(&buf, label, seg_w - self.s(12), text_body);
-            const tw = self.typo.measure(text, text_body);
-            self.typo.drawCentered(text, r.x + (r.width - tw) / 2, r.y, r.height, text_body, if (is_selected) theme.on_accent else theme.text);
+            const color = if (is_selected) theme.on_accent else theme.text;
+            if (seg_icons) |list| {
+                self.drawIconLabel(r, list[i], label, text_body, color);
+                if (hovered and self.settings.buttons == .icon) self.button_tip = .{ .text = label, .anchor = r };
+            } else {
+                var buf: [64]u8 = undefined;
+                const text = self.typo.fit(&buf, label, seg_w - self.s(12), text_body);
+                const tw = self.typo.measure(text, text_body);
+                self.typo.drawCentered(text, r.x + (r.width - tw) / 2, r.y, r.height, text_body, color);
+            }
 
             if (hovered and clicked() and !is_selected) result = i;
         }

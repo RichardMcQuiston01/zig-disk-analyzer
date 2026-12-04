@@ -84,7 +84,7 @@ Unit tests check these ratios for every built-in palette, so a later color chang
 
 ## Palette Editor
 
-Click **Edit palettes...** next to the **Tile colors** heading in Settings to change a palette or make your own.
+Click **Edit palettes...** (the pencil) next to the **Tile colors** heading in Settings to change a palette or make your own.
 
 - **The list** on the left has every palette: the built-in ones, then yours. **New** starts a palette from the Default colors; **Duplicate** copies the selected one. Built-in palettes have **Reset** instead of **Delete**, and show **(changed)** once edited.
 - **Name**: click the box to rename your own palettes. Built-in names can't be changed. Two palettes can't share a name (case is ignored).
@@ -94,9 +94,9 @@ Click **Edit palettes...** next to the **Tile colors** heading in Settings to ch
   - **Easter**: some days before to some days after Easter Sunday, which moves every year.
   - **Weekday**: the nth (or last) weekday of a month, for some days, like the 4th Thursday of November for 1 day.
 - **Priority**: when more than one palette's dates match a day, the highest priority wins. The built-in holidays are 20 and the seasons are 10. On a tie, the palette higher in the list wins.
-- **Use this palette** makes the selected palette the **Tile colors** choice, which is the only way to pick a palette outside the Settings row, such as one of your own or a single seasonal palette.
+- **Use Palette** (the check mark) makes the selected palette the **Tile colors** choice, which is the only way to pick a palette outside the Settings row, such as one of your own or a single seasonal palette.
 
-Changes are saved when you click **Done**.
+Changes are saved when you click **Close** (the X).
 
 ### Sharing Palettes
 
@@ -236,8 +236,14 @@ Under **Button type**, pick what the buttons along the top show.
 | `Text Only` | The name of each button, with no picture. |
 | `Both` | The picture and the name. |
 
-The same choice applies to the **Scan** cue on each drive card, and to the **Copy Command**, **Open Folder**, **Show in DiskMosaic**, **Open Disk Cleanup** and **Close** buttons in the Cleanup Suggestions list.
-Other dialog buttons, such as **Done**, **Cancel** and **Empty Recycle Bin**, always show text.
+The same choice applies to:
+
+- the **Scan** cue on each drive card
+- the **Theme** buttons in Settings (a moon for Dark, a sun for Light, and half of each for System) and the **Edit palettes...** pencil
+- the **New**, **Duplicate**, **Reset**, **Delete**, **Use Palette** and **Close** buttons in the palette editor
+- the **Copy Command**, **Open Folder**, **Show in DiskMosaic**, **Open Disk Cleanup** and **Close** buttons in the Cleanup Suggestions list
+
+Other buttons, such as **Done**, **Cancel**, **Import...** and **Empty Recycle Bin**, always show text.
 
 [Back to Top](#configuration)
 
