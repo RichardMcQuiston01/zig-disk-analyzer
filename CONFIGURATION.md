@@ -25,7 +25,7 @@ Under **Theme**, pick the app's colors.
 | `Light` | Dark text on light backgrounds. |
 | `System` | Follows Windows: Settings > Personalization > Colors > **Choose your default app mode**. If you change that while the app is open, the app follows within about two seconds. On Linux and macOS, and on Windows versions without that setting, System means Dark. |
 
-On Windows 10 (version 20H1 or later) and Windows 11, the window's title bar matches the theme.
+On Windows 11, the title bar takes the color of the app's top bar, so the two blend together. On Windows 10 (version 20H1 or later), it turns dark or light to match, but Windows picks the exact color, and may use your accent color.
 The treemap tile colors are the same in both themes.
 
 [Back to Top](#configuration)
