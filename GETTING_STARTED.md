@@ -126,6 +126,7 @@ The buttons along the top show icons. Rest the mouse on one to see its name.
 | Switch to light colors | Click **Settings**, then pick **Light** or **System** under **Theme** |
 | Change the treemap colors | Click **Settings**, then pick a palette under **Tile colors** |
 | Make your own palette | Click **Settings**, then **Edit palettes...** |
+| Share a palette | In the palette editor, click **Export...**; to bring one in, click **Import...** or drag the `.json` file onto the window |
 | Change the font or text size | Click **Settings** |
 | Hide small files | Click **Settings**, then pick a size under **Hide files smaller than** |
 | Show names on the buttons | Click **Settings**, then pick **Text Only** or **Both** under **Button type** |
@@ -174,6 +175,7 @@ They check:
 - the tile palettes' WCAG contrast ratios
 - the Easter date and which palette **Seasonal** picks on each day
 - reading and writing `palettes.json`, including the messages for a damaged file
+- importing palettes (new, replaced, kept both, skipped) and the names of exported files
 - the export file
 - the cleanup suggestion rules
 - the toolbar icons

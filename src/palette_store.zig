@@ -138,6 +138,26 @@ pub const Problem = struct {
 /// is taken. All or nothing: on a problem, `lib` is left as it was and
 /// `problem` says what is wrong.
 pub fn apply(lib: *Library, gpa: std.mem.Allocator, text: []const u8, problem: *Problem) error{Invalid}!void {
+    var parsed: [palette.max_palettes]Palette = undefined;
+    const count = try parse(gpa, text, &parsed, problem);
+    var next = lib.*;
+    for (parsed[0..count]) |p_in| {
+        var p = p_in;
+        if (p.builtin) |id| {
+            // A built-in keeps its own name.
+            const original = palette.builtin(id);
+            p.setName(original.name());
+            next.items[next.indexOfBuiltin(id)] = p;
+        } else {
+            _ = next.add(p) orelse return problem.set("There are too many palettes (at most {d}).", .{palette.max_palettes});
+        }
+    }
+    lib.* = next;
+}
+
+/// Read a palette file into `into`. Returns how many palettes it holds, or
+/// `error.Invalid` with `problem` saying what is wrong.
+pub fn parse(gpa: std.mem.Allocator, text: []const u8, into: []Palette, problem: *Problem) error{Invalid}!usize {
     const parsed = std.json.parseFromSlice(std.json.Value, gpa, text, .{}) catch
         return problem.set("It isn't valid JSON.", .{});
     defer parsed.deinit();
@@ -156,20 +176,98 @@ pub fn apply(lib: *Library, gpa: std.mem.Allocator, text: []const u8, problem: *
     if (version.integer != format_version) return problem.set("It has an unknown version.", .{});
     const list = root.get("palettes") orelse return problem.set("It has no palettes.", .{});
     if (list != .array) return problem.set("\"palettes\" should be a list.", .{});
+    if (list.array.items.len > into.len) return problem.set("There are too many palettes (at most {d}).", .{into.len});
 
-    var next = lib.*;
-    for (list.array.items, 1..) |item, number| {
-        var p = try parsePalette(item, number, problem);
-        if (p.builtin) |id| {
-            // A built-in keeps its own name.
-            const original = palette.builtin(id);
-            p.setName(original.name());
-            next.items[next.indexOfBuiltin(id)] = p;
-        } else {
-            _ = next.add(p) orelse return problem.set("There are too many palettes (at most {d}).", .{palette.max_palettes});
-        }
+    for (list.array.items, 0..) |item, i| {
+        into[i] = try parsePalette(item, i + 1, problem);
     }
-    lib.* = next;
+    return list.array.items.len;
+}
+
+// --- importing ---------------------------------------------------------------
+
+/// What to do with an imported palette whose name is already used.
+pub const ImportChoice = enum {
+    /// Overwrite the palette with that name. A built-in keeps its name and
+    /// stays a built-in, so **Reset** still works.
+    replace,
+    /// Add it with "(2)" or the next free number after its name.
+    keep_both,
+    skip,
+};
+
+/// The index of the palette in `lib` that `p` would clash with by name
+/// (case is ignored), or null if the name is free.
+pub fn conflictFor(lib: *const Library, p: *const Palette) ?usize {
+    for (lib.all(), 0..) |*existing, i| {
+        if (std.ascii.eqlIgnoreCase(existing.name(), p.name())) return i;
+    }
+    return null;
+}
+
+/// True if `p` matches the palette it clashes with in everything but
+/// built-in status, so importing it would change nothing.
+pub fn alreadyHave(lib: *const Library, p: *const Palette) bool {
+    const i = conflictFor(lib, p) orelse return false;
+    var mine = lib.items[i];
+    mine.builtin = null;
+    var theirs = p.*;
+    theirs.builtin = null;
+    theirs.setName(mine.name());
+    return mine.sameAs(&theirs);
+}
+
+pub const ImportResult = enum { added, replaced, skipped, full };
+
+/// Import one palette. `choice` is used only if its name is taken.
+pub fn importPalette(lib: *Library, p_in: Palette, choice: ImportChoice) ImportResult {
+    var p = p_in;
+    // A shared file can't change which built-in a palette is.
+    p.builtin = null;
+    const clash = conflictFor(lib, &p) orelse {
+        return if (lib.add(p) == null) .full else .added;
+    };
+    switch (choice) {
+        .skip => return .skipped,
+        .keep_both => return if (lib.add(p) == null) .full else .added,
+        .replace => {
+            const existing = &lib.items[clash];
+            p.builtin = existing.builtin;
+            p.setName(existing.name());
+            existing.* = p;
+            return .replaced;
+        },
+    }
+}
+
+/// A file name for exporting `name`: letters, digits, spaces, dots, dashes,
+/// underscores, apostrophes and parentheses are kept, other characters (like `/` or `:`)
+/// become `-`, and `.json` is added.
+/// Non-ASCII letters are kept, since Windows allows them.
+pub fn exportFileName(buf: []u8, name: []const u8) []const u8 {
+    const suffix = ".json";
+    var n: usize = 0;
+    const room = buf.len - suffix.len;
+    for (name) |c| {
+        if (n >= room) break;
+        const ok = std.ascii.isAlphanumeric(c) or c == ' ' or c == '-' or c == '_' or c == '\'' or c == '.' or c == '(' or c == ')' or c >= 0x80;
+        buf[n] = if (ok) c else '-';
+        n += 1;
+    }
+    // Don't cut a UTF-8 character in half.
+    while (n > 0 and n < name.len and (name[n] & 0xC0) == 0x80) n -= 1;
+    const trimmed = std.mem.trim(u8, buf[0..n], " .-");
+    var out_len: usize = 0;
+    if (trimmed.len == 0) {
+        const fallback = "palette";
+        @memcpy(buf[0..fallback.len], fallback);
+        out_len = fallback.len;
+    } else {
+        std.mem.copyForwards(u8, buf[0..trimmed.len], trimmed);
+        out_len = trimmed.len;
+    }
+    @memcpy(buf[out_len .. out_len + suffix.len], suffix);
+    return buf[0 .. out_len + suffix.len];
 }
 
 fn parsePalette(value: std.json.Value, number: usize, problem: *Problem) error{Invalid}!Palette {
@@ -384,4 +482,95 @@ test "parseHex" {
     try std.testing.expectEqual(palette.hex(0xFF8A65), parseHex("ff8a65").?);
     try std.testing.expectEqual(@as(?palette.Rgb, null), parseHex("#FF8A6"));
     try std.testing.expectEqual(@as(?palette.Rgb, null), parseHex("#GG8A65"));
+}
+
+fn exportText(buf: []u8, palettes: []const Palette) []const u8 {
+    return format(buf, palettes, false).?;
+}
+
+test "import adds new palettes and asks about taken names" {
+    var lib = Library.init();
+    var mine = palette.builtin(.ocean);
+    mine.setName("Thanksgiving");
+    mine.priority = 20;
+    _ = mine.addRule(.{ .weekday = .{ .month = 11, .weekday = .thursday, .nth = 4 } });
+
+    var buf: [8 * 1024]u8 = undefined;
+    const text = exportText(&buf, &.{mine});
+    var parsed: [palette.max_palettes]Palette = undefined;
+    var problem: Problem = .{};
+    const n = try parse(std.testing.allocator, text, &parsed, &problem);
+    try std.testing.expectEqual(@as(usize, 1), n);
+    try std.testing.expectEqual(@as(?usize, null), conflictFor(&lib, &parsed[0]));
+    try std.testing.expectEqual(ImportResult.added, importPalette(&lib, parsed[0], .skip));
+    const i = lib.indexOfKey("custom:Thanksgiving").?;
+    try std.testing.expectEqual(@as(u8, 20), lib.items[i].priority);
+
+    // The same file again: already there, and the name is taken.
+    try std.testing.expect(alreadyHave(&lib, &parsed[0]));
+    try std.testing.expectEqual(@as(?usize, i), conflictFor(&lib, &parsed[0]));
+    try std.testing.expectEqual(ImportResult.skipped, importPalette(&lib, parsed[0], .skip));
+    try std.testing.expectEqual(ImportResult.added, importPalette(&lib, parsed[0], .keep_both));
+    try std.testing.expect(lib.indexOfKey("custom:Thanksgiving (2)") != null);
+}
+
+test "import replace keeps a built-in's name and status" {
+    var lib = Library.init();
+    var theirs = palette.builtin(.christmas);
+    theirs.builtin = null;
+    theirs.setName("CHRISTMAS");
+    _ = theirs.removeColor(0);
+    try std.testing.expect(!alreadyHave(&lib, &theirs));
+    const ci = lib.indexOfBuiltin(.christmas);
+    try std.testing.expectEqual(@as(?usize, ci), conflictFor(&lib, &theirs));
+    try std.testing.expectEqual(ImportResult.replaced, importPalette(&lib, theirs, .replace));
+    try std.testing.expectEqualStrings("Christmas", lib.items[ci].name());
+    try std.testing.expectEqual(@as(?palette.Builtin, .christmas), lib.items[ci].builtin);
+    try std.testing.expect(lib.isEdited(ci));
+    lib.resetBuiltin(ci);
+    try std.testing.expect(!lib.isEdited(ci));
+}
+
+test "an unchanged built-in counts as already there" {
+    const lib = Library.init();
+    var copy = palette.builtin(.forest);
+    copy.builtin = null;
+    try std.testing.expect(alreadyHave(&lib, &copy));
+}
+
+test "import drops a built-in id from a shared file" {
+    var lib = Library.init();
+    var p = palette.builtin(.pastel);
+    p.setName("Soft");
+    // A file written with built-in ids still only adds a palette.
+    p.builtin = .pastel;
+    try std.testing.expectEqual(ImportResult.added, importPalette(&lib, p, .skip));
+    const i = lib.indexOfKey("custom:Soft").?;
+    try std.testing.expectEqual(@as(?palette.Builtin, null), lib.items[i].builtin);
+}
+
+test "import reports a full library" {
+    var lib = Library.init();
+    var p = palette.builtin(.ocean);
+    var name_buf: [16]u8 = undefined;
+    var i: usize = 0;
+    while (lib.len < palette.max_palettes) : (i += 1) {
+        p.setName(std.fmt.bufPrint(&name_buf, "P{d}", .{i}) catch unreachable);
+        _ = lib.add(p);
+    }
+    p.setName("One more");
+    try std.testing.expectEqual(ImportResult.full, importPalette(&lib, p, .skip));
+}
+
+test "export file names are safe" {
+    var buf: [64]u8 = undefined;
+    try std.testing.expectEqualStrings("Christmas.json", exportFileName(&buf, "Christmas"));
+    try std.testing.expectEqualStrings("St. Patrick's Day.json", exportFileName(&buf, "St. Patrick's Day"));
+    try std.testing.expectEqualStrings("a-b-c.json", exportFileName(&buf, "a/b:c"));
+    try std.testing.expectEqualStrings("Forest (2).json", exportFileName(&buf, "Forest (2)"));
+    try std.testing.expectEqualStrings("palette.json", exportFileName(&buf, "///"));
+    try std.testing.expectEqualStrings("Café.json", exportFileName(&buf, "Café"));
+    // Cut short without splitting the é.
+    var small: [9]u8 = undefined;
+    try std.testing.expectEqualStrings("Caf.json", exportFileName(&small, "Café"));
 }

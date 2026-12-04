@@ -90,6 +90,14 @@ Click **Edit palettes...** next to the **Tile colors** heading in Settings to ch
 
 Changes are saved when you click **Done**.
 
+### Sharing Palettes
+
+- **Export...** saves the selected palette, or all your new and changed palettes, as a `.json` file to share or keep as a backup. On Windows you pick where it goes; elsewhere it is saved next to the app.
+- **Import...** opens a palette file (Windows only). On any system, you can also drag a `.json` file onto the window.
+- When an imported palette has the same name as one you have, the app asks: **Replace** yours, **Keep both** (the import gets "(2)" added), or **Skip**. With more than one to ask about, tick **Do the same for the other N** to answer once. Replacing a built-in palette keeps it a built-in, so **Reset** still brings back the original. A palette identical to one you have is left alone without asking.
+- If anything in the file is wrong, nothing is imported, and a notice names the first problem.
+- A palette file only holds names, colors and dates. The app never runs anything from it, so sharing palettes is safe.
+
 ### Palettes File
 
 Your palettes are saved in `palettes.json`, next to `diskmosaic.ini`. Only what differs from the app is saved: your own palettes, and built-in palettes you changed. That way a later version of the app can improve a built-in palette you haven't touched, and **Reset** always brings back the original.

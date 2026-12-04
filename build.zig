@@ -102,6 +102,7 @@ pub fn build(b: *std.Build) void {
         "src/system_theme.zig",
         "src/palette.zig",
         "src/palette_store.zig",
+        "src/file_dialog.zig",
         "src/calendar.zig",
     }) |path| {
         const t = b.addTest(.{
@@ -148,7 +149,7 @@ fn linkRaylib(
 
     switch (target.result.os.tag) {
         .windows => {
-            inline for (.{ "gdi32", "winmm", "opengl32", "user32", "shell32", "kernel32", "advapi32", "dwmapi" }) |lib| {
+            inline for (.{ "gdi32", "winmm", "opengl32", "user32", "shell32", "kernel32", "advapi32", "dwmapi", "comdlg32" }) |lib| {
                 mod.linkSystemLibrary(lib, .{});
             }
         },
