@@ -11,7 +11,7 @@ The button is on the drive list screen and in the top bar while you browse.
 
 Each choice takes effect right away.
 A preview line shows how text will look.
-To close the window, click **Done**, press Esc, or click outside it.
+To close the window, click **Close** (the X), press Esc, or click outside it.
 
 [Back to Top](#configuration)
 
@@ -239,11 +239,11 @@ Under **Button type**, pick what the buttons along the top show.
 The same choice applies to:
 
 - the **Scan** cue on each drive card
-- the **Theme** buttons in Settings (a moon for Dark, a sun for Light, and half of each for System) and the **Edit palettes...** pencil
+- the **Theme** buttons in Settings (a moon for Dark, a sun for Light, and half of each for System), the **Edit palettes...** pencil, and **Close**
 - the **New**, **Duplicate**, **Reset**, **Delete**, **Use Palette** and **Close** buttons in the palette editor
 - the **Copy Command**, **Open Folder**, **Show in DiskMosaic**, **Open Disk Cleanup** and **Close** buttons in the Cleanup Suggestions list
 
-Other buttons, such as **Done**, **Cancel**, **Import...** and **Empty Recycle Bin**, always show text.
+Other buttons, such as **Cancel**, **Import...** and **Empty Recycle Bin**, always show text.
 
 [Back to Top](#configuration)
 
