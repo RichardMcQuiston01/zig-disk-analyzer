@@ -26,6 +26,7 @@ const layout = @import("layout.zig");
 const icons = @import("icons.zig");
 const advice = @import("advice.zig");
 const palette_mod = @import("palette.zig");
+const calendar = @import("calendar.zig");
 
 const Node = model.Node;
 const Rect = treemap.Rect;
@@ -256,6 +257,10 @@ pub const App = struct {
     button_tip: ?ButtonTip = null,
     /// When a web link was last clicked, for the "Opening browser" spinner.
     link_opened_at: ?f64 = null,
+    /// The local date, for the Seasonal palette. Re-read every
+    /// `date_check_seconds`, so it turns over at midnight.
+    today: calendar.Date = .{ .year = 1970, .month = 1, .day = 1 },
+    next_date_check: f64 = 0,
 
     scan: ?*scanner.Scan = null,
     mode: Mode = .picker,
@@ -631,10 +636,18 @@ pub const App = struct {
 
     /// How often to re-read Windows' app mode while the System theme is on.
     const system_check_seconds = 2.0;
+    const date_check_seconds = 30.0;
 
     /// Pick the colors for this frame from the Theme setting, and keep the
     /// title bar matching.
     fn updateTheme(self: *App) void {
+        const clock = rl.time();
+        if (clock >= self.next_date_check) {
+            // The offset changes with daylight saving time, so re-read it too.
+            self.utc_offset = history_mod.localUtcOffset();
+            self.today = calendar.localDate(Io.Timestamp.now(self.io, .real).toSeconds(), self.utc_offset);
+            self.next_date_check = clock + date_check_seconds;
+        }
         const light = switch (self.settings.theme) {
             .dark => false,
             .light => true,
@@ -1129,7 +1142,7 @@ pub const App = struct {
         const size_h = self.typo.pxF(text_small);
         const min_label_h = label_pad + name_h + self.s(3) + size_h + self.s(4);
         const min_label_w = self.s(60);
-        const tiles = self.settings.tiles.palette();
+        const tiles = self.settings.tiles.palette(self.today);
         // High contrast widens the gap between tiles, so neighbors never blend.
         const border: f32 = if (tiles.high_contrast) 2 else 1;
 
@@ -2002,7 +2015,8 @@ pub const App = struct {
         const swatches = self.paletteSwatches(x, swatches_y, content_w, seg_h, @intFromEnum(self.settings.tiles));
         const shown: PaletteChoice = @enumFromInt(swatches.hovered orelse @intFromEnum(self.settings.tiles));
         var heading_buf: [64]u8 = undefined;
-        const heading = printZ(&heading_buf, "Tile colors: {s}", .{shown.palette().name});
+        var name_buf: [48]u8 = undefined;
+        const heading = printZ(&heading_buf, "Tile colors: {s}", .{palette_mod.displayName(&name_buf, shown, self.today)});
         self.typo.draw(heading, x, y, text_status, theme.text_dim);
         if (swatches.clicked) |index| {
             var next = self.settings;
@@ -2105,8 +2119,8 @@ pub const App = struct {
     /// A row of equal-width toggle buttons. Returns the index clicked, if any.
     const SwatchResult = struct { clicked: ?usize = null, hovered: ?usize = null };
 
-    /// A row of buttons, one per built-in palette, each showing the
-    /// palette's colors as stripes.
+    /// A row of buttons, one per palette choice, each showing the palette's
+    /// colors as stripes. Seasonal shows today's palette.
     fn paletteSwatches(self: *App, x: f32, y: f32, w: f32, h: f32, selected: usize) SwatchResult {
         const choices = &palette_mod.all;
         const gap = self.s(6);
@@ -2122,7 +2136,7 @@ pub const App = struct {
             rl.drawRectangleRounded(r, 0.25, 6, if (is_selected) theme.accent else if (hovered) theme.panel_alt else theme.bar);
             if (!is_selected) rl.drawRectangleLines(r, 1, if (hovered) theme.accent else theme.border);
 
-            const colors = choice.palette().colors;
+            const colors = choice.palette(self.today).colors;
             const stripe_w = (r.width - inset * 2) / @as(f32, @floatFromInt(colors.len));
             for (colors, 0..) |c, j| {
                 const stripe = rl.Rectangle{

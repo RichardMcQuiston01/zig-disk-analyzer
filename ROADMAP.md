@@ -11,7 +11,6 @@ Finished features are described in [Features](./FEATURES.md) and [Configuration]
 
 - [ ] Setting: **Color tiles by**: Name or File type
 - [ ] **System** theme follows Windows' contrast themes
-- [ ] Seasonal and holiday palettes, plus a **Seasonal** choice that follows the calendar
 - [ ] Palette editor: change colors and date rules, and create new palettes
 - [ ] Import and export palettes as JSON files, for sharing
 - [ ] Setting: **Visualization method**: Squares, Circles, Spheres
@@ -22,14 +21,13 @@ Finished features are described in [Features](./FEATURES.md) and [Configuration]
 
 ## Suggested Order
 
-1. **Seasonal palettes**. The tile palettes are already plain data (a name and its colors, in `src/palette.zig`), the same shape the editor will use, so seasonal palettes are just more built-in palettes plus date rules.
-2. **Palette editor**, then **import and export**.
+1. **Palette editor**, then **import and export**. The palettes are already plain data (name, colors, date rules, priority, in `src/palette.zig`), and all three kinds of date rule work and are tested in `src/calendar.zig`, so the editor only needs the screens and the file.
 
 [Back to Top](#roadmap)
 
 ## Tile Colors
 
-The **Tile colors** setting and its built-in palettes, including **Colorblind-safe** and **High contrast**, are done; see [Configuration](./CONFIGURATION.md#tile-colors). What's left:
+The **Tile colors** setting, its built-in palettes (including **Colorblind-safe** and **High contrast**), and **Seasonal** are done; see [Configuration](./CONFIGURATION.md#tile-colors). What's left:
 
 ### Color tiles by
 
@@ -43,28 +41,9 @@ When Windows' own high contrast mode is on (`SystemParametersInfoW` with `SPI_GE
 
 The WCAG checks in `src/palette.zig` work for any colors. In the [editor](#palette-editor), each swatch shows its contrast ratio against both backgrounds, with a warning icon below 3:1. It's a warning, not a block, since some people want a low-contrast look. Labels need no check: black or white is always at least 4.58:1 on any color.
 
-### Seasonal palettes
+### Thanksgiving and other moving holidays
 
-Holiday and season palettes, and a **Seasonal** palette choice that switches between them by date. This is one choice in the same palette list, not a separate setting, so there is only one place to pick colors.
-
-| Palette | Dates | Colors |
-|---|---|---|
-| New Year | Jan 1 to Jan 7 | Gold, silver, midnight blue |
-| Valentine's Day | Feb 1 to Feb 14 | Reds and pinks |
-| St. Patrick's Day | Mar 10 to Mar 17 | Greens and gold |
-| Easter | Palm Sunday to Easter Sunday | Pastel yellow, lilac, mint, pink |
-| Spring | Mar 20 to Jun 20 | Fresh greens, blossom pink |
-| Summer | Jun 21 to Sep 22 | Bright blue, sun yellow, coral |
-| Fall | Sep 23 to Nov 30 | Orange, rust, brown, gold |
-| Halloween | Oct 1 to Oct 31 | Orange, purple, black |
-| Christmas | Dec 1 to Dec 25 | Red, green, gold, white |
-| Winter | Dec 26 to Mar 19 | Icy blues, white, silver |
-
-- A holiday wins over the season it falls in.
-- Easter moves every year. Work out its date with the standard calculation (the "anonymous Gregorian" algorithm); it is about 15 lines and easy to unit-test against known years.
-- The seasons above are for the northern hemisphere. A southern hemisphere option is not planned; people there can change the date rules in the editor.
-- Thanksgiving isn't built in, since its date differs between the US and Canada and most countries don't mark it. Anyone can add it with a "4th Thursday of November" rule.
-- Keep the date-to-palette choice in its own file with no drawing code, so the date ranges and the Easter calculation can be unit-tested.
+Thanksgiving isn't built in, since its date differs between the US and Canada and most countries don't mark it. The "4th Thursday of November" rule already works (it is tested), so once the editor exists anyone can add it. A southern hemisphere option is not planned; people there can change the season dates in the editor.
 
 [Back to Top](#roadmap)
 
@@ -81,7 +60,7 @@ Palettes can be changed, including their date rules, and new ones can be created
 
 ### Date rules
 
-Three kinds cover every built-in palette, plus the common holidays that move:
+Three kinds cover every built-in palette, plus the common holidays that move. All three are built and tested in `src/calendar.zig`; the editor just needs a way to change them.
 
 | Kind | Example | Covers |
 |---|---|---|
@@ -104,7 +83,6 @@ A palette can have more than one rule, for example two separate date ranges.
 
 - **A text box.** The app has no text entry yet, and the editor needs one for names and hex colors.
 - **Where palettes are saved**: in `palettes.json` next to the exe, beside `diskmosaic.ini`. A key=value file doesn't suit a list of palettes with nested rules. If `palettes.json` is missing or damaged, the app uses the built-in palettes and says so, rather than failing to start.
-- **The date logic**, kept in its own file with no drawing code, so the rules and the Easter calculation can be unit-tested.
 
 [Back to Top](#roadmap)
 

@@ -6,6 +6,8 @@
 //! the ones the app ships with.
 
 const std = @import("std");
+const calendar = @import("calendar.zig");
+pub const Date = calendar.Date;
 
 pub const Rgb = struct {
     r: u8,
@@ -27,6 +29,11 @@ pub const Palette = struct {
     /// Draw for WCAG: labels at full strength, wider gaps between tiles, and
     /// a hatch on file tiles so they differ by more than color.
     high_contrast: bool = false,
+    /// When **Seasonal** uses this palette. None means only by hand.
+    dates: []const calendar.DateRule = &.{},
+    /// When several palettes match a day, the highest wins; on a tie, the
+    /// one listed first. Holidays outrank seasons.
+    priority: u8 = 0,
 };
 
 /// The app's background behind the treemap, in each theme. The UI's themes
@@ -46,8 +53,12 @@ pub const Choice = enum {
     ocean,
     forest,
     sunset,
+    /// Follows the calendar: a holiday or season palette picked by date.
+    seasonal,
 
-    pub fn palette(self: Choice) *const Palette {
+    /// The palette to draw with on `today` (only Seasonal looks at it).
+    pub fn palette(self: Choice, today: Date) *const Palette {
+        if (self == .seasonal) return seasonalFor(today);
         return &builtins[@intFromEnum(self)];
     }
 };
@@ -88,10 +99,86 @@ const builtins = [_]Palette{
 };
 
 /// Every choice, in the order Settings shows them.
-pub const all = [_]Choice{ .default, .colorblind, .high_contrast, .pastel, .ocean, .forest, .sunset };
+pub const all = [_]Choice{ .default, .colorblind, .high_contrast, .pastel, .ocean, .forest, .sunset, .seasonal };
 
 comptime {
-    std.debug.assert(builtins.len == all.len);
+    std.debug.assert(builtins.len + 1 == all.len);
+}
+
+fn range(from_month: u8, from_day: u8, to_month: u8, to_day: u8) calendar.DateRule {
+    return .{ .range = .{ .from = .{ .month = from_month, .day = from_day }, .to = .{ .month = to_month, .day = to_day } } };
+}
+
+const holiday = 20;
+const season = 10;
+
+/// What **Seasonal** picks from. The seasons are for the northern
+/// hemisphere, and together with Christmas they cover every day of the year.
+pub const seasonal = [_]Palette{
+    .{ .name = "New Year", .priority = holiday, .dates = &.{range(1, 1, 1, 7)}, .colors = &.{
+        hex(0xD4AF37), hex(0xF2D16B), hex(0x191970), hex(0x2E4A9E),
+        hex(0x6A7FDB), hex(0xF7E7CE), hex(0x8C6D1F),
+    } },
+    .{ .name = "Valentine's Day", .priority = holiday, .dates = &.{range(2, 1, 2, 14)}, .colors = &.{
+        hex(0xC2185B), hex(0xE91E63), hex(0xF06292), hex(0xF8BBD0),
+        hex(0xD32F2F), hex(0xFF8A80), hex(0xAD1457),
+    } },
+    .{ .name = "St. Patrick's Day", .priority = holiday, .dates = &.{range(3, 10, 3, 17)}, .colors = &.{
+        hex(0x1B5E20), hex(0x2E7D32), hex(0x43A047), hex(0x81C784),
+        hex(0xC5E1A5), hex(0xD4AF37), hex(0xF2D16B),
+    } },
+    // Palm Sunday to Easter Sunday.
+    .{ .name = "Easter", .priority = holiday, .dates = &.{.{ .easter = .{ .before = 7 } }}, .colors = &.{
+        hex(0xFFF59D), hex(0xD1C4E9), hex(0xB39DDB), hex(0xC8E6C9),
+        hex(0xA5D6A7), hex(0xF8BBD0), hex(0xFFCCBC), hex(0xB3E5FC),
+    } },
+    .{ .name = "Halloween", .priority = holiday, .dates = &.{range(10, 1, 10, 31)}, .colors = &.{
+        hex(0xFF6F00), hex(0xFF9800), hex(0xFFB74D), hex(0x6A1B9A),
+        hex(0x8E24AA), hex(0xBA68C8), hex(0x7CB342), hex(0x4A148C),
+    } },
+    .{ .name = "Christmas", .priority = holiday, .dates = &.{range(12, 1, 12, 25)}, .colors = &.{
+        hex(0xC62828), hex(0xE53935), hex(0x2E7D32), hex(0x43A047),
+        hex(0xF9A825), hex(0xFFD54F), hex(0x1B5E20), hex(0xB71C1C),
+    } },
+    .{ .name = "Spring", .priority = season, .dates = &.{range(3, 20, 6, 20)}, .colors = &.{
+        hex(0x66BB6A), hex(0x9CCC65), hex(0xC5E1A5), hex(0xF48FB1),
+        hex(0xF8BBD0), hex(0xFFF59D), hex(0x81D4FA), hex(0xCE93D8),
+    } },
+    .{ .name = "Summer", .priority = season, .dates = &.{range(6, 21, 9, 22)}, .colors = &.{
+        hex(0x1E88E5), hex(0x29B6F6), hex(0xFFEB3B), hex(0xFFC107),
+        hex(0xFF7043), hex(0xFF8A65), hex(0x26C6DA), hex(0x66BB6A),
+    } },
+    .{ .name = "Fall", .priority = season, .dates = &.{range(9, 23, 11, 30)}, .colors = &.{
+        hex(0xE65100), hex(0xF57C00), hex(0xFFA726), hex(0xBF360C),
+        hex(0x8D6E63), hex(0x6D4C41), hex(0xD4AF37), hex(0xFFB300),
+    } },
+    .{ .name = "Winter", .priority = season, .dates = &.{range(12, 26, 3, 19)}, .colors = &.{
+        hex(0x0D47A1), hex(0x1565C0), hex(0x42A5F5), hex(0x90CAF9),
+        hex(0xBBDEFB), hex(0x4FC3F7), hex(0x81D4FA), hex(0x5C6BC0),
+    } },
+};
+
+/// The palette **Seasonal** uses on `date`: the highest-priority match,
+/// or Default if nothing matches.
+pub fn seasonalFor(date: Date) *const Palette {
+    var best: ?*const Palette = null;
+    for (&seasonal) |*p| {
+        if (best) |b| if (p.priority <= b.priority) continue;
+        for (p.dates) |rule| {
+            if (rule.matches(date)) {
+                best = p;
+                break;
+            }
+        }
+    }
+    return best orelse &builtins[0];
+}
+
+/// The name Settings shows for `choice`: "Seasonal (Christmas)" for
+/// Seasonal, the palette's own name otherwise.
+pub fn displayName(buf: []u8, choice: Choice, today: Date) []const u8 {
+    if (choice != .seasonal) return choice.palette(today).name;
+    return std.fmt.bufPrint(buf, "Seasonal ({s})", .{seasonalFor(today).name}) catch "Seasonal";
 }
 
 /// The color for a folder tile named `name`.
@@ -131,14 +218,14 @@ test "contrast matches known values" {
 }
 
 test "every tile's label meets 4.5:1 in every built-in palette" {
-    for (builtins) |p| {
+    for (builtins ++ seasonal) |p| {
         for (p.colors) |c| try std.testing.expect(contrast(c, labelColor(c)) >= 4.5);
         if (p.file) |f| try std.testing.expect(contrast(f, labelColor(f)) >= 4.5);
     }
 }
 
 test "high contrast tiles are 3:1 against both backgrounds" {
-    const p = Choice.high_contrast.palette();
+    const p = Choice.high_contrast.palette(test_day);
     for (p.colors) |c| {
         try std.testing.expect(contrast(c, dark_background) >= 3);
         try std.testing.expect(contrast(c, light_background) >= 3);
@@ -152,18 +239,59 @@ test "all lists every choice in order" {
 }
 
 test "built-in palettes have 2 to 16 colors and distinct names" {
-    for (builtins, 0..) |p, i| {
+    const every = builtins ++ seasonal;
+    for (every, 0..) |p, i| {
         try std.testing.expect(p.colors.len >= 2 and p.colors.len <= 16);
-        for (builtins[i + 1 ..]) |other| try std.testing.expect(!std.mem.eql(u8, p.name, other.name));
+        for (every[i + 1 ..]) |other| try std.testing.expect(!std.mem.eql(u8, p.name, other.name));
     }
 }
 
 test "colorFor is stable and stays in the palette" {
-    const p = Choice.ocean.palette();
+    const p = Choice.ocean.palette(test_day);
     const c = colorFor(p, "Users");
     try std.testing.expectEqual(c, colorFor(p, "Users"));
     for (p.colors) |candidate| {
         if (std.meta.eql(candidate, c)) return;
     }
     return error.TestUnexpectedResult;
+}
+
+const test_day: Date = .{ .year = 2026, .month = 12, .day = 4 };
+
+fn seasonalName(year: i32, month: u8, day: u8) []const u8 {
+    return seasonalFor(.{ .year = year, .month = month, .day = day }).name;
+}
+
+test "seasonal picks holidays over seasons" {
+    try std.testing.expectEqualStrings("Christmas", seasonalName(2026, 12, 4));
+    try std.testing.expectEqualStrings("Christmas", seasonalName(2026, 12, 25));
+    try std.testing.expectEqualStrings("Winter", seasonalName(2026, 12, 26));
+    try std.testing.expectEqualStrings("New Year", seasonalName(2027, 1, 1));
+    try std.testing.expectEqualStrings("Winter", seasonalName(2027, 1, 8));
+    try std.testing.expectEqualStrings("Valentine's Day", seasonalName(2027, 2, 14));
+    try std.testing.expectEqualStrings("St. Patrick's Day", seasonalName(2027, 3, 17));
+    try std.testing.expectEqualStrings("Winter", seasonalName(2027, 3, 19));
+    try std.testing.expectEqualStrings("Spring", seasonalName(2027, 3, 20));
+    // Easter 2027 is Mar 28, so Palm Sunday is Mar 21.
+    try std.testing.expectEqualStrings("Easter", seasonalName(2027, 3, 21));
+    try std.testing.expectEqualStrings("Easter", seasonalName(2027, 3, 28));
+    try std.testing.expectEqualStrings("Spring", seasonalName(2027, 3, 29));
+    try std.testing.expectEqualStrings("Summer", seasonalName(2027, 7, 4));
+    try std.testing.expectEqualStrings("Fall", seasonalName(2027, 9, 23));
+    try std.testing.expectEqualStrings("Halloween", seasonalName(2027, 10, 31));
+    try std.testing.expectEqualStrings("Fall", seasonalName(2027, 11, 30));
+}
+
+test "seasonal covers every day without falling back" {
+    var n = calendar.dayNumber(.{ .year = 2024, .month = 1, .day = 1 });
+    const end = calendar.dayNumber(.{ .year = 2032, .month = 1, .day = 1 });
+    while (n < end) : (n += 1) {
+        try std.testing.expect(seasonalFor(calendar.fromDayNumber(n)) != &builtins[0]);
+    }
+}
+
+test "display name names today's seasonal palette" {
+    var buf: [64]u8 = undefined;
+    try std.testing.expectEqualStrings("Seasonal (Christmas)", displayName(&buf, .seasonal, test_day));
+    try std.testing.expectEqualStrings("Ocean", displayName(&buf, .ocean, test_day));
 }
