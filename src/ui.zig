@@ -20,6 +20,7 @@ const settings_mod = @import("settings.zig");
 const typography = @import("typography.zig");
 const shell = @import("shell.zig");
 const history_mod = @import("history.zig");
+const system_theme = @import("system_theme.zig");
 const exporter = @import("export.zig");
 const layout = @import("layout.zig");
 const icons = @import("icons.zig");
@@ -29,6 +30,7 @@ const Node = model.Node;
 const Rect = treemap.Rect;
 const ChildSnapshot = scanner.ChildSnapshot;
 const Settings = settings_mod.Settings;
+const ThemeChoice = settings_mod.ThemeChoice;
 const FontChoice = settings_mod.FontChoice;
 const SizeChoice = settings_mod.SizeChoice;
 const MinSizeChoice = settings_mod.MinSizeChoice;
@@ -38,22 +40,84 @@ const Typography = typography.Typography;
 
 // --- theme -------------------------------------------------------------------
 
-const col_bg = rl.rgb(24, 26, 31);
-const col_panel = rl.rgb(31, 34, 40);
-const col_panel_alt = rl.rgb(37, 41, 48);
-const col_bar = rl.rgb(44, 48, 56);
-const col_text = rl.rgb(226, 229, 234);
-const col_text_dim = rl.rgb(150, 156, 166);
-const col_accent = rl.rgb(94, 164, 255);
-const col_border = rl.rgb(54, 59, 68);
-const col_file = rl.rgb(96, 105, 119);
-const col_tooltip = rl.rgb(16, 18, 22);
-const col_overlay = rl.Color{ .r = 0, .g = 0, .b = 0, .a = 150 };
-const col_danger = rl.rgb(214, 69, 69);
-const col_danger_hover = rl.rgb(232, 92, 92);
-const col_error_text = rl.rgb(255, 135, 135);
-const col_success_text = rl.rgb(129, 199, 132);
-const col_warning_text = rl.rgb(255, 202, 92);
+/// Every color the app draws with, apart from the tile palette.
+const Theme = struct {
+    bg: rl.Color,
+    panel: rl.Color,
+    panel_alt: rl.Color,
+    bar: rl.Color,
+    text: rl.Color,
+    text_dim: rl.Color,
+    accent: rl.Color,
+    /// Text on an `accent` background, such as the chosen segment.
+    on_accent: rl.Color,
+    border: rl.Color,
+    /// File icons in the list.
+    file: rl.Color,
+    tooltip: rl.Color,
+    overlay: rl.Color,
+    danger: rl.Color,
+    danger_hover: rl.Color,
+    /// Text on a `danger` button.
+    on_danger: rl.Color,
+    error_text: rl.Color,
+    success_text: rl.Color,
+    warning_text: rl.Color,
+    /// File tiles in the treemap.
+    tile_file: rl.Color,
+    /// Names and sizes drawn on treemap tiles.
+    tile_text: rl.Color,
+};
+
+const dark_theme = Theme{
+    .bg = rl.rgb(24, 26, 31),
+    .panel = rl.rgb(31, 34, 40),
+    .panel_alt = rl.rgb(37, 41, 48),
+    .bar = rl.rgb(44, 48, 56),
+    .text = rl.rgb(226, 229, 234),
+    .text_dim = rl.rgb(150, 156, 166),
+    .accent = rl.rgb(94, 164, 255),
+    .on_accent = rl.rgb(24, 26, 31),
+    .border = rl.rgb(54, 59, 68),
+    .file = rl.rgb(96, 105, 119),
+    .tooltip = rl.rgb(16, 18, 22),
+    .overlay = rl.Color{ .r = 0, .g = 0, .b = 0, .a = 150 },
+    .danger = rl.rgb(214, 69, 69),
+    .danger_hover = rl.rgb(232, 92, 92),
+    .on_danger = rl.rgb(226, 229, 234),
+    .error_text = rl.rgb(255, 135, 135),
+    .success_text = rl.rgb(129, 199, 132),
+    .warning_text = rl.rgb(255, 202, 92),
+    .tile_file = rl.rgb(96, 105, 119),
+    .tile_text = rl.rgb(24, 26, 31),
+};
+
+const light_theme = Theme{
+    .bg = rl.rgb(243, 244, 246),
+    .panel = rl.rgb(255, 255, 255),
+    .panel_alt = rl.rgb(234, 238, 244),
+    .bar = rl.rgb(228, 231, 236),
+    .text = rl.rgb(28, 31, 36),
+    .text_dim = rl.rgb(88, 95, 106),
+    .accent = rl.rgb(22, 104, 210),
+    .on_accent = rl.rgb(255, 255, 255),
+    .border = rl.rgb(204, 209, 217),
+    .file = rl.rgb(128, 136, 148),
+    .tooltip = rl.rgb(255, 255, 255),
+    .overlay = rl.Color{ .r = 0, .g = 0, .b = 0, .a = 90 },
+    .danger = rl.rgb(200, 48, 48),
+    .danger_hover = rl.rgb(222, 66, 66),
+    .on_danger = rl.rgb(255, 255, 255),
+    .error_text = rl.rgb(190, 32, 32),
+    .success_text = rl.rgb(36, 118, 50),
+    .warning_text = rl.rgb(150, 92, 0),
+    .tile_file = rl.rgb(178, 185, 196),
+    .tile_text = rl.rgb(24, 26, 31),
+};
+
+/// The colors in use, set from the Theme setting (and for System, from
+/// Windows' app mode). Drawing is single-threaded, so a global is safe.
+var theme: *const Theme = &dark_theme;
 
 /// Directory tile colors. A tile's color comes from a hash of its name, so it
 /// keeps its color while sizes (and therefore sort order) change mid-scan.
@@ -190,6 +254,12 @@ pub const App = struct {
     pending_history_key: ?[]const u8 = null,
     /// The local time zone's offset from UTC, for showing scan times.
     utc_offset: i64,
+    /// Windows' app mode as last read, for the System theme.
+    system_light: bool = false,
+    /// When to read Windows' app mode again.
+    next_system_check: f64 = 0,
+    /// Whether the title bar was last set dark, or null before the first set.
+    title_bar_dark: ?bool = null,
     typo: Typography,
     settings_open: bool = false,
     /// The icon button under the mouse this frame, if its name should pop up.
@@ -466,9 +536,10 @@ pub const App = struct {
         // Checked every frame so dragging the window to a monitor with a
         // different scale takes effect at once.
         self.typo.setDisplayScale(rl.windowScaleDpi());
+        self.updateTheme();
 
         rl.beginDrawing();
-        rl.clearBackground(col_bg);
+        rl.clearBackground(theme.bg);
 
         self.pollDeleteJob();
         self.recordFinishedScan();
@@ -528,8 +599,8 @@ pub const App = struct {
         const h = self.footerHeight();
         const top = sh - h;
 
-        rl.drawRectangle(0, @intFromFloat(top), @intFromFloat(sw), @intFromFloat(@ceil(h)), col_panel);
-        rl.drawLine(.{ .x = 0, .y = top }, .{ .x = sw, .y = top }, 1, col_border);
+        rl.drawRectangle(0, @intFromFloat(top), @intFromFloat(sw), @intFromFloat(@ceil(h)), theme.panel);
+        rl.drawLine(.{ .x = 0, .y = top }, .{ .x = sw, .y = top }, 1, theme.border);
 
         // Two text sizes only, swapped halfway through the shrink. Sliding
         // the size smoothly would rasterize the font at every step.
@@ -545,16 +616,16 @@ pub const App = struct {
         var x = @round((sw - total_w) / 2);
 
         if (show_text) {
-            self.typo.drawCentered(support_text, x, top, h, size, if (expanded) col_text else col_text_dim);
+            self.typo.drawCentered(support_text, x, top, h, size, if (expanded) theme.text else theme.text_dim);
             x += text_w + gap;
         }
 
         const link = rl.Rectangle{ .x = x - self.s(4), .y = top, .width = url_w + self.s(8), .height = h };
         const hovered = hovering(link);
-        self.typo.drawCentered(support_url, x, top, h, size, if (hovered) col_text else col_accent);
+        self.typo.drawCentered(support_url, x, top, h, size, if (hovered) theme.text else theme.accent);
         if (hovered) {
             const underline_y = @round(top + (h + self.typo.pxF(size)) / 2 + self.s(1));
-            rl.drawLine(.{ .x = x, .y = underline_y }, .{ .x = x + url_w, .y = underline_y }, 1, col_text);
+            rl.drawLine(.{ .x = x, .y = underline_y }, .{ .x = x + url_w, .y = underline_y }, 1, theme.text);
             if (clicked()) self.openLink(support_url);
         }
     }
@@ -568,7 +639,34 @@ pub const App = struct {
         return .none;
     }
 
+    /// How often to re-read Windows' app mode while the System theme is on.
+    const system_check_seconds = 2.0;
+
+    /// Pick the colors for this frame from the Theme setting, and keep the
+    /// title bar matching.
+    fn updateTheme(self: *App) void {
+        const light = switch (self.settings.theme) {
+            .dark => false,
+            .light => true,
+            .system => blk: {
+                const now = rl.time();
+                if (now >= self.next_system_check) {
+                    self.system_light = system_theme.appsUseLightTheme() orelse false;
+                    self.next_system_check = now + system_check_seconds;
+                }
+                break :blk self.system_light;
+            },
+        };
+        theme = if (light) &light_theme else &dark_theme;
+        if (self.title_bar_dark != !light) {
+            system_theme.setDarkTitleBar(rl.windowHandle(), !light);
+            self.title_bar_dark = !light;
+        }
+    }
+
     fn applySettings(self: *App, new: Settings) void {
+        // Re-read Windows' app mode at once if System was just picked.
+        if (new.theme != self.settings.theme) self.next_system_check = 0;
         self.typo.setFont(new.font);
         self.typo.setSize(new.size);
         // The filter changes which rows are shown, so re-read the folder.
@@ -586,8 +684,8 @@ pub const App = struct {
         const sw: f32 = @floatFromInt(rl.screenWidth());
         const margin = self.s(30);
 
-        self.typo.draw("DiskMosaic", margin, self.s(36), text_title, col_text);
-        self.typo.draw("Choose a drive or volume to scan", margin, self.s(36) + self.typo.pxF(text_title) + self.s(10), text_subtitle, col_text_dim);
+        self.typo.draw("DiskMosaic", margin, self.s(36), text_title, theme.text);
+        self.typo.draw("Choose a drive or volume to scan", margin, self.s(36) + self.typo.pxF(text_title) + self.s(10), text_subtitle, theme.text_dim);
 
         var right = sw - margin;
         if (self.toolButton(&right, self.s(36), .settings, "Settings", "Settings")) self.settings_open = true;
@@ -619,15 +717,15 @@ pub const App = struct {
         }
 
         if (self.roots.len == 0) {
-            self.typo.draw("No drives found.", margin, start_y, text_heading, col_text_dim);
+            self.typo.draw("No drives found.", margin, start_y, text_heading, theme.text_dim);
         }
     }
 
     /// `scale` is the card grid's size multiplier; text and padding follow it.
     fn drawDriveButton(self: *App, r: rl.Rectangle, root_entry: drives.Root, scale: f32) bool {
         const hovered = hovering(r);
-        rl.drawRectangleRounded(r, 0.18, 8, if (hovered) col_panel_alt else col_panel);
-        rl.drawRectangleLines(r, if (hovered) 2 else 1, if (hovered) col_accent else col_border);
+        rl.drawRectangleRounded(r, 0.18, 8, if (hovered) theme.panel_alt else theme.panel);
+        rl.drawRectangleLines(r, if (hovered) 2 else 1, if (hovered) theme.accent else theme.border);
 
         const label_size = 24 * scale;
         const hint_size = text_tile * scale;
@@ -636,7 +734,7 @@ pub const App = struct {
 
         // "Scan" on the right, as an icon, text, or both, like the toolbar.
         const choice = self.settings.buttons;
-        const cue_color = if (hovered) col_accent else col_text_dim;
+        const cue_color = if (hovered) theme.accent else theme.text_dim;
         const icon_size = @round(28 * scale * self.typo.factor());
         const cue_text = "Scan";
         const cue_gap = self.s(8) * scale;
@@ -654,7 +752,7 @@ pub const App = struct {
         const text_w = r.width - pad_x * 3 - cue_w;
         var buf: [256]u8 = undefined;
         const label = self.typo.fit(&buf, root_entry.label, text_w, label_size);
-        self.typo.draw(label, r.x + pad_x, r.y + pad_y, label_size, col_text);
+        self.typo.draw(label, r.x + pad_x, r.y + pad_y, label_size, theme.text);
 
         var when_buf: [40]u8 = undefined;
         const when: []const u8 = if (self.history.get(root_entry.key)) |time|
@@ -665,7 +763,7 @@ pub const App = struct {
         const line = std.fmt.bufPrint(&line_buf, "Last scanned: {s}", .{when}) catch "";
         var fit_buf: [96]u8 = undefined;
         const fitted = self.typo.fit(&fit_buf, line, text_w, hint_size);
-        self.typo.draw(fitted, r.x + pad_x, r.y + r.height - pad_y - self.typo.pxF(hint_size), hint_size, col_text_dim);
+        self.typo.draw(fitted, r.x + pad_x, r.y + r.height - pad_y - self.typo.pxF(hint_size), hint_size, theme.text_dim);
         return hovered and clicked();
     }
 
@@ -694,8 +792,8 @@ pub const App = struct {
 
     fn drawTopBar(self: *App, sw: f32) void {
         const top_bar_h = self.s(base_top_bar_h);
-        rl.drawRectangle(0, 0, @intFromFloat(sw), @intFromFloat(top_bar_h), col_panel);
-        rl.drawLine(.{ .x = 0, .y = top_bar_h }, .{ .x = sw, .y = top_bar_h }, 1, col_border);
+        rl.drawRectangle(0, 0, @intFromFloat(sw), @intFromFloat(top_bar_h), theme.panel);
+        rl.drawLine(.{ .x = 0, .y = top_bar_h }, .{ .x = sw, .y = top_bar_h }, 1, theme.border);
 
         // Right-aligned action buttons, vertically centered in the bar.
         const btn_h = self.typo.pxF(text_body) + self.s(16);
@@ -751,12 +849,16 @@ pub const App = struct {
         const hovered = hovering(r);
         switch (style) {
             .normal => {
-                rl.drawRectangleRounded(r, 0.25, 6, if (hovered) col_panel_alt else col_bar);
-                rl.drawRectangleLines(r, 1, if (hovered) col_accent else col_border);
+                rl.drawRectangleRounded(r, 0.25, 6, if (hovered) theme.panel_alt else theme.bar);
+                rl.drawRectangleLines(r, 1, if (hovered) theme.accent else theme.border);
             },
-            .danger => rl.drawRectangleRounded(r, 0.25, 6, if (hovered) col_danger_hover else col_danger),
+            .danger => rl.drawRectangleRounded(r, 0.25, 6, if (hovered) theme.danger_hover else theme.danger),
         }
-        self.typo.drawCentered(label, r.x + self.s(12), r.y, r.height, text_body, col_text);
+        const text_color = switch (style) {
+            .normal => theme.text,
+            .danger => theme.on_danger,
+        };
+        self.typo.drawCentered(label, r.x + self.s(12), r.y, r.height, text_body, text_color);
         return hovered and clicked();
     }
 
@@ -781,15 +883,15 @@ pub const App = struct {
         right.* = r.x - self.s(8);
 
         const hovered = hovering(r);
-        rl.drawRectangleRounded(r, 0.25, 6, if (hovered) col_panel_alt else col_bar);
-        rl.drawRectangleLines(r, 1, if (hovered) col_accent else col_border);
+        rl.drawRectangleRounded(r, 0.25, 6, if (hovered) theme.panel_alt else theme.bar);
+        rl.drawRectangleLines(r, 1, if (hovered) theme.accent else theme.border);
 
         var x = r.x + pad;
         if (choice.showsIcon()) {
-            self.drawIcon(icon, x, @round(r.y + (h - icon_size) / 2), icon_size, col_text);
+            self.drawIcon(icon, x, @round(r.y + (h - icon_size) / 2), icon_size, theme.text);
             x += icon_size + gap;
         }
-        if (choice.showsText()) self.typo.drawCentered(label, x, r.y, r.height, text_body, col_text);
+        if (choice.showsText()) self.typo.drawCentered(label, x, r.y, r.height, text_body, theme.text);
 
         if (hovered and choice == .icon) self.button_tip = .{ .text = tip, .anchor = r };
         return hovered and clicked();
@@ -843,9 +945,9 @@ pub const App = struct {
         var y = tip.anchor.y + tip.anchor.height + self.s(6);
         if (y + h > sh - self.s(4)) y = tip.anchor.y - h - self.s(6);
         const r = rl.Rectangle{ .x = @round(x), .y = @round(y), .width = w, .height = h };
-        rl.drawRectangleRec(r, col_tooltip);
-        rl.drawRectangleLines(r, 1, col_border);
-        self.typo.drawCentered(tip.text, r.x + pad_x, r.y, r.height, text_status, col_text);
+        rl.drawRectangleRec(r, theme.tooltip);
+        rl.drawRectangleLines(r, 1, theme.border);
+        self.typo.drawCentered(tip.text, r.x + pad_x, r.y, r.height, text_status, theme.text);
     }
 
     fn drawBreadcrumb(self: *App, left: f32, right_limit: f32) void {
@@ -861,11 +963,11 @@ pub const App = struct {
             const w = self.typo.measure(label, text_body);
             const r = rl.Rectangle{ .x = x, .y = y, .width = w + self.s(8), .height = crumb_h };
             const is_last = i == self.nav.items.len - 1;
-            self.typo.drawCentered(label, x + self.s(4), y, crumb_h, text_body, if (is_last) col_text else col_accent);
+            self.typo.drawCentered(label, x + self.s(4), y, crumb_h, text_body, if (is_last) theme.text else theme.accent);
             if (!is_last and hovering(r) and clicked()) self.navToIndex(i);
             x += w + self.s(8);
             if (!is_last) {
-                self.typo.drawCentered(">", x + self.s(2), y, crumb_h, text_body, col_text_dim);
+                self.typo.drawCentered(">", x + self.s(2), y, crumb_h, text_body, theme.text_dim);
                 x += self.typo.measure(">", text_body) + self.s(8);
             }
         }
@@ -873,7 +975,7 @@ pub const App = struct {
         // Progress / summary under the breadcrumb.
         var pbuf: [224]u8 = undefined;
         const line = self.statusLine(&pbuf);
-        self.typo.draw(line, left + self.s(4), y + crumb_h + self.s(2), text_status, col_text_dim);
+        self.typo.draw(line, left + self.s(4), y + crumb_h + self.s(2), text_status, theme.text_dim);
     }
 
     fn statusLine(self: *App, buf: []u8) [:0]const u8 {
@@ -906,17 +1008,17 @@ pub const App = struct {
         const icon_w = self.s(base_icon_w);
         const size_col_w = self.s(base_size_col_w);
 
-        rl.drawRectangleRec(area, col_panel);
+        rl.drawRectangleRec(area, theme.panel);
         rl.drawLine(
             .{ .x = area.x + area.width, .y = area.y },
             .{ .x = area.x + area.width, .y = area.y + area.height },
             1,
-            col_border,
+            theme.border,
         );
 
         const right_edge = area.x + area.width - pad;
-        self.typo.drawCentered("NAME", area.x + pad + icon_w, area.y, header_h, text_small, col_text_dim);
-        self.typo.drawCentered("SIZE", right_edge - self.typo.measure("SIZE", text_small), area.y, header_h, text_small, col_text_dim);
+        self.typo.drawCentered("NAME", area.x + pad + icon_w, area.y, header_h, text_small, theme.text_dim);
+        self.typo.drawCentered("SIZE", right_edge - self.typo.measure("SIZE", text_small), area.y, header_h, text_small, theme.text_dim);
 
         const list_top = area.y + header_h;
         const view_h = area.height - header_h;
@@ -949,11 +1051,11 @@ pub const App = struct {
             const row = rl.Rectangle{ .x = area.x, .y = ry, .width = area.width, .height = row_h };
             const hovered = hovering(row) and mouse.y >= list_top;
             if (hovered) {
-                rl.drawRectangleRec(row, col_panel_alt);
+                rl.drawRectangleRec(row, theme.panel_alt);
                 if (node.is_dir and clicked()) to_open = node;
                 if (rightClicked()) self.openMenu(entry);
             } else if (i % 2 == 1) {
-                rl.drawRectangleRec(row, col_panel_alt);
+                rl.drawRectangleRec(row, theme.panel_alt);
             }
 
             // Proportional bar under the name.
@@ -961,7 +1063,7 @@ pub const App = struct {
             const bar_w: f32 = @floatCast(frac * @max(0, name_max_w));
             rl.drawRectangleRec(
                 .{ .x = name_x, .y = ry + row_h - self.s(4), .width = bar_w, .height = @max(1, self.s(2)) },
-                if (node.is_dir) col_accent else col_file,
+                if (node.is_dir) theme.accent else theme.file,
             );
 
             const icon_y = ry + (row_h - self.s(14)) / 2;
@@ -969,12 +1071,12 @@ pub const App = struct {
 
             var name_buf: [512]u8 = undefined;
             const name = self.typo.fit(&name_buf, node.name, name_max_w, text_body);
-            self.typo.drawCentered(name, name_x, ry, row_h, text_body, if (node.is_dir) col_text else col_text_dim);
+            self.typo.drawCentered(name, name_x, ry, row_h, text_body, if (node.is_dir) theme.text else theme.text_dim);
 
             var size_buf: [32]u8 = undefined;
             const size_str = format.bytesZ(&size_buf, entry.size);
             const size_w = self.typo.measure(size_str, text_body);
-            self.typo.drawCentered(size_str, right_edge - size_w, ry, row_h, text_body, col_text);
+            self.typo.drawCentered(size_str, right_edge - size_w, ry, row_h, text_body, theme.text);
         }
 
         if (entries.len == 0) {
@@ -985,7 +1087,7 @@ pub const App = struct {
                 "(only small files - hidden by the filter)"
             else
                 "(empty)";
-            self.typo.draw(msg, area.x + pad, list_top + pad, text_body, col_text_dim);
+            self.typo.draw(msg, area.x + pad, list_top + pad, text_body, theme.text_dim);
         }
 
         // Navigate after the loop so the snapshot isn't swapped mid-iteration.
@@ -1016,7 +1118,7 @@ pub const App = struct {
         if (self.tm_sizes.items.len == 0) {
             const scanning = if (self.scan) |active| active.isScanning() else false;
             const msg: [*:0]const u8 = if (scanning) "Waiting for data..." else "No data to display";
-            self.typo.draw(msg, inner.x, inner.y, text_body, col_text_dim);
+            self.typo.draw(msg, inner.x, inner.y, text_body, theme.text_dim);
             return;
         }
 
@@ -1042,16 +1144,16 @@ pub const App = struct {
             if (r.width < 1 or r.height < 1) continue;
             const node = entry.node;
 
-            rl.drawRectangleRec(r, if (node.is_dir) colorFor(node.name) else col_file);
-            rl.drawRectangleLines(r, 1, col_bg);
+            rl.drawRectangleRec(r, if (node.is_dir) colorFor(node.name) else theme.tile_file);
+            rl.drawRectangleLines(r, 1, theme.bg);
 
             if (r.width > min_label_w and r.height > min_label_h) {
                 var name_buf: [512]u8 = undefined;
                 const name = self.typo.fit(&name_buf, node.name, r.width - label_pad * 2, text_tile);
-                self.typo.draw(name, r.x + label_pad, r.y + label_pad, text_tile, col_bg);
+                self.typo.draw(name, r.x + label_pad, r.y + label_pad, text_tile, theme.tile_text);
                 var size_buf: [32]u8 = undefined;
                 const size_str = format.bytesZ(&size_buf, entry.size);
-                self.typo.draw(size_str, r.x + label_pad, r.y + label_pad + name_h + self.s(3), text_small, rl.fade(col_bg, 0.75));
+                self.typo.draw(size_str, r.x + label_pad, r.y + label_pad + name_h + self.s(3), text_small, rl.fade(theme.tile_text, 0.75));
             }
 
             if (hovering(r)) {
@@ -1061,7 +1163,7 @@ pub const App = struct {
         }
 
         if (hovered) |entry| {
-            rl.drawRectangleLines(hovered_rect, 2, col_text);
+            rl.drawRectangleLines(hovered_rect, 2, theme.text);
             if (rightClicked()) {
                 self.openMenu(entry);
             } else {
@@ -1087,21 +1189,21 @@ pub const App = struct {
         if (ty + th > bounds.y + bounds.height) ty = mouse.y - th - self.s(8);
 
         const r = rl.Rectangle{ .x = tx, .y = ty, .width = tw, .height = th };
-        rl.drawRectangleRec(r, col_tooltip);
-        rl.drawRectangleLines(r, 1, col_border);
-        self.typo.draw(name, tx + inner_pad, ty + inner_pad, text_tile, col_text);
-        self.typo.draw(size_str, tx + inner_pad, ty + inner_pad + self.typo.pxF(text_tile) + line_gap, text_status, col_accent);
+        rl.drawRectangleRec(r, theme.tooltip);
+        rl.drawRectangleLines(r, 1, theme.border);
+        self.typo.draw(name, tx + inner_pad, ty + inner_pad, text_tile, theme.text);
+        self.typo.draw(size_str, tx + inner_pad, ty + inner_pad + self.typo.pxF(text_tile) + line_gap, text_status, theme.accent);
     }
 
     /// A small folder glyph: a tab on top of a body, in the accent color.
     fn drawFolderIcon(self: *App, x: f32, y: f32) void {
-        rl.drawRectangleRec(.{ .x = x, .y = y, .width = self.s(7), .height = self.s(3) }, col_accent);
-        rl.drawRectangleRec(.{ .x = x, .y = y + self.s(2), .width = self.s(16), .height = self.s(11) }, col_accent);
+        rl.drawRectangleRec(.{ .x = x, .y = y, .width = self.s(7), .height = self.s(3) }, theme.accent);
+        rl.drawRectangleRec(.{ .x = x, .y = y + self.s(2), .width = self.s(16), .height = self.s(11) }, theme.accent);
     }
 
     /// A small file glyph: an outlined page.
     fn drawFileIcon(self: *App, x: f32, y: f32) void {
-        rl.drawRectangleLines(.{ .x = x + self.s(2), .y = y - self.s(1), .width = self.s(11), .height = self.s(15) }, 1, col_file);
+        rl.drawRectangleLines(.{ .x = x + self.s(2), .y = y - self.s(1), .width = self.s(11), .height = self.s(15) }, 1, theme.file);
     }
 
     // --- right-click menu ----------------------------------------------------
@@ -1149,24 +1251,24 @@ pub const App = struct {
         const y = std.math.clamp(m.y, 4, @max(4, sh - h - 4));
         const panel = rl.Rectangle{ .x = x, .y = y, .width = w, .height = h };
 
-        rl.drawRectangleRounded(panel, 0.06, 6, col_tooltip);
-        rl.drawRectangleLines(panel, 1, col_border);
+        rl.drawRectangleRounded(panel, 0.06, 6, theme.tooltip);
+        rl.drawRectangleLines(panel, 1, theme.border);
 
         // Header: which item the menu is for.
         var name_buf: [512]u8 = undefined;
         const name = self.typo.fit(&name_buf, node.name, w - pad_x * 2, text_small);
-        self.typo.drawCentered(name, x + pad_x, y, header_h, text_small, col_text_dim);
-        rl.drawLine(.{ .x = x + 1, .y = y + header_h }, .{ .x = x + w - 1, .y = y + header_h }, 1, col_border);
+        self.typo.drawCentered(name, x + pad_x, y, header_h, text_small, theme.text_dim);
+        rl.drawLine(.{ .x = x + 1, .y = y + header_h }, .{ .x = x + w - 1, .y = y + header_h }, 1, theme.border);
 
         var chosen: ?MenuAction = null;
         var iy = y + header_h + self.s(3);
         for (items) |item| {
             const r = rl.Rectangle{ .x = x + self.s(3), .y = iy, .width = w - self.s(6), .height = item_h };
             const hovered = item.enabled and hovering(r);
-            if (hovered) rl.drawRectangleRounded(r, 0.2, 4, col_panel_alt);
+            if (hovered) rl.drawRectangleRounded(r, 0.2, 4, theme.panel_alt);
             var label_buf: [128]u8 = undefined;
             const label = self.typo.fit(&label_buf, item.label, w - pad_x * 2, text_body);
-            self.typo.drawCentered(label, x + pad_x, iy, item_h, text_body, if (item.enabled) col_text else rl.fade(col_text_dim, 0.7));
+            self.typo.drawCentered(label, x + pad_x, iy, item_h, text_body, if (item.enabled) theme.text else rl.fade(theme.text_dim, 0.7));
             if (hovered and clicked()) chosen = item.action;
             iy += item_h;
         }
@@ -1248,7 +1350,7 @@ pub const App = struct {
         const node = c.target.node;
         const sw: f32 = @floatFromInt(rl.screenWidth());
         const sh: f32 = @floatFromInt(rl.screenHeight());
-        rl.drawRectangle(0, 0, @intFromFloat(sw), @intFromFloat(sh), col_overlay);
+        rl.drawRectangle(0, 0, @intFromFloat(sw), @intFromFloat(sh), theme.overlay);
 
         const pad = self.s(20);
         const gap = self.s(6);
@@ -1264,16 +1366,16 @@ pub const App = struct {
             .width = panel_w,
             .height = panel_h,
         };
-        rl.drawRectangleRounded(panel, 0.04, 8, col_panel);
-        rl.drawRectangleLines(panel, 1, col_border);
+        rl.drawRectangleRounded(panel, 0.04, 8, theme.panel);
+        rl.drawRectangleLines(panel, 1, theme.border);
 
         const x = panel.x + pad;
         var y = panel.y + pad;
-        self.typo.draw("Move to Recycle Bin?", x, y, text_heading, col_text);
+        self.typo.draw("Move to Recycle Bin?", x, y, text_heading, theme.text);
         y += self.typo.pxF(text_heading) + self.s(14);
 
         var buf: [512]u8 = undefined;
-        self.typo.draw(self.typo.fit(&buf, node.name, content_w, text_body), x, y, text_body, col_text);
+        self.typo.draw(self.typo.fit(&buf, node.name, content_w, text_body), x, y, text_body, theme.text);
         y += self.typo.pxF(text_body) + gap;
 
         var size_buf: [32]u8 = undefined;
@@ -1282,20 +1384,20 @@ pub const App = struct {
             if (node.is_dir) "Folder" else "File",
             format.bytes(&size_buf, c.target.size),
         });
-        self.typo.draw(kind_line, x, y, text_status, col_text_dim);
+        self.typo.draw(kind_line, x, y, text_status, theme.text_dim);
         y += self.typo.pxF(text_status) + gap;
 
-        self.typo.draw(self.typo.fit(&buf, c.path, content_w, text_small), x, y, text_small, col_text_dim);
+        self.typo.draw(self.typo.fit(&buf, c.path, content_w, text_small), x, y, text_small, theme.text_dim);
         y += self.typo.pxF(text_small) + self.s(16);
 
-        self.typo.draw("Space is freed when the Recycle Bin is emptied.", x, y, text_small, col_text_dim);
+        self.typo.draw("Space is freed when the Recycle Bin is emptied.", x, y, text_small, theme.text_dim);
         y += self.typo.pxF(text_small) + self.s(3);
         self.typo.draw(
             self.typo.fit(&buf, "If it can't be recycled, Windows asks before deleting it permanently.", content_w, text_small),
             x,
             y,
             text_small,
-            col_text_dim,
+            theme.text_dim,
         );
         y += self.typo.pxF(text_small) + self.s(3) + self.s(18);
 
@@ -1386,14 +1488,14 @@ pub const App = struct {
         const job = self.delete_job orelse return;
         const sw: f32 = @floatFromInt(rl.screenWidth());
         const sh: f32 = @floatFromInt(rl.screenHeight());
-        rl.drawRectangle(0, 0, @intFromFloat(sw), @intFromFloat(sh), col_overlay);
+        rl.drawRectangle(0, 0, @intFromFloat(sw), @intFromFloat(sh), theme.overlay);
 
         const pad = self.s(20);
         const panel_w = @min(sw - self.s(40), self.s(480));
         const panel_h = pad * 2 + self.typo.pxF(text_subtitle) + self.s(10) + self.typo.pxF(text_body) + self.s(8) + self.typo.pxF(text_small);
         const panel = rl.Rectangle{ .x = @round((sw - panel_w) / 2), .y = @round((sh - panel_h) / 2), .width = panel_w, .height = panel_h };
-        rl.drawRectangleRounded(panel, 0.05, 8, col_panel);
-        rl.drawRectangleLines(panel, 1, col_border);
+        rl.drawRectangleRounded(panel, 0.05, 8, theme.panel);
+        rl.drawRectangleLines(panel, 1, theme.border);
 
         // Animated dots so it's clear the app hasn't frozen.
         const dots: usize = @intFromFloat(@mod(rl.time() * 2.5, 4.0));
@@ -1401,12 +1503,12 @@ pub const App = struct {
         const title = printZ(&title_buf, "Moving to the Recycle Bin{s}", .{"..."[0..dots]});
 
         var y = panel.y + pad;
-        self.typo.draw(title, panel.x + pad, y, text_subtitle, col_text);
+        self.typo.draw(title, panel.x + pad, y, text_subtitle, theme.text);
         y += self.typo.pxF(text_subtitle) + self.s(10);
         var buf: [512]u8 = undefined;
-        self.typo.draw(self.typo.fit(&buf, job.target.node.name, panel_w - pad * 2, text_body), panel.x + pad, y, text_body, col_text_dim);
+        self.typo.draw(self.typo.fit(&buf, job.target.node.name, panel_w - pad * 2, text_body), panel.x + pad, y, text_body, theme.text_dim);
         y += self.typo.pxF(text_body) + self.s(8);
-        self.typo.draw("Windows may show its own progress window or a question.", panel.x + pad, y, text_small, col_text_dim);
+        self.typo.draw("Windows may show its own progress window or a question.", panel.x + pad, y, text_small, theme.text_dim);
     }
 
     // --- notices -------------------------------------------------------------
@@ -1471,14 +1573,14 @@ pub const App = struct {
         y = @round(@max(self.s(4), y));
 
         const r = rl.Rectangle{ .x = x, .y = y, .width = w, .height = h };
-        rl.drawRectangleRounded(r, 0.3, 6, col_tooltip);
-        rl.drawRectangleLines(r, 1, col_border);
+        rl.drawRectangleRounded(r, 0.3, 6, theme.tooltip);
+        rl.drawRectangleLines(r, 1, theme.border);
 
         // A three-quarter ring turning once a second.
         const start: f32 = @floatCast(@mod(now * 360.0, 360.0));
         const center = rl.Vector2{ .x = x + pad + spin / 2, .y = y + pad + spin / 2 };
-        rl.drawArc(center, spin / 2 - self.s(1), start, start + 270, @max(1.5, @round(self.s(2))), col_accent);
-        self.typo.drawCentered(label, x + pad + spin + gap, y, h, text_status, col_text);
+        rl.drawArc(center, spin / 2 - self.s(1), start, start + 270, @max(1.5, @round(self.s(2))), theme.accent);
+        self.typo.drawCentered(label, x + pad + spin + gap, y, h, text_status, theme.text);
     }
 
     fn drawNotice(self: *App) void {
@@ -1509,18 +1611,18 @@ pub const App = struct {
         const r = rl.Rectangle{ .x = @round((sw - w) / 2), .y = @round(sh - h - self.s(20) - self.footerHeight()), .width = w, .height = h };
 
         const accent = switch (notice.kind) {
-            .success => col_success_text,
-            .info => col_accent,
-            .failure => col_error_text,
+            .success => theme.success_text,
+            .info => theme.accent,
+            .failure => theme.error_text,
         };
-        rl.drawRectangleRounded(r, 0.12, 6, rl.fade(col_tooltip, alpha));
-        rl.drawRectangleLines(r, 1, rl.fade(col_border, alpha));
+        rl.drawRectangleRounded(r, 0.12, 6, rl.fade(theme.tooltip, alpha));
+        rl.drawRectangleLines(r, 1, rl.fade(theme.border, alpha));
         rl.drawRectangleRec(.{ .x = r.x + 1, .y = r.y + 1, .width = bar_w, .height = r.height - 2 }, rl.fade(accent, alpha));
 
         const tx = r.x + bar_w + pad;
         self.typo.draw(title, tx, r.y + pad, text_body, rl.fade(accent, alpha));
         if (has_detail) {
-            self.typo.draw(detail, tx, r.y + pad + self.typo.pxF(text_body) + self.s(5), text_status, rl.fade(col_text_dim, alpha));
+            self.typo.draw(detail, tx, r.y + pad + self.typo.pxF(text_body) + self.s(5), text_status, rl.fade(theme.text_dim, alpha));
         }
     }
 
@@ -1554,9 +1656,9 @@ pub const App = struct {
 
     fn safetyColor(safety: advice.Safety) rl.Color {
         return switch (safety) {
-            .safe => col_success_text,
-            .review => col_warning_text,
-            .keep => col_text_dim,
+            .safe => theme.success_text,
+            .review => theme.warning_text,
+            .keep => theme.text_dim,
         };
     }
 
@@ -1564,7 +1666,7 @@ pub const App = struct {
         const state = &(self.analysis orelse return);
         const sw: f32 = @floatFromInt(rl.screenWidth());
         const sh: f32 = @floatFromInt(rl.screenHeight());
-        rl.drawRectangle(0, 0, @intFromFloat(sw), @intFromFloat(sh), col_overlay);
+        rl.drawRectangle(0, 0, @intFromFloat(sw), @intFromFloat(sh), theme.overlay);
 
         const pad = self.s(20);
         const panel_w = @min(sw - self.s(40), self.s(820));
@@ -1575,15 +1677,15 @@ pub const App = struct {
             .width = panel_w,
             .height = panel_h,
         };
-        rl.drawRectangleRounded(panel, 0.02, 8, col_panel);
-        rl.drawRectangleLines(panel, 1, col_border);
+        rl.drawRectangleRounded(panel, 0.02, 8, theme.panel);
+        rl.drawRectangleLines(panel, 1, theme.border);
 
         const x = panel.x + pad;
         const content_w = panel.width - pad * 2;
         var y = panel.y + pad;
         var buf: [512]u8 = undefined;
 
-        self.typo.draw("Cleanup Suggestions", x, y, text_heading, col_text);
+        self.typo.draw("Cleanup Suggestions", x, y, text_heading, theme.text);
         // Disk Cleanup covers many of these at once, so it's always offered.
         var header_right = panel.x + panel.width - pad;
         const header_btn_y = y + (self.typo.pxF(text_heading) - (self.typo.pxF(text_body) + self.s(16))) / 2;
@@ -1601,15 +1703,15 @@ pub const App = struct {
                 format.bytesZ(&safe_buf, state.report.safeBytes()),
             });
         var fit_buf: [512]u8 = undefined;
-        self.typo.draw(self.typo.fit(&fit_buf, summary, content_w, text_status), x, y, text_status, col_text_dim);
+        self.typo.draw(self.typo.fit(&fit_buf, summary, content_w, text_status), x, y, text_status, theme.text_dim);
         y += self.typo.pxF(text_status) + self.s(14);
 
         // Footer first, so the list knows how much room it has.
         const btn_h = self.typo.pxF(text_body) + self.s(16);
         const footer_y = panel.y + panel.height - pad - btn_h;
         const list = rl.Rectangle{ .x = panel.x + 1, .y = y, .width = panel.width - 2, .height = footer_y - self.s(12) - y };
-        rl.drawLine(.{ .x = panel.x + 1, .y = list.y }, .{ .x = panel.x + panel.width - 1, .y = list.y }, 1, col_border);
-        rl.drawLine(.{ .x = panel.x + 1, .y = list.y + list.height }, .{ .x = panel.x + panel.width - 1, .y = list.y + list.height }, 1, col_border);
+        rl.drawLine(.{ .x = panel.x + 1, .y = list.y }, .{ .x = panel.x + panel.width - 1, .y = list.y }, 1, theme.border);
+        rl.drawLine(.{ .x = panel.x + 1, .y = list.y + list.height }, .{ .x = panel.x + panel.width - 1, .y = list.y + list.height }, 1, theme.border);
 
         var right = panel.x + panel.width - pad;
         const close = self.toolButton(&right, footer_y, .close, "Close", "Close");
@@ -1619,7 +1721,7 @@ pub const App = struct {
             footer_y,
             btn_h,
             text_small,
-            col_text_dim,
+            theme.text_dim,
         );
 
         // Scrollable list of suggestion cards.
@@ -1706,7 +1808,7 @@ pub const App = struct {
     /// One suggestion: what it is, where, what to do, and buttons.
     fn drawCard(self: *App, f: advice.Finding, x: f32, y: f32, w: f32, h: f32) ?CardAction {
         const r = rl.Rectangle{ .x = x, .y = y, .width = w, .height = h };
-        rl.drawRectangleRounded(r, 0.04, 6, col_panel_alt);
+        rl.drawRectangleRounded(r, 0.04, 6, theme.panel_alt);
         // A strip down the left edge in the safety color.
         rl.drawRectangleRec(.{ .x = x, .y = y + self.s(6), .width = self.s(4), .height = h - self.s(12) }, safetyColor(f.rule.safety));
 
@@ -1720,7 +1822,7 @@ pub const App = struct {
         var size_buf: [32]u8 = undefined;
         const size = format.bytesZ(&size_buf, f.bytes);
         const size_w = self.typo.measure(size, text_body);
-        self.typo.draw(size, ix, cy, text_body, col_accent);
+        self.typo.draw(size, ix, cy, text_body, theme.accent);
         const label = f.rule.safety.label();
         const label_w = self.typo.measure(label, text_small);
         self.typo.drawCentered(label, ix + inner - label_w, cy, self.typo.pxF(text_body), text_small, safetyColor(f.rule.safety));
@@ -1729,7 +1831,7 @@ pub const App = struct {
         else
             printZ(&buf, "{s}", .{f.rule.title});
         const title_x = ix + size_w + self.s(12);
-        self.typo.draw(self.typo.fit(&buf2, title, ix + inner - label_w - self.s(12) - title_x, text_body), title_x, cy, text_body, col_text);
+        self.typo.draw(self.typo.fit(&buf2, title, ix + inner - label_w - self.s(12) - title_x, text_body), title_x, cy, text_body, theme.text);
         cy += self.typo.pxF(text_body) + self.s(6);
 
         // Line 2: where (the largest folder, for a group).
@@ -1739,15 +1841,15 @@ pub const App = struct {
             printZ(&buf, "Largest: {s}", .{path orelse f.node.name})
         else
             printZ(&buf, "{s}", .{path orelse f.node.name});
-        self.typo.draw(self.typo.fit(&buf2, where, inner, text_small), ix, cy, text_small, col_text_dim);
+        self.typo.draw(self.typo.fit(&buf2, where, inner, text_small), ix, cy, text_small, theme.text_dim);
         cy += self.typo.pxF(text_small) + self.s(8);
 
         // What to do.
-        cy += self.drawWrapped(f.rule.how, ix, cy, inner, text_small, col_text);
+        cy += self.drawWrapped(f.rule.how, ix, cy, inner, text_small, theme.text);
         if (f.rule.command) |command| {
             cy += self.s(6);
             const line = printZ(&buf, "Command:  {s}", .{command});
-            self.typo.draw(self.typo.fit(&buf2, line, inner, text_small), ix, cy, text_small, col_accent);
+            self.typo.draw(self.typo.fit(&buf2, line, inner, text_small), ix, cy, text_small, theme.accent);
             cy += self.typo.pxF(text_small);
         }
         cy += self.s(10);
@@ -1766,7 +1868,7 @@ pub const App = struct {
 
     /// Height of `text` wrapped at word boundaries to `width`.
     fn wrappedHeight(self: *App, text: []const u8, width: f32, size: f32) f32 {
-        return @as(f32, @floatFromInt(self.wrapLines(text, width, size, false, 0, 0, col_text))) * self.lineHeight(size);
+        return @as(f32, @floatFromInt(self.wrapLines(text, width, size, false, 0, 0, theme.text))) * self.lineHeight(size);
     }
 
     /// Draw `text` wrapped to `width`; returns the height used.
@@ -1842,7 +1944,7 @@ pub const App = struct {
     fn drawSettings(self: *App) void {
         const sw: f32 = @floatFromInt(rl.screenWidth());
         const sh: f32 = @floatFromInt(rl.screenHeight());
-        rl.drawRectangle(0, 0, @intFromFloat(sw), @intFromFloat(sh), col_overlay);
+        rl.drawRectangle(0, 0, @intFromFloat(sw), @intFromFloat(sh), theme.overlay);
 
         const pad = self.s(20);
         var section_gap = self.s(18);
@@ -1855,14 +1957,14 @@ pub const App = struct {
         const panel_w = @min(sw - self.s(40), self.s(560));
         // In a short window, squeeze the gaps between sections so the Done
         // button stays on screen.
-        const section_gaps = 7;
+        const section_gaps = 8;
         const fixed_h = pad * 2 + self.typo.pxF(text_heading) +
-            (self.typo.pxF(text_status) + label_gap + seg_h) * 4 +
+            (self.typo.pxF(text_status) + label_gap + seg_h) * 5 +
             self.typo.pxF(text_status) + label_gap + preview_h +
             self.typo.pxF(text_status) + label_gap + about_h + done_h;
         section_gap = @max(self.s(6), @min(section_gap, (sh - self.s(20) - fixed_h) / section_gaps));
         const panel_h = pad + self.typo.pxF(text_heading) + section_gap +
-            (self.typo.pxF(text_status) + label_gap + seg_h + section_gap) * 4 +
+            (self.typo.pxF(text_status) + label_gap + seg_h + section_gap) * 5 +
             self.typo.pxF(text_status) + label_gap + preview_h + section_gap +
             self.typo.pxF(text_status) + label_gap + about_h + section_gap + done_h + pad;
         const panel = rl.Rectangle{
@@ -1872,18 +1974,29 @@ pub const App = struct {
             .height = panel_h,
         };
 
-        rl.drawRectangleRounded(panel, 0.04, 8, col_panel);
-        rl.drawRectangleLines(panel, 1, col_border);
+        rl.drawRectangleRounded(panel, 0.04, 8, theme.panel);
+        rl.drawRectangleLines(panel, 1, theme.border);
 
         var y = panel.y + pad;
         const x = panel.x + pad;
         const content_w = panel.width - pad * 2;
 
-        self.typo.draw("Settings", x, y, text_heading, col_text);
+        self.typo.draw("Settings", x, y, text_heading, theme.text);
         y += self.typo.pxF(text_heading) + section_gap;
 
+        // Colors.
+        self.typo.draw("Theme", x, y, text_status, theme.text_dim);
+        y += self.typo.pxF(text_status) + label_gap;
+        const theme_labels = [_][:0]const u8{ ThemeChoice.dark.label(), ThemeChoice.light.label(), ThemeChoice.system.label() };
+        if (self.segmented(x, y, content_w, seg_h, &theme_labels, @intFromEnum(self.settings.theme))) |index| {
+            var next = self.settings;
+            next.theme = @enumFromInt(index);
+            self.applySettings(next);
+        }
+        y += seg_h + section_gap;
+
         // Font family.
-        self.typo.draw("Font", x, y, text_status, col_text_dim);
+        self.typo.draw("Font", x, y, text_status, theme.text_dim);
         y += self.typo.pxF(text_status) + label_gap;
         const font_labels = [_][:0]const u8{ FontChoice.arial.label(), FontChoice.times.label(), FontChoice.courier.label() };
         if (self.segmented(x, y, content_w, seg_h, &font_labels, @intFromEnum(self.settings.font))) |index| {
@@ -1894,7 +2007,7 @@ pub const App = struct {
         y += seg_h + section_gap;
 
         // Text size.
-        self.typo.draw("Text size", x, y, text_status, col_text_dim);
+        self.typo.draw("Text size", x, y, text_status, theme.text_dim);
         y += self.typo.pxF(text_status) + label_gap;
         const size_labels = [_][:0]const u8{ SizeChoice.smaller.label(), SizeChoice.normal.label(), SizeChoice.larger.label() };
         if (self.segmented(x, y, content_w, seg_h, &size_labels, @intFromEnum(self.settings.size))) |index| {
@@ -1905,7 +2018,7 @@ pub const App = struct {
         y += seg_h + section_gap;
 
         // Minimum file size shown.
-        self.typo.draw("Hide files smaller than", x, y, text_status, col_text_dim);
+        self.typo.draw("Hide files smaller than", x, y, text_status, theme.text_dim);
         y += self.typo.pxF(text_status) + label_gap;
         const min_labels = [_][:0]const u8{
             MinSizeChoice.off.label(),
@@ -1922,7 +2035,7 @@ pub const App = struct {
         y += seg_h + section_gap;
 
         // What the toolbar buttons show.
-        self.typo.draw("Button type", x, y, text_status, col_text_dim);
+        self.typo.draw("Button type", x, y, text_status, theme.text_dim);
         y += self.typo.pxF(text_status) + label_gap;
         const button_labels = [_][:0]const u8{ ButtonChoice.icon.label(), ButtonChoice.text.label(), ButtonChoice.both.label() };
         if (self.segmented(x, y, content_w, seg_h, &button_labels, @intFromEnum(self.settings.buttons))) |index| {
@@ -1933,36 +2046,36 @@ pub const App = struct {
         y += seg_h + section_gap;
 
         // Live preview of the current choice.
-        self.typo.draw("Preview", x, y, text_status, col_text_dim);
+        self.typo.draw("Preview", x, y, text_status, theme.text_dim);
         y += self.typo.pxF(text_status) + label_gap;
         const preview_box = rl.Rectangle{ .x = x, .y = y, .width = content_w, .height = preview_h };
-        rl.drawRectangleRec(preview_box, col_bg);
-        rl.drawRectangleLines(preview_box, 1, col_border);
+        rl.drawRectangleRec(preview_box, theme.bg);
+        rl.drawRectangleLines(preview_box, 1, theme.border);
         var preview_buf: [256]u8 = undefined;
         const preview = self.typo.fit(&preview_buf, preview_text, content_w - self.s(20), text_body);
-        self.typo.drawCentered(preview, x + self.s(10), y, preview_h, text_body, col_text);
+        self.typo.drawCentered(preview, x + self.s(10), y, preview_h, text_body, theme.text);
         y += preview_h + section_gap;
 
         // About: who made it, and a link to the source that opens in the browser.
-        self.typo.draw("About", x, y, text_status, col_text_dim);
+        self.typo.draw("About", x, y, text_status, theme.text_dim);
         y += self.typo.pxF(text_status) + label_gap;
         const about_gap = self.typo.measure(" ", text_body);
         const link_w = self.typo.measure(about_link_label, text_body);
         var about_buf: [128]u8 = undefined;
         const about = self.typo.fit(&about_buf, about_text, content_w - about_gap - link_w, text_body);
-        self.typo.drawCentered(about, x, y, about_h, text_body, col_text);
+        self.typo.drawCentered(about, x, y, about_h, text_body, theme.text);
         const link_x = x + self.typo.measure(about, text_body) + about_gap;
         const link = rl.Rectangle{ .x = link_x - self.s(3), .y = y, .width = link_w + self.s(6), .height = about_h };
         const link_hovered = hovering(link);
-        self.typo.drawCentered(about_link_label, link_x, y, about_h, text_body, if (link_hovered) col_text else col_accent);
+        self.typo.drawCentered(about_link_label, link_x, y, about_h, text_body, if (link_hovered) theme.text else theme.accent);
         // Always underlined, so it reads as a link inside a sentence.
         const underline_y = @round(y + (about_h + self.typo.pxF(text_body)) / 2 + self.s(1));
-        rl.drawLine(.{ .x = link_x, .y = underline_y }, .{ .x = link_x + link_w, .y = underline_y }, 1, if (link_hovered) col_text else col_accent);
+        rl.drawLine(.{ .x = link_x, .y = underline_y }, .{ .x = link_x + link_w, .y = underline_y }, 1, if (link_hovered) theme.text else theme.accent);
         if (link_hovered and clicked()) self.openLink(repo_url);
         y += about_h + section_gap;
 
         if (!self.typo.usingTtf()) {
-            self.typo.draw("Font file not found - using the built-in font", x, y + (done_h - self.typo.pxF(text_small)) / 2, text_small, col_text_dim);
+            self.typo.draw("Font file not found - using the built-in font", x, y + (done_h - self.typo.pxF(text_small)) / 2, text_small, theme.text_dim);
         }
 
         // Done button (bottom right). Escape or a click outside also closes.
@@ -1984,14 +2097,14 @@ pub const App = struct {
             const r = rl.Rectangle{ .x = x + @as(f32, @floatFromInt(i)) * (seg_w + gap), .y = y, .width = seg_w, .height = h };
             const is_selected = i == selected;
             const hovered = hovering(r);
-            const fill = if (is_selected) col_accent else if (hovered) col_panel_alt else col_bar;
+            const fill = if (is_selected) theme.accent else if (hovered) theme.panel_alt else theme.bar;
             rl.drawRectangleRounded(r, 0.25, 6, fill);
-            if (!is_selected) rl.drawRectangleLines(r, 1, if (hovered) col_accent else col_border);
+            if (!is_selected) rl.drawRectangleLines(r, 1, if (hovered) theme.accent else theme.border);
 
             var buf: [64]u8 = undefined;
             const text = self.typo.fit(&buf, label, seg_w - self.s(12), text_body);
             const tw = self.typo.measure(text, text_body);
-            self.typo.drawCentered(text, r.x + (r.width - tw) / 2, r.y, r.height, text_body, if (is_selected) col_bg else col_text);
+            self.typo.drawCentered(text, r.x + (r.width - tw) / 2, r.y, r.height, text_body, if (is_selected) theme.on_accent else theme.text);
 
             if (hovered and clicked() and !is_selected) result = i;
         }

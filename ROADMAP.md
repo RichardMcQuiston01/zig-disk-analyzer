@@ -2,14 +2,13 @@
 
 [Back to README](./README.md)
 
-| [Status](#status) | [Suggested Order](#suggested-order) | [Themes](#themes) | [Tile Colors](#tile-colors) | [Palette Editor](#palette-editor) | [Sharing Palettes](#sharing-palettes) | [Visualization Method](#visualization-method) | [Deleting](#deleting) |
+| [Status](#status) | [Suggested Order](#suggested-order) | [Tile Colors](#tile-colors) | [Palette Editor](#palette-editor) | [Sharing Palettes](#sharing-palettes) | [Visualization Method](#visualization-method) | [Deleting](#deleting) |
 
 Planned features, with notes on how each could be built.
 Finished features are described in [Features](./FEATURES.md) and [Configuration](./CONFIGURATION.md), not here.
 
 ## Status
 
-- [ ] Setting: **Theme**: Dark, Light, or System
 - [ ] Setting: **Tile colors**: choose a color palette for the treemap, including **Colorblind-safe** and **High contrast** (WCAG)
 - [ ] Seasonal and holiday palettes, plus a **Seasonal** choice that follows the calendar
 - [ ] Palette editor: change colors and date rules, and create new palettes
@@ -22,21 +21,8 @@ Finished features are described in [Features](./FEATURES.md) and [Configuration]
 
 ## Suggested Order
 
-1. **Themes.** Today every UI color is a fixed constant. Moving them into a theme that can be swapped at run time is the main work, and the tile palettes build on it.
-2. **Tile palettes**, then the **seasonal palettes**. Build them on the same data the editor will use (below), so the built-in palettes are just palettes the app ships with.
-3. **Palette editor**, then **import and export**.
-
-[Back to Top](#roadmap)
-
-## Themes
-
-A **Theme** setting with three choices: **Dark** (default, today's look), **Light**, and **System**.
-
-- **System** follows the Windows setting under Settings > Personalization > Colors > "Choose your default app mode". The app reads it from the registry: `HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize`, value `AppsUseLightTheme` (1 = light, 0 = dark). raylib doesn't pass on the "settings changed" message, so check it every two seconds or so; that read is cheap.
-- If the value is missing (older Windows) or on Linux and macOS, **System** means Dark.
-- Make the window title bar match with `DwmSetWindowAttribute` and `DWMWA_USE_IMMERSIVE_DARK_MODE` (attribute 20, Windows 10 20H1 and later).
-- Move the `col_*` constants in `src/ui.zig` into a `Theme` struct with one value for Dark and one for Light, and read colors through it. Check every screen in both themes: dialogs, tooltips, the notice, and the danger buttons.
-- Tile palettes need a light-theme version too, and tile label colors chosen by contrast (dark text on light tiles, light text on dark tiles). See [High contrast and WCAG](#high-contrast-and-wcag).
+1. **Tile palettes**, then the **seasonal palettes**. Build them on the same data the editor will use (below), so the built-in palettes are just palettes the app ships with.
+2. **Palette editor**, then **import and export**.
 
 [Back to Top](#roadmap)
 
@@ -45,6 +31,8 @@ A **Theme** setting with three choices: **Dark** (default, today's look), **Ligh
 ### Palettes
 
 A **Tile colors** setting to pick the treemap palette. Today a tile's color comes from a hash of its name, picked from one fixed list of 10 colors; that stays, with the list coming from the chosen palette.
+
+Each palette needs a version for the Light theme too, and tile labels should be black or white per tile, whichever stands out more. Today labels are always near-black, which works because the current colors are all light. See [High contrast and WCAG](#high-contrast-and-wcag).
 
 Suggested built-in palettes:
 

@@ -2,7 +2,7 @@
 
 [Back to README](./README.md)
 
-| [Settings Window](#settings-window) | [Font](#font) | [Text Size](#text-size) | [Small Files](#small-files) | [Button Type](#button-type) | [Settings File](#settings-file) |
+| [Settings Window](#settings-window) | [Theme](#theme) | [Font](#font) | [Text Size](#text-size) | [Small Files](#small-files) | [Button Type](#button-type) | [Settings File](#settings-file) |
 
 ## Settings Window
 
@@ -12,6 +12,21 @@ The button is on the drive list screen and in the top bar while you browse.
 Each choice takes effect right away.
 A preview line shows how text will look.
 To close the window, click **Done**, press Esc, or click outside it.
+
+[Back to Top](#configuration)
+
+## Theme
+
+Under **Theme**, pick the app's colors.
+
+| Choice | What you get |
+|---|---|
+| `Dark` | Light text on dark backgrounds. This is the default. |
+| `Light` | Dark text on light backgrounds. |
+| `System` | Follows Windows: Settings > Personalization > Colors > **Choose your default app mode**. If you change that while the app is open, the app follows within about two seconds. On Linux and macOS, and on Windows versions without that setting, System means Dark. |
+
+On Windows 10 (version 20H1 or later) and Windows 11, the window's title bar matches the theme.
+The treemap tile colors are the same in both themes.
 
 [Back to Top](#configuration)
 
@@ -90,6 +105,7 @@ The file looks like this:
 
 ```ini
 # DiskMosaic settings
+theme=dark
 font=arial
 size=normal
 min_size=off
@@ -99,6 +115,7 @@ last_scan.\\?\Volume{0e5f6c3a-1b2c-4d5e-8f90-123456789abc}\=1796396700
 
 | Key | Allowed values |
 |---|---|
+| `theme` | `dark`, `light`, `system` |
 | `font` | `arial`, `times`, `courier` |
 | `size` | `smaller`, `normal`, `larger` |
 | `min_size` | `off`, `mb1`, `mb10`, `mb100`, `gb1` |

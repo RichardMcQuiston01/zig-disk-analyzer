@@ -123,6 +123,7 @@ The buttons along the top show icons. Rest the mouse on one to see its name.
 | Go back up | Click **Up**, or click a folder name in the path at the top |
 | Scroll the list | Use the mouse wheel over the list |
 | Open, show, copy the path of, or delete an item | Right-click its row or tile |
+| Switch to light colors | Click **Settings**, then pick **Light** or **System** under **Theme** |
 | Change the font or text size | Click **Settings** |
 | Hide small files | Click **Settings**, then pick a size under **Hide files smaller than** |
 | Show names on the buttons | Click **Settings**, then pick **Text Only** or **Both** under **Button type** |
