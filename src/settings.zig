@@ -1,5 +1,5 @@
-//! User settings: font family, text size, the small-file filter, and what
-//! the toolbar buttons show.
+//! User settings: theme, font family, text size, the small-file filter, and
+//! what the toolbar buttons show.
 //!
 //! Pure data plus a tiny `key=value` text format, so it is unit-testable with
 //! no raylib or filesystem. Reading and writing the file is done by the UI.
@@ -99,7 +99,24 @@ pub const ButtonChoice = enum {
     }
 };
 
+/// The app's colors: always dark, always light, or following Windows'
+/// "default app mode" (dark on other systems).
+pub const ThemeChoice = enum {
+    dark,
+    light,
+    system,
+
+    pub fn label(self: ThemeChoice) [:0]const u8 {
+        return switch (self) {
+            .dark => "Dark",
+            .light => "Light",
+            .system => "System",
+        };
+    }
+};
+
 pub const Settings = struct {
+    theme: ThemeChoice = .dark,
     font: FontChoice = .arial,
     size: SizeChoice = .normal,
     min_size: MinSizeChoice = .off,
@@ -123,7 +140,9 @@ pub fn parse(text: []const u8) Settings {
         const key = std.mem.trim(u8, line[0..eq], " \t");
         const value = std.mem.trim(u8, line[eq + 1 ..], " \t");
 
-        if (std.mem.eql(u8, key, "font")) {
+        if (std.mem.eql(u8, key, "theme")) {
+            if (std.meta.stringToEnum(ThemeChoice, value)) |t| result.theme = t;
+        } else if (std.mem.eql(u8, key, "font")) {
             if (std.meta.stringToEnum(FontChoice, value)) |f| result.font = f;
         } else if (std.mem.eql(u8, key, "size")) {
             if (std.meta.stringToEnum(SizeChoice, value)) |s| result.size = s;
@@ -140,16 +159,16 @@ pub fn parse(text: []const u8) Settings {
 pub fn format(buf: []u8, settings: Settings) ?[:0]u8 {
     const written = std.fmt.bufPrint(
         buf[0 .. buf.len - 1],
-        "# DiskMosaic settings\nfont={s}\nsize={s}\nmin_size={s}\nbuttons={s}\n",
-        .{ @tagName(settings.font), @tagName(settings.size), @tagName(settings.min_size), @tagName(settings.buttons) },
+        "# DiskMosaic settings\ntheme={s}\nfont={s}\nsize={s}\nmin_size={s}\nbuttons={s}\n",
+        .{ @tagName(settings.theme), @tagName(settings.font), @tagName(settings.size), @tagName(settings.min_size), @tagName(settings.buttons) },
     ) catch return null;
     buf[written.len] = 0;
     return buf[0..written.len :0];
 }
 
 test "parse round-trips format" {
-    var buf: [128]u8 = undefined;
-    const original = Settings{ .font = .courier, .size = .larger, .min_size = .mb100, .buttons = .both };
+    var buf: [160]u8 = undefined;
+    const original = Settings{ .theme = .system, .font = .courier, .size = .larger, .min_size = .mb100, .buttons = .both };
     const text = format(&buf, original).?;
     const parsed = parse(text);
     try std.testing.expectEqual(original, parsed);
@@ -165,6 +184,9 @@ test "parse tolerates junk and keeps defaults" {
     // A file written before the button setting existed gets icons.
     try std.testing.expectEqual(ButtonChoice.icon, parse("font=times\n").buttons);
     try std.testing.expectEqual(ButtonChoice.text, parse("buttons=text\n").buttons);
+    // A file written before themes existed stays dark.
+    try std.testing.expectEqual(ThemeChoice.dark, parse("font=times\n").theme);
+    try std.testing.expectEqual(ThemeChoice.light, parse("theme=light\n").theme);
     try std.testing.expectEqual(Settings{}, parse(""));
 }
 

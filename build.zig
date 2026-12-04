@@ -144,7 +144,7 @@ fn linkRaylib(
 
     switch (target.result.os.tag) {
         .windows => {
-            inline for (.{ "gdi32", "winmm", "opengl32", "user32", "shell32", "kernel32" }) |lib| {
+            inline for (.{ "gdi32", "winmm", "opengl32", "user32", "shell32", "kernel32", "advapi32", "dwmapi" }) |lib| {
                 mod.linkSystemLibrary(lib, .{});
             }
         },
