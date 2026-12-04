@@ -98,6 +98,7 @@ pub fn build(b: *std.Build) void {
         "src/layout.zig",
         "src/icons.zig",
         "src/advice.zig",
+        "src/history.zig",
     }) |path| {
         const t = b.addTest(.{
             .root_module = b.createModule(.{

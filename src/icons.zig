@@ -20,6 +20,7 @@ pub const Icon = enum {
     copy,
     close,
     disk_cleanup,
+    scan,
 
     pub fn shapes(self: Icon) []const Shape {
         return switch (self) {
@@ -35,6 +36,7 @@ pub const Icon = enum {
             .copy => &copy_shapes,
             .close => &close_shapes,
             .disk_cleanup => &disk_cleanup_shapes,
+            .scan => &scan_shapes,
         };
     }
 };
@@ -214,6 +216,14 @@ const disk_cleanup_shapes = [_]Shape{
     line(0.48, 0.30, 0.48, 0.50),
     line(0.65, 0.30, 0.65, 0.50),
     line(0.82, 0.30, 0.82, 0.50),
+};
+
+// A radar screen with its sweep and a blip: scan this drive.
+const scan_shapes = [_]Shape{
+    arc(0.5, 0.5, 0.42, 0, 360),
+    arc(0.5, 0.5, 0.20, 0, 360),
+    line(0.5, 0.5, 0.80, 0.20),
+    dot(0.30, 0.66, 0.07),
 };
 
 fn inUnitSquare(x: f32, y: f32) bool {

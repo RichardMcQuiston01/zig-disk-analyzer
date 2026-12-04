@@ -74,7 +74,7 @@ Under **Button type**, pick what the buttons along the top show.
 | `Text Only` | The name of each button, with no picture. |
 | `Both` | The picture and the name. |
 
-The same choice applies to the **Copy Command**, **Open Folder**, **Show in DiskMosaic**, **Open Disk Cleanup** and **Close** buttons in the Cleanup Suggestions list.
+The same choice applies to the **Scan** cue on each drive card, and to the **Copy Command**, **Open Folder**, **Show in DiskMosaic**, **Open Disk Cleanup** and **Close** buttons in the Cleanup Suggestions list.
 Other dialog buttons, such as **Done**, **Cancel** and **Empty Recycle Bin**, always show text.
 
 [Back to Top](#configuration)
@@ -94,6 +94,7 @@ font=arial
 size=normal
 min_size=off
 buttons=icon
+last_scan.\\?\Volume{0e5f6c3a-1b2c-4d5e-8f90-123456789abc}\=1796396700
 ```
 
 | Key | Allowed values |
@@ -102,6 +103,11 @@ buttons=icon
 | `size` | `smaller`, `normal`, `larger` |
 | `min_size` | `off`, `mb1`, `mb10`, `mb100`, `gb1` |
 | `buttons` | `icon`, `text`, `both` |
+| `last_scan.<drive>` | When that drive was last scanned all the way through, in seconds since 1970 (UTC). Written by the app; see below. |
+
+The `last_scan.` lines feed **Last scanned** on the drive picker.
+On Windows, `<drive>` is the drive's volume ID rather than its letter, so a USB drive keeps its date when Windows gives it a different letter. Elsewhere it is the drive's path.
+Delete a line to make that drive show **Never** again.
 
 You can edit the file by hand while the app is closed.
 A value the app does not know is ignored, and that setting uses its default.
