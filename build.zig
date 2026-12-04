@@ -101,6 +101,7 @@ pub fn build(b: *std.Build) void {
         "src/history.zig",
         "src/system_theme.zig",
         "src/palette.zig",
+        "src/palette_store.zig",
         "src/calendar.zig",
     }) |path| {
         const t = b.addTest(.{

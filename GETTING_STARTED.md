@@ -125,6 +125,7 @@ The buttons along the top show icons. Rest the mouse on one to see its name.
 | Open, show, copy the path of, or delete an item | Right-click its row or tile |
 | Switch to light colors | Click **Settings**, then pick **Light** or **System** under **Theme** |
 | Change the treemap colors | Click **Settings**, then pick a palette under **Tile colors** |
+| Make your own palette | Click **Settings**, then **Edit palettes...** |
 | Change the font or text size | Click **Settings** |
 | Hide small files | Click **Settings**, then pick a size under **Hide files smaller than** |
 | Show names on the buttons | Click **Settings**, then pick **Text Only** or **Both** under **Button type** |
@@ -172,6 +173,7 @@ They check:
 - the settings file and the Last scanned dates
 - the tile palettes' WCAG contrast ratios
 - the Easter date and which palette **Seasonal** picks on each day
+- reading and writing `palettes.json`, including the messages for a damaged file
 - the export file
 - the cleanup suggestion rules
 - the toolbar icons

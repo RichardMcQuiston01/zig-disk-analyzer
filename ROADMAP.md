@@ -11,7 +11,6 @@ Finished features are described in [Features](./FEATURES.md) and [Configuration]
 
 - [ ] Setting: **Color tiles by**: Name or File type
 - [ ] **System** theme follows Windows' contrast themes
-- [ ] Palette editor: change colors and date rules, and create new palettes
 - [ ] Import and export palettes as JSON files, for sharing
 - [ ] Setting: **Visualization method**: Squares, Circles, Spheres
 - [ ] Delete while a scan is running
@@ -21,7 +20,7 @@ Finished features are described in [Features](./FEATURES.md) and [Configuration]
 
 ## Suggested Order
 
-1. **Palette editor**, then **import and export**. The palettes are already plain data (name, colors, date rules, priority, in `src/palette.zig`), and all three kinds of date rule work and are tested in `src/calendar.zig`, so the editor only needs the screens and the file.
+1. **Import and export**. `palettes.json` already uses the sharing format below, and `src/palette_store.zig` already reads, checks and writes it, so what's left is the file dialogs, the **Replace / Keep both / Skip** question, and drag-and-drop.
 
 [Back to Top](#roadmap)
 
@@ -37,52 +36,20 @@ A **Color tiles by** setting, either **Name** (today) or **File type**. By file 
 
 When Windows' own high contrast mode is on (`SystemParametersInfoW` with `SPI_GETHIGHCONTRAST`), the **System** theme could switch to the **High contrast** palette automatically.
 
-### Contrast checks for custom palettes
-
-The WCAG checks in `src/palette.zig` work for any colors. In the [editor](#palette-editor), each swatch shows its contrast ratio against both backgrounds, with a warning icon below 3:1. It's a warning, not a block, since some people want a low-contrast look. Labels need no check: black or white is always at least 4.58:1 on any color.
-
 ### Thanksgiving and other moving holidays
 
-Thanksgiving isn't built in, since its date differs between the US and Canada and most countries don't mark it. The "4th Thursday of November" rule already works (it is tested), so once the editor exists anyone can add it. A southern hemisphere option is not planned; people there can change the season dates in the editor.
+Thanksgiving isn't built in, since its date differs between the US and Canada and most countries don't mark it. Anyone can add it in the [palette editor](./CONFIGURATION.md#palette-editor) with a **Weekday** rule (4th Thursday of November). A southern hemisphere option is not planned; people there can change the season dates in the editor.
 
 [Back to Top](#roadmap)
 
 ## Palette Editor
 
-Palettes can be changed, including their date rules, and new ones can be created. Open it from **Settings** with **Edit palettes...**.
+The editor is done; see [Configuration](./CONFIGURATION.md#palette-editor). What's left:
 
-### What a palette holds
-
-- A **name**.
-- **Colors**: 2 to 16 of them. Tiles pick one by a hash of their name, as today.
-- **Date rules** (optional): when **Seasonal** should use this palette. A palette with no rules is only used when picked by hand.
-- **Priority**: when several palettes' dates match the same day, the highest priority wins. Holidays start higher than seasons, so Christmas beats Winter.
-
-### Date rules
-
-Three kinds cover every built-in palette, plus the common holidays that move. All three are built and tested in `src/calendar.zig`; the editor just needs a way to change them.
-
-| Kind | Example | Covers |
-|---|---|---|
-| **Date range** | Dec 1 to Dec 25 | Most holidays and seasons. A range may wrap past the new year, like Winter's Dec 26 to Mar 19. |
-| **Around Easter** | 7 days before to 0 days after | Easter, Mardi Gras (47 days before), Pentecost (49 after) |
-| **Weekday in a month** | 4th Thursday of November, for 1 day | US Thanksgiving, Mother's Day, Labor Day. "Last" works too, as in last Monday of May. |
-
-A palette can have more than one rule, for example two separate date ranges.
-
-### The editor
-
-- A list of palettes on the left, with **New**, **Duplicate**, **Delete**, **Import...** and **Export...**.
-- On the right: the name, the color swatches, and the date rules for the selected palette, plus a live preview of a sample treemap in those colors.
-- **Colors**: click a swatch to change it, with a hue bar, a saturation and brightness square, and a hex box (`#FF8A65`). **+** and **-** add and remove swatches, and dragging reorders them.
-- **Date rules**: a row per rule, using drop-downs for the kind, month, day and weekday, so there is nothing to type.
-- **Built-in palettes** can be edited too. The app saves only what was changed, and **Reset to built-in** undoes it. This way, a later version of the app can improve a built-in palette without overwriting your changes, and you can always get the original back.
-- Above the rules, a line shows which palette **Seasonal** would use today, and on any date you pick, so you can check your rules.
-
-### Things to build first
-
-- **A text box.** The app has no text entry yet, and the editor needs one for names and hex colors.
-- **Where palettes are saved**: in `palettes.json` next to the exe, beside `diskmosaic.ini`. A key=value file doesn't suit a list of palettes with nested rules. If `palettes.json` is missing or damaged, the app uses the built-in palettes and says so, rather than failing to start.
+- **Import...** and **Export...** buttons under the list; see [Sharing Palettes](#sharing-palettes).
+- **A live preview** of a sample treemap in the selected palette's colors.
+- **Drag to reorder** swatches, in place of the **< Move** and **Move >** buttons.
+- **Check any date**: the editor shows which palette **Seasonal** uses today; a date picker beside it would let you test your rules on other days.
 
 [Back to Top](#roadmap)
 

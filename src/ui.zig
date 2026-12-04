@@ -33,7 +33,7 @@ const Rect = treemap.Rect;
 const ChildSnapshot = scanner.ChildSnapshot;
 const Settings = settings_mod.Settings;
 const ThemeChoice = settings_mod.ThemeChoice;
-const PaletteChoice = settings_mod.PaletteChoice;
+const palette_store = @import("palette_store.zig");
 const FontChoice = settings_mod.FontChoice;
 const SizeChoice = settings_mod.SizeChoice;
 const MinSizeChoice = settings_mod.MinSizeChoice;
@@ -185,8 +185,97 @@ fn rightClicked() bool {
 
 const Mode = enum { picker, browsing };
 
+/// One line of typed text, for the palette editor's name and hex boxes.
+const TextField = struct {
+    buf: [64]u8 = undefined,
+    len: usize = 0,
+
+    fn set(self: *TextField, text: []const u8) void {
+        const n = @min(text.len, self.buf.len);
+        @memcpy(self.buf[0..n], text[0..n]);
+        self.len = n;
+    }
+
+    fn slice(self: *const TextField) []const u8 {
+        return self.buf[0..self.len];
+    }
+
+    /// Add typed characters, Backspace, and Ctrl+V paste, up to `max_len`
+    /// bytes. Returns true if the text changed.
+    fn takeKeys(self: *TextField, max_len: usize) bool {
+        const limit = @min(max_len, self.buf.len);
+        var changed = false;
+        while (true) {
+            const c = rl.charPressed();
+            if (c == 0) break;
+            changed = self.append(c, limit) or changed;
+        }
+        if (rl.keyPressedOrRepeat(rl.key_backspace) and self.len > 0) {
+            // Remove one whole UTF-8 character.
+            var cut = self.len - 1;
+            while (cut > 0 and (self.buf[cut] & 0xC0) == 0x80) cut -= 1;
+            self.len = cut;
+            changed = true;
+        }
+        const ctrl = rl.keyDown(rl.key_left_control) or rl.keyDown(rl.key_right_control);
+        if (ctrl and rl.keyPressed(rl.key_v)) {
+            if (rl.clipboardText()) |clip| {
+                const text = std.mem.span(clip);
+                var view = std.unicode.Utf8View.init(text) catch return changed;
+                var it = view.iterator();
+                while (it.nextCodepoint()) |c| {
+                    if (c < 0x20) continue; // no line breaks or tabs
+                    if (!self.append(c, limit)) break;
+                    changed = true;
+                }
+            }
+        }
+        return changed;
+    }
+
+    fn append(self: *TextField, c: u21, limit: usize) bool {
+        var encoded: [4]u8 = undefined;
+        const n = std.unicode.utf8Encode(c, &encoded) catch return false;
+        if (self.len + n > limit) return false;
+        @memcpy(self.buf[self.len .. self.len + n], encoded[0..n]);
+        self.len += n;
+        return true;
+    }
+};
+
+const EditorFocus = enum { none, name, hex };
+const EditorDrag = enum { none, shade, hue };
+
+const PaletteEditor = struct {
+    /// Index in `App.palettes`.
+    selected: usize = 0,
+    /// The swatch being edited.
+    color: usize = 0,
+    /// The date rule being edited.
+    rule: usize = 0,
+    list_scroll: f32 = 0,
+    focus: EditorFocus = .none,
+    name: TextField = .{},
+    hex: TextField = .{},
+    drag: EditorDrag = .none,
+    /// The edited color as hue, saturation and value, kept separately so the
+    /// hue isn't lost while the color is gray or black.
+    hsv: palette_mod.Hsv = .{ .h = 0, .s = 0, .v = 0 },
+    /// Something changed since `palettes.json` was last saved.
+    dirty: bool = false,
+    /// The text box was focused by code this frame (after New or Duplicate),
+    /// so this frame's click doesn't count as a click elsewhere.
+    focus_set_by_code: bool = false,
+    /// The whole text is selected: the next typed character replaces it.
+    select_all: bool = false,
+};
+
+const month_names = [_][:0]const u8{ "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
+const weekday_names = [_][:0]const u8{ "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday" };
+const nth_names = [_][:0]const u8{ "1st", "2nd", "3rd", "4th", "5th" };
+
 /// Which (if any) layer is on top of the main screen and owns input.
-const Overlay = enum { none, menu, confirm, deleting, settings, analysis };
+const Overlay = enum { none, menu, confirm, deleting, palettes, settings, analysis };
 
 /// The right-click menu: what was clicked and where to draw the menu.
 const MenuState = struct {
@@ -253,6 +342,11 @@ pub const App = struct {
     title_bar_theme: ?*const Theme = null,
     typo: Typography,
     settings_open: bool = false,
+    /// Every tile palette: built-ins (with any changes) and ones made in the
+    /// editor. Saved in `palettes.json`.
+    palettes: palette_mod.Library = palette_mod.Library.init(),
+    /// The palette editor, opened from Settings; null when closed.
+    editor: ?PaletteEditor = null,
     /// The icon button under the mouse this frame, if its name should pop up.
     button_tip: ?ButtonTip = null,
     /// When a web link was last clicked, for the "Opening browser" spinner.
@@ -299,7 +393,7 @@ pub const App = struct {
         errdefer roots_arena.deinit();
         const roots = try drives.enumerate(roots_arena.allocator(), io);
         const loaded = loadConfig();
-        return .{
+        var app: App = .{
             .gpa = gpa,
             .io = io,
             .roots_arena = roots_arena,
@@ -309,6 +403,55 @@ pub const App = struct {
             .utc_offset = history_mod.localUtcOffset(),
             .typo = Typography.init(loaded.settings),
         };
+        app.loadPalettes();
+        return app;
+    }
+
+    /// Read `palettes.json`, if there is one. If it can't be read, keep the
+    /// built-in palettes and say why, rather than failing to start.
+    fn loadPalettes(self: *App) void {
+        var path_buf: [1024]u8 = undefined;
+        const path = settingsPathNamed(&path_buf, palette_store.file_name) orelse return;
+        if (!rl.fileExists(path.ptr)) return;
+        const text = rl.loadFileText(path.ptr) orelse return;
+        defer rl.unloadFileText(text);
+        var problem: palette_store.Problem = .{};
+        palette_store.apply(&self.palettes, self.gpa, std.mem.span(text), &problem) catch {
+            // Keep a copy, since the next save replaces palettes.json.
+            var copy_buf: [1024]u8 = undefined;
+            const kept = if (settingsPathNamed(&copy_buf, palette_store.damaged_file_name)) |copy|
+                rl.saveFileText(copy.ptr, std.mem.span(text))
+            else
+                false;
+            if (kept) {
+                self.notify(.failure, "Couldn't read palettes.json", .{}, "{s} Using the built-in palettes. A copy was kept as {s}.", .{ problem.text(), palette_store.damaged_file_name });
+            } else {
+                self.notify(.failure, "Couldn't read palettes.json", .{}, "{s} Using the built-in palettes.", .{problem.text()});
+            }
+        };
+    }
+
+    /// Write the changed and new palettes to `palettes.json`.
+    fn savePalettes(self: *App) void {
+        var path_buf: [1024]u8 = undefined;
+        const path = settingsPathNamed(&path_buf, palette_store.file_name) orelse return;
+        var changed: [palette_mod.max_palettes]palette_mod.Palette = undefined;
+        const count = palette_store.changedPalettes(&self.palettes, &changed);
+        // Nothing to save and no file yet: don't create an empty one.
+        if (count == 0 and !rl.fileExists(path.ptr)) return;
+        const buf = self.gpa.alloc(u8, palette_store.max_file_size) catch {
+            self.notify(.failure, "Couldn't save palettes", .{}, "Out of memory.", .{});
+            return;
+        };
+        defer self.gpa.free(buf);
+        const text = palette_store.format(buf[0 .. buf.len - 1], changed[0..count], true) orelse {
+            self.notify(.failure, "Couldn't save palettes", .{}, "There is too much to save.", .{});
+            return;
+        };
+        buf[text.len] = 0;
+        if (!rl.saveFileText(path.ptr, buf[0..text.len :0])) {
+            self.notify(.failure, "Couldn't save palettes", .{}, "Couldn't write {s}.", .{palette_store.file_name});
+        }
     }
 
     /// Call before the window closes (fonts live in GPU memory).
@@ -561,6 +704,7 @@ pub const App = struct {
             .menu => self.drawMenu(),
             .confirm => self.drawConfirm(),
             .deleting => self.drawDeleting(),
+            .palettes => self.drawPaletteEditor(),
             .settings => self.drawSettings(),
             .analysis => self.drawAnalysis(),
         }
@@ -628,6 +772,7 @@ pub const App = struct {
     fn overlay(self: *const App) Overlay {
         if (self.delete_job != null) return .deleting;
         if (self.confirm != null) return .confirm;
+        if (self.editor != null) return .palettes;
         if (self.settings_open) return .settings;
         if (self.analysis != null) return .analysis;
         if (self.menu != null) return .menu;
@@ -1142,7 +1287,7 @@ pub const App = struct {
         const size_h = self.typo.pxF(text_small);
         const min_label_h = label_pad + name_h + self.s(3) + size_h + self.s(4);
         const min_label_w = self.s(60);
-        const tiles = self.settings.tiles.palette(self.today);
+        const tiles = self.palettes.resolve(self.settings.tiles.slice(), self.today);
         // High contrast widens the gap between tiles, so neighbors never blend.
         const border: f32 = if (tiles.high_contrast) 2 else 1;
 
@@ -2010,18 +2155,32 @@ pub const App = struct {
         }
         y += seg_h + section_gap;
 
-        // Tile colors: one swatch per palette, named in the heading.
+        // Tile colors: one swatch per palette, named in the heading, and a
+        // link to the editor at the right.
         const swatches_y = y + self.typo.pxF(text_status) + label_gap;
-        const swatches = self.paletteSwatches(x, swatches_y, content_w, seg_h, @intFromEnum(self.settings.tiles));
-        const shown: PaletteChoice = @enumFromInt(swatches.hovered orelse @intFromEnum(self.settings.tiles));
-        var heading_buf: [64]u8 = undefined;
-        var name_buf: [48]u8 = undefined;
-        const heading = printZ(&heading_buf, "Tile colors: {s}", .{palette_mod.displayName(&name_buf, shown, self.today)});
+        const swatches = self.paletteSwatches(x, swatches_y, content_w, seg_h, self.settings.tiles.slice());
+        const shown = if (swatches.hovered) |i| swatchKey(i) else self.settings.tiles.slice();
+        const edit_label = "Edit palettes...";
+        const edit_w = self.typo.measure(edit_label, text_status);
+        var heading_buf: [96]u8 = undefined;
+        var name_buf: [64]u8 = undefined;
+        var fit_buf: [128]u8 = undefined;
+        const heading_text = std.fmt.bufPrint(&heading_buf, "Tile colors: {s}", .{self.palettes.displayName(&name_buf, shown, self.today)}) catch "Tile colors";
+        const heading = self.typo.fit(&fit_buf, heading_text, content_w - edit_w - self.s(16), text_status);
         self.typo.draw(heading, x, y, text_status, theme.text_dim);
         if (swatches.clicked) |index| {
             var next = self.settings;
-            next.tiles = @enumFromInt(index);
+            next.tiles = settings_mod.TileKey.init(swatchKey(index)).?;
             self.applySettings(next);
+        }
+        const edit_x = x + content_w - edit_w;
+        const edit_rect = rl.Rectangle{ .x = edit_x - self.s(4), .y = y - self.s(2), .width = edit_w + self.s(8), .height = self.typo.pxF(text_status) + self.s(4) };
+        const edit_hovered = hovering(edit_rect);
+        self.typo.draw(edit_label, edit_x, y, text_status, if (edit_hovered) theme.text else theme.accent);
+        if (edit_hovered) {
+            const underline_y = @round(y + self.typo.pxF(text_status) + self.s(1));
+            rl.drawLine(.{ .x = edit_x, .y = underline_y }, .{ .x = edit_x + edit_w, .y = underline_y }, 1, theme.text);
+            if (clicked()) self.openPaletteEditor();
         }
         y = swatches_y + seg_h + section_gap;
 
@@ -2116,27 +2275,689 @@ pub const App = struct {
         if (done or clicked_outside or escape) self.settings_open = false;
     }
 
-    /// A row of equal-width toggle buttons. Returns the index clicked, if any.
+    // --- palette editor --------------------------------------------------------
+
+    fn openPaletteEditor(self: *App) void {
+        const in_use = self.palettes.resolve(self.settings.tiles.slice(), self.today);
+        const index = (@intFromPtr(in_use) - @intFromPtr(&self.palettes.items[0])) / @sizeOf(palette_mod.Palette);
+        self.editor = .{};
+        self.selectPalette(index);
+    }
+
+    fn closePaletteEditor(self: *App) void {
+        if (self.editor == null) return;
+        const ed = &self.editor.?;
+        self.commitName(ed);
+        if (ed.dirty) self.savePalettes();
+        self.editor = null;
+    }
+
+    fn editedPalette(self: *App, ed: *const PaletteEditor) *palette_mod.Palette {
+        return &self.palettes.items[ed.selected];
+    }
+
+    fn selectPalette(self: *App, index: usize) void {
+        if (self.editor == null) return;
+        const ed = &self.editor.?;
+        self.commitName(ed);
+        ed.selected = @min(index, self.palettes.len - 1);
+        ed.rule = 0;
+        ed.focus = .none;
+        ed.name.set(self.editedPalette(ed).name());
+        self.selectColor(ed, 0);
+    }
+
+    fn selectColor(self: *App, ed: *PaletteEditor, index: usize) void {
+        const p = self.editedPalette(ed);
+        ed.color = @min(index, p.color_count - 1);
+        const c = p.colors()[ed.color];
+        ed.hsv = palette_mod.toHsv(c);
+        if (ed.focus == .hex) ed.focus = .none;
+        setHexText(&ed.hex, c);
+    }
+
+    fn setHexText(field: *TextField, c: palette_mod.Rgb) void {
+        var buf: [8]u8 = undefined;
+        field.set(std.fmt.bufPrint(&buf, "#{X:0>2}{X:0>2}{X:0>2}", .{ c.r, c.g, c.b }) catch "#000000");
+    }
+
+    /// Change the edited swatch. `from_hsv` keeps the picker's hue as is.
+    fn setEditedColor(self: *App, ed: *PaletteEditor, c: palette_mod.Rgb, from_hsv: bool) void {
+        const p = self.editedPalette(ed);
+        p.color_buf[ed.color] = c;
+        if (!from_hsv) ed.hsv = palette_mod.toHsv(c);
+        if (ed.focus != .hex) setHexText(&ed.hex, c);
+        ed.dirty = true;
+    }
+
+    /// The name box's text, if it is a usable new name.
+    fn nameIsValid(self: *const App, ed: *const PaletteEditor) bool {
+        const text = std.mem.trim(u8, ed.name.slice(), " ");
+        return text.len > 0 and !self.palettes.nameTaken(text, ed.selected);
+    }
+
+    /// Apply the name box to the palette, or put the old name back if the
+    /// new one is empty or taken. Keeps Settings pointing at a renamed
+    /// palette.
+    fn commitName(self: *App, ed: *PaletteEditor) void {
+        if (ed.focus == .name) ed.focus = .none;
+        const p = self.editedPalette(ed);
+        if (p.builtin != null or std.mem.eql(u8, ed.name.slice(), p.name())) return;
+        if (!self.nameIsValid(ed)) {
+            ed.name.set(p.name());
+            return;
+        }
+        var old_buf: [palette_mod.max_name_len + 8]u8 = undefined;
+        const old_key = palette_mod.Library.keyOf(p, &old_buf);
+        const was_in_use = std.mem.eql(u8, old_key, self.settings.tiles.slice());
+        p.setName(ed.name.slice());
+        ed.name.set(p.name());
+        ed.dirty = true;
+        if (was_in_use) self.usePalette(ed.selected);
+    }
+
+    fn usePalette(self: *App, index: usize) void {
+        var key_buf: [palette_mod.max_name_len + 8]u8 = undefined;
+        const key = palette_mod.Library.keyOf(&self.palettes.items[index], &key_buf);
+        var next = self.settings;
+        next.tiles = settings_mod.TileKey.init(key) orelse return;
+        self.applySettings(next);
+    }
+
+    fn isInUse(self: *const App, index: usize) bool {
+        var key_buf: [palette_mod.max_name_len + 8]u8 = undefined;
+        return std.mem.eql(u8, palette_mod.Library.keyOf(&self.palettes.items[index], &key_buf), self.settings.tiles.slice());
+    }
+
+    /// A small button at a fixed place. Returns true when clicked.
+    fn boxButton(self: *App, r: rl.Rectangle, label: [*:0]const u8, enabled: bool) bool {
+        const hovered = enabled and hovering(r);
+        rl.drawRectangleRounded(r, 0.25, 6, if (hovered) theme.panel_alt else theme.bar);
+        rl.drawRectangleLines(r, 1, if (hovered) theme.accent else theme.border);
+        const tw = self.typo.measure(label, text_status);
+        self.typo.drawCentered(label, r.x + (r.width - tw) / 2, r.y, r.height, text_status, if (enabled) theme.text else rl.fade(theme.text_dim, 0.6));
+        return hovered and clicked();
+    }
+
+    /// "<  value  >". Returns -1 or 1 when an arrow is clicked, else 0.
+    fn stepper(self: *App, r: rl.Rectangle, value: [*:0]const u8) i32 {
+        rl.drawRectangleRounded(r, 0.25, 6, theme.bar);
+        rl.drawRectangleLines(r, 1, theme.border);
+        const arrow_w = @min(self.s(24), r.width / 3);
+        const left = rl.Rectangle{ .x = r.x, .y = r.y, .width = arrow_w, .height = r.height };
+        const right = rl.Rectangle{ .x = r.x + r.width - arrow_w, .y = r.y, .width = arrow_w, .height = r.height };
+        var result: i32 = 0;
+        for ([_]rl.Rectangle{ left, right }, [_][*:0]const u8{ "<", ">" }, [_]i32{ -1, 1 }) |area, mark, step| {
+            const hovered = hovering(area);
+            if (hovered) rl.drawRectangleRec(area, theme.panel_alt);
+            const mw = self.typo.measure(mark, text_body);
+            self.typo.drawCentered(mark, area.x + (area.width - mw) / 2, area.y, area.height, text_body, if (hovered) theme.accent else theme.text_dim);
+            if (hovered and clicked()) result = step;
+        }
+        const vw = self.typo.measure(value, text_status);
+        self.typo.drawCentered(value, r.x + (r.width - vw) / 2, r.y, r.height, text_status, theme.text);
+        return result;
+    }
+
+    /// A text box. Click to type in it; Enter, Esc or a click elsewhere
+    /// ends typing. Returns true if the text changed this frame.
+    fn textBox(self: *App, ed: *PaletteEditor, r: rl.Rectangle, field: *TextField, which: EditorFocus, max_len: usize, valid: bool) bool {
+        const focused = ed.focus == which;
+        const hovered = hovering(r);
+        rl.drawRectangleRounded(r, 0.2, 6, theme.bg);
+        const border = if (!valid) theme.danger else if (focused or hovered) theme.accent else theme.border;
+        rl.drawRectangleLines(r, if (focused) 2 else 1, border);
+
+        var changed = false;
+        if (hovered and clicked()) {
+            ed.focus = which;
+            ed.select_all = false;
+        } else if (focused and clicked() and !ed.focus_set_by_code) {
+            ed.focus = .none;
+        }
+        if (ed.focus == which and ed.select_all and input_enabled) {
+            // Typing replaces the selected text; Backspace clears it.
+            if (rl.keyPressedOrRepeat(rl.key_backspace)) {
+                field.len = 0;
+                ed.select_all = false;
+                changed = true;
+            } else {
+                const first = rl.charPressed();
+                if (first != 0) {
+                    field.len = 0;
+                    ed.select_all = false;
+                    _ = field.append(first, @min(max_len, field.buf.len));
+                    changed = true;
+                }
+            }
+        }
+        if (ed.focus == which and input_enabled) {
+            changed = field.takeKeys(max_len) or changed;
+            if (rl.keyPressed(rl.key_enter) or rl.keyPressed(rl.key_kp_enter) or rl.keyPressed(rl.key_tab)) ed.focus = .none;
+        }
+
+        const pad = self.s(8);
+        var buf: [96]u8 = undefined;
+        const shown = self.typo.fit(&buf, field.slice(), r.width - pad * 2 - self.s(4), text_body);
+        if (ed.focus == which and ed.select_all and field.len > 0) {
+            const ch = self.typo.pxF(text_body) + self.s(4);
+            rl.drawRectangleRec(.{ .x = r.x + pad - self.s(2), .y = r.y + (r.height - ch) / 2, .width = self.typo.measure(shown, text_body) + self.s(4), .height = ch }, rl.fade(theme.accent, 0.35));
+        }
+        self.typo.drawCentered(shown, r.x + pad, r.y, r.height, text_body, theme.text);
+        // A blinking caret at the end while typing.
+        if (ed.focus == which and @mod(rl.time(), 1.0) < 0.6) {
+            const cx = r.x + pad + self.typo.measure(shown, text_body) + self.s(1);
+            const ch = self.typo.pxF(text_body);
+            rl.drawLine(.{ .x = cx, .y = r.y + (r.height - ch) / 2 }, .{ .x = cx, .y = r.y + (r.height + ch) / 2 }, 1, theme.text);
+        }
+        return changed;
+    }
+
+    fn drawPaletteEditor(self: *App) void {
+        if (self.editor == null) return;
+        const ed = &self.editor.?;
+        const sw: f32 = @floatFromInt(rl.screenWidth());
+        const sh: f32 = @floatFromInt(rl.screenHeight());
+        rl.drawRectangle(0, 0, @intFromFloat(sw), @intFromFloat(sh), theme.overlay);
+
+        const pad = self.s(20);
+        const panel_w = @min(sw - self.s(40), self.s(920));
+        const panel_h = @min(sh - self.s(20), self.s(660));
+        const panel = rl.Rectangle{ .x = @round((sw - panel_w) / 2), .y = @round((sh - panel_h) / 2), .width = panel_w, .height = panel_h };
+        rl.drawRectangleRounded(panel, 0.03, 8, theme.panel);
+        rl.drawRectangleLines(panel, 1, theme.border);
+
+        // Esc ends typing first, then closes the editor.
+        const escape = input_enabled and rl.keyPressed(rl.key_escape);
+        if (escape and ed.focus != .none) {
+            if (ed.focus == .name) self.commitName(ed);
+            ed.focus = .none;
+        } else if (escape) {
+            self.closePaletteEditor();
+            return;
+        }
+
+        self.typo.draw("Palettes", panel.x + pad, panel.y + pad, text_heading, theme.text);
+        const was_naming = ed.focus == .name;
+
+        // Bottom row: Done, and Use this palette.
+        const btn_h = self.typo.pxF(text_body) + self.s(16);
+        const btn_y = panel.y + panel.height - pad - btn_h;
+        var right = panel.x + panel.width - pad;
+        const done = self.button(&right, btn_y, "Done");
+        if (self.isInUse(ed.selected)) {
+            const label = "Tile colors are using this palette";
+            const lw = self.typo.measure(label, text_status);
+            self.typo.drawCentered(label, right - lw, btn_y, btn_h, text_status, theme.text_dim);
+        } else if (self.button(&right, btn_y, "Use this palette")) {
+            self.commitName(ed);
+            self.usePalette(ed.selected);
+        }
+
+        const top = panel.y + pad + self.typo.pxF(text_heading) + self.s(16);
+        const bottom = btn_y - self.s(16);
+        const list_w = @min(self.s(240), panel.width * 0.3);
+        self.drawPaletteList(ed, .{ .x = panel.x + pad, .y = top, .width = list_w, .height = bottom - top });
+
+        // The selected palette, in two columns: colors, then dates.
+        const rx = panel.x + pad + list_w + self.s(20);
+        const rw = panel.x + panel.width - pad - rx;
+        const col_gap = self.s(20);
+        const col_w = (rw - col_gap) / 2;
+        self.drawPaletteColors(ed, rx, top, col_w, bottom);
+        self.drawPaletteDates(ed, rx + col_w + col_gap, top, col_w, bottom);
+        ed.focus_set_by_code = false;
+
+        // Leaving the name box (Enter, Tab, or a click elsewhere) saves it.
+        if (was_naming and ed.focus != .name) self.commitName(ed);
+
+        const clicked_outside = clicked() and ed.drag == .none and !rl.pointInRect(rl.mousePosition(), panel);
+        if (done or clicked_outside) self.closePaletteEditor();
+    }
+
+    fn drawPaletteList(self: *App, ed: *PaletteEditor, area: rl.Rectangle) void {
+        const btn_h = self.typo.pxF(text_status) + self.s(14);
+        const gap = self.s(6);
+        const list = rl.Rectangle{ .x = area.x, .y = area.y, .width = area.width, .height = area.height - btn_h - gap };
+        rl.drawRectangleRec(list, theme.bg);
+        rl.drawRectangleLines(list, 1, theme.border);
+
+        const row_h = self.typo.pxF(text_body) + self.s(14);
+        const content_h = row_h * @as(f32, @floatFromInt(self.palettes.len));
+        if (hovering(list)) ed.list_scroll -= wheel() * row_h * 3;
+        ed.list_scroll = std.math.clamp(ed.list_scroll, 0, @max(0, content_h - list.height));
+
+        rl.beginScissor(@intFromFloat(list.x), @intFromFloat(list.y), @intFromFloat(list.width), @intFromFloat(list.height));
+        var pick: ?usize = null;
+        for (self.palettes.all(), 0..) |*p, i| {
+            const y = list.y + @as(f32, @floatFromInt(i)) * row_h - ed.list_scroll;
+            if (y + row_h < list.y or y > list.y + list.height) continue;
+            const row = rl.Rectangle{ .x = list.x + 1, .y = y, .width = list.width - 2, .height = row_h };
+            const hovered = hovering(row) and hovering(list);
+            if (i == ed.selected) {
+                rl.drawRectangleRec(row, theme.accent);
+            } else if (hovered) {
+                rl.drawRectangleRec(row, theme.panel_alt);
+            }
+            if (hovered and clicked()) pick = i;
+
+            // A strip of the palette's colors, then the name.
+            const strip_w = self.s(34);
+            const strip = rl.Rectangle{ .x = row.x + self.s(8), .y = row.y + self.s(6), .width = strip_w, .height = row_h - self.s(12) };
+            const colors = p.colors();
+            for (colors, 0..) |c, j| {
+                const x0 = @round(strip.x + strip.width * @as(f32, @floatFromInt(j)) / @as(f32, @floatFromInt(colors.len)));
+                const x1 = @round(strip.x + strip.width * @as(f32, @floatFromInt(j + 1)) / @as(f32, @floatFromInt(colors.len)));
+                rl.drawRectangleRec(.{ .x = x0, .y = strip.y, .width = x1 - x0, .height = strip.height }, toColor(c));
+            }
+            const text_color = if (i == ed.selected) theme.on_accent else theme.text;
+            const note: []const u8 = if (self.palettes.isEdited(i)) "  (changed)" else "";
+            var label_buf: [96]u8 = undefined;
+            const label = std.fmt.bufPrint(&label_buf, "{s}{s}", .{ p.name(), note }) catch p.name();
+            var fit_buf: [128]u8 = undefined;
+            const name_x = strip.x + strip_w + self.s(8);
+            const shown = self.typo.fit(&fit_buf, label, row.x + row.width - name_x - self.s(6), text_body);
+            self.typo.drawCentered(shown, name_x, row.y, row.height, text_body, text_color);
+        }
+        rl.endScissor();
+        if (pick) |i| self.selectPalette(i);
+
+        // New, Duplicate, and Delete (or Reset for a built-in).
+        const by = area.y + area.height - btn_h;
+        const bw = (area.width - gap * 2) / 3;
+        const p = self.editedPalette(ed);
+        const room = self.palettes.len < palette_mod.max_palettes;
+        if (self.boxButton(.{ .x = area.x, .y = by, .width = bw, .height = btn_h }, "New", room)) {
+            var fresh = palette_mod.builtin(.default);
+            fresh.setName("New palette");
+            fresh.priority = 0;
+            fresh.rule_count = 0;
+            if (self.palettes.add(fresh)) |i| self.addedPalette(i);
+        }
+        if (self.boxButton(.{ .x = area.x + bw + gap, .y = by, .width = bw, .height = btn_h }, "Duplicate", room)) {
+            self.commitName(ed);
+            if (self.palettes.add(p.*)) |i| self.addedPalette(i);
+        }
+        const third = rl.Rectangle{ .x = area.x + (bw + gap) * 2, .y = by, .width = bw, .height = btn_h };
+        if (p.builtin != null) {
+            if (self.boxButton(third, "Reset", self.palettes.isEdited(ed.selected))) {
+                self.palettes.resetBuiltin(ed.selected);
+                ed.dirty = true;
+                self.selectPalette(ed.selected);
+            }
+        } else if (self.boxButton(third, "Delete", true)) {
+            const was_in_use = self.isInUse(ed.selected);
+            if (self.palettes.remove(ed.selected)) {
+                ed.dirty = true;
+                if (was_in_use) self.usePalette(self.palettes.indexOfBuiltin(.default));
+                // Select the one above it.
+                ed.focus = .none;
+                ed.selected -= 1;
+                ed.name.set(self.palettes.items[ed.selected].name());
+                self.selectPalette(ed.selected);
+            }
+        }
+    }
+
+    fn addedPalette(self: *App, index: usize) void {
+        if (self.editor == null) return;
+        const ed = &self.editor.?;
+        ed.dirty = true;
+        self.selectPalette(index);
+        // Scroll to it.
+        const row_h = self.typo.pxF(text_body) + self.s(14);
+        ed.list_scroll = @as(f32, @floatFromInt(index + 1)) * row_h;
+        // Ready to type a name: typing replaces the suggested one.
+        ed.focus = .name;
+        ed.focus_set_by_code = true;
+        ed.select_all = true;
+    }
+
+    fn drawPaletteColors(self: *App, ed: *PaletteEditor, x: f32, top: f32, w: f32, bottom: f32) void {
+        _ = bottom;
+        var p = self.editedPalette(ed);
+        var y = top;
+        const label_gap = self.s(6);
+        const box_h = self.typo.pxF(text_body) + self.s(14);
+
+        // Name: typed for your own palettes, fixed for built-ins.
+        self.typo.draw("Name", x, y, text_status, theme.text_dim);
+        y += self.typo.pxF(text_status) + label_gap;
+        if (p.builtin != null) {
+            var buf: [80]u8 = undefined;
+            const name = printZ(&buf, "{s} (built-in)", .{p.name()});
+            self.typo.drawCentered(name, x, y, box_h, text_body, theme.text);
+        } else {
+            const valid = self.nameIsValid(ed);
+            _ = self.textBox(ed, .{ .x = x, .y = y, .width = w, .height = box_h }, &ed.name, .name, palette_mod.max_name_len, valid or ed.focus != .name);
+            if (!valid and ed.focus == .name) {
+                const why = if (std.mem.trim(u8, ed.name.slice(), " ").len == 0) "Type a name" else "Another palette has this name";
+                self.typo.draw(why, x, y + box_h + self.s(2), text_small, theme.error_text);
+            }
+        }
+        y += box_h + self.s(16);
+
+        // The swatches, wrapping as needed. Click one to edit it.
+        var count_buf: [48]u8 = undefined;
+        self.typo.draw(printZ(&count_buf, "Colors ({d} of {d})", .{ p.color_count, palette_mod.max_colors }), x, y, text_status, theme.text_dim);
+        y += self.typo.pxF(text_status) + label_gap;
+        const size = self.s(26);
+        const gap = self.s(6);
+        const per_row: usize = @max(1, @as(usize, @intFromFloat((w + gap) / (size + gap))));
+        for (p.colors(), 0..) |c, i| {
+            const r = rl.Rectangle{
+                .x = x + @as(f32, @floatFromInt(i % per_row)) * (size + gap),
+                .y = y + @as(f32, @floatFromInt(i / per_row)) * (size + gap),
+                .width = size,
+                .height = size,
+            };
+            rl.drawRectangleRec(r, toColor(c));
+            if (i == ed.color) {
+                rl.drawRectangleLines(.{ .x = r.x - 3, .y = r.y - 3, .width = r.width + 6, .height = r.height + 6 }, 2, theme.accent);
+            } else if (hovering(r)) {
+                rl.drawRectangleLines(r, 1, theme.text);
+            } else {
+                rl.drawRectangleLines(r, 1, theme.border);
+            }
+            if (hovering(r) and clicked()) self.selectColor(ed, i);
+        }
+        const rows = (p.color_count + per_row - 1) / per_row;
+        y += @as(f32, @floatFromInt(rows)) * (size + gap) + self.s(2);
+
+        // Add, remove, and move the selected swatch.
+        const small = self.typo.pxF(text_status) + self.s(12);
+        const bw = (w - gap * 3) / 4;
+        const labels = [_][*:0]const u8{ "Add", "Remove", "< Move", "Move >" };
+        const enabled = [_]bool{ p.color_count < palette_mod.max_colors, p.color_count > palette_mod.min_colors, ed.color > 0, ed.color + 1 < p.color_count };
+        for (labels, enabled, 0..) |label, on, i| {
+            const r = rl.Rectangle{ .x = x + @as(f32, @floatFromInt(i)) * (bw + gap), .y = y, .width = bw, .height = small };
+            if (!self.boxButton(r, label, on)) continue;
+            switch (i) {
+                0 => if (p.insertColor(ed.color + 1, p.colors()[ed.color])) self.selectColor(ed, ed.color + 1),
+                1 => if (p.removeColor(ed.color)) self.selectColor(ed, if (ed.color > 0) ed.color - 1 else 0),
+                2 => if (p.moveColor(ed.color, -1)) {
+                    ed.color -= 1;
+                },
+                else => if (p.moveColor(ed.color, 1)) {
+                    ed.color += 1;
+                },
+            }
+            ed.dirty = true;
+        }
+        y += small + self.s(16);
+        p = self.editedPalette(ed);
+
+        // The picker: a saturation/brightness square and a hue bar.
+        self.typo.draw("Edit color", x, y, text_status, theme.text_dim);
+        y += self.typo.pxF(text_status) + label_gap;
+        const bar_w = self.s(18);
+        const square_size = @min(w - bar_w - self.s(12), self.s(160));
+        const square = rl.Rectangle{ .x = x, .y = y, .width = square_size, .height = square_size };
+        const pure = toColor(palette_mod.fromHsv(.{ .h = ed.hsv.h, .s = 1, .v = 1 }));
+        const sx: i32 = @intFromFloat(square.x);
+        const sy: i32 = @intFromFloat(square.y);
+        const si: i32 = @intFromFloat(square_size);
+        // White to the pure hue across, then fading to black downward.
+        rl.drawGradientH(sx, sy, si, si, rl.rgb(255, 255, 255), pure);
+        rl.drawGradientV(sx, sy, si, si, .{ .r = 0, .g = 0, .b = 0, .a = 0 }, rl.rgb(0, 0, 0));
+        rl.drawRectangleLines(square, 1, theme.border);
+
+        const bar = rl.Rectangle{ .x = x + square_size + self.s(12), .y = y, .width = bar_w, .height = square_size };
+        const hue_stops = [_]u24{ 0xFF0000, 0xFFFF00, 0x00FF00, 0x00FFFF, 0x0000FF, 0xFF00FF, 0xFF0000 };
+        for (0..6) |i| {
+            const y0: i32 = @intFromFloat(@round(bar.y + bar.height * @as(f32, @floatFromInt(i)) / 6));
+            const y1: i32 = @intFromFloat(@round(bar.y + bar.height * @as(f32, @floatFromInt(i + 1)) / 6));
+            rl.drawGradientV(@intFromFloat(bar.x), y0, @intFromFloat(bar_w), y1 - y0, toColor(palette_mod.hex(hue_stops[i])), toColor(palette_mod.hex(hue_stops[i + 1])));
+        }
+        rl.drawRectangleLines(bar, 1, theme.border);
+
+        // Dragging in either one changes the color as the mouse moves.
+        if (clicked()) {
+            if (hovering(square)) ed.drag = .shade else if (hovering(bar)) ed.drag = .hue;
+        }
+        if (!rl.mouseDownLeft()) ed.drag = .none;
+        const mouse = rl.mousePosition();
+        switch (ed.drag) {
+            .none => {},
+            .shade => {
+                ed.hsv.s = std.math.clamp((mouse.x - square.x) / square.width, 0, 1);
+                ed.hsv.v = 1 - std.math.clamp((mouse.y - square.y) / square.height, 0, 1);
+                self.setEditedColor(ed, palette_mod.fromHsv(ed.hsv), true);
+            },
+            .hue => {
+                ed.hsv.h = std.math.clamp((mouse.y - bar.y) / bar.height, 0, 0.9999) * 360;
+                self.setEditedColor(ed, palette_mod.fromHsv(ed.hsv), true);
+            },
+        }
+        // Markers: a ring in the square, a line across the bar.
+        const mark = rl.Vector2{ .x = square.x + ed.hsv.s * square.width, .y = square.y + (1 - ed.hsv.v) * square.height };
+        rl.drawArc(mark, self.s(6), 0, 360, 2, rl.rgb(255, 255, 255));
+        rl.drawArc(mark, self.s(7.5), 0, 360, 1, rl.rgb(0, 0, 0));
+        const hue_y = bar.y + ed.hsv.h / 360 * bar.height;
+        rl.drawRectangleLines(.{ .x = bar.x - 2, .y = hue_y - 2, .width = bar.width + 4, .height = 4 }, 2, theme.text);
+        y += square_size + self.s(10);
+
+        // The hex box, and how the color stands out on each background.
+        const hex_w = @min(w, self.s(120));
+        const hex_valid = palette_store.parseHex(ed.hex.slice()) != null;
+        if (self.textBox(ed, .{ .x = x, .y = y, .width = hex_w, .height = box_h }, &ed.hex, .hex, 7, hex_valid or ed.focus != .hex)) {
+            if (palette_store.parseHex(ed.hex.slice())) |c| self.setEditedColor(ed, c, false);
+        }
+        if (ed.focus != .hex and !hex_valid) setHexText(&ed.hex, p.colors()[ed.color]);
+
+        const c = p.colors()[ed.color];
+        const on_dark = palette_mod.contrast(c, palette_mod.dark_background);
+        const on_light = palette_mod.contrast(c, palette_mod.light_background);
+        var ratio_buf: [80]u8 = undefined;
+        const tx = x + hex_w + self.s(12);
+        self.typo.draw(printZ(&ratio_buf, "Dark theme {d:.1}:1", .{on_dark}), tx, y, text_small, theme.text_dim);
+        self.typo.draw(printZ(&ratio_buf, "Light theme {d:.1}:1", .{on_light}), tx, y + self.typo.pxF(text_small) + self.s(3), text_small, theme.text_dim);
+        y += box_h + self.s(6);
+        if (@min(on_dark, on_light) < 3) {
+            const which = if (on_dark < on_light) "dark" else "light";
+            self.typo.draw(printZ(&ratio_buf, "Below 3:1: hard to see on the {s} background", .{which}), x, y, text_small, theme.warning_text);
+        }
+    }
+
+    fn ruleSummary(buf: []u8, rule: palette_mod.DateRule) [:0]const u8 {
+        return switch (rule) {
+            .range => |r| printZ(buf, "{s} {d} to {s} {d}", .{ month_names[r.from.month - 1], r.from.day, month_names[r.to.month - 1], r.to.day }),
+            .easter => |e| if (e.before == 0 and e.after == 0)
+                printZ(buf, "Easter Sunday", .{})
+            else
+                printZ(buf, "{d} days before to {d} after Easter", .{ e.before, e.after }),
+            .weekday => |wd| printZ(buf, "{s} {s} of {s}, {d} day{s}", .{
+                if (wd.nth < 0) "Last" else nth_names[@intCast(wd.nth - 1)],
+                weekday_names[@intFromEnum(wd.weekday)],
+                month_names[wd.month - 1],
+                wd.days,
+                if (wd.days == 1) "" else "s",
+            }),
+        };
+    }
+
+    fn drawPaletteDates(self: *App, ed: *PaletteEditor, x: f32, top: f32, w: f32, bottom: f32) void {
+        const p = self.editedPalette(ed);
+        var y = top;
+        const label_gap = self.s(6);
+        const row_h = self.typo.pxF(text_status) + self.s(14);
+        var buf: [96]u8 = undefined;
+
+        self.typo.draw("Seasonal dates", x, y, text_status, theme.text_dim);
+        y += self.typo.pxF(text_status) + label_gap;
+        self.typo.drawCentered("When Seasonal is picked, it uses this palette on these days.", x, y, row_h, text_small, theme.text_dim);
+        y += row_h;
+
+        // Priority: the higher one wins when dates overlap.
+        self.typo.drawCentered("Priority", x, y, row_h, text_status, theme.text);
+        const step = self.stepper(.{ .x = x + w - self.s(110), .y = y, .width = self.s(110), .height = row_h }, printZ(&buf, "{d}", .{p.priority}));
+        if (step != 0) {
+            const next = @as(i32, p.priority) + step * 5;
+            p.priority = @intCast(std.math.clamp(next, 0, 255));
+            ed.dirty = true;
+        }
+        y += row_h + self.s(10);
+
+        // One row per rule; click to edit it, x to remove it.
+        if (p.rule_count == 0) {
+            self.typo.drawCentered("No dates: used only when picked by hand.", x, y, row_h, text_status, theme.text_dim);
+            y += row_h + self.s(4);
+        }
+        var remove: ?usize = null;
+        for (p.dates(), 0..) |rule, i| {
+            const row = rl.Rectangle{ .x = x, .y = y, .width = w, .height = row_h };
+            const close = rl.Rectangle{ .x = x + w - row_h, .y = y, .width = row_h, .height = row_h };
+            const selected = i == ed.rule;
+            const hovered = hovering(row) and !hovering(close);
+            rl.drawRectangleRounded(row, 0.25, 6, if (selected) theme.panel_alt else theme.bar);
+            rl.drawRectangleLines(row, 1, if (selected or hovered) theme.accent else theme.border);
+            self.typo.drawCentered(ruleSummary(&buf, rule), x + self.s(8), y, row_h, text_status, theme.text);
+            const close_hovered = hovering(close);
+            const xw = self.typo.measure("x", text_body);
+            self.typo.drawCentered("x", close.x + (close.width - xw) / 2, y, row_h, text_body, if (close_hovered) theme.error_text else theme.text_dim);
+            if (close_hovered and clicked()) remove = i;
+            if (hovered and clicked()) ed.rule = i;
+            y += row_h + self.s(4);
+        }
+        if (remove) |i| {
+            p.removeRule(i);
+            if (ed.rule >= p.rule_count and ed.rule > 0) ed.rule -= 1;
+            ed.dirty = true;
+        }
+        if (self.boxButton(.{ .x = x, .y = y, .width = self.s(130), .height = row_h }, "Add date rule", p.rule_count < palette_mod.max_rules)) {
+            if (p.addRule(.{ .range = .{ .from = .{ .month = 1, .day = 1 }, .to = .{ .month = 1, .day = 7 } } })) {
+                ed.rule = p.rule_count - 1;
+                ed.dirty = true;
+            }
+        }
+        y += row_h + self.s(14);
+
+        if (ed.rule < p.rule_count) y = self.drawRuleEditor(ed, &p.rule_buf[ed.rule], x, y, w);
+
+        // Which palette Seasonal picks today, to check the rules.
+        const today_y = @max(y + self.s(8), bottom - self.typo.pxF(text_status));
+        self.typo.draw(printZ(&buf, "Seasonal uses today: {s}", .{self.palettes.seasonalFor(self.today).name()}), x, today_y, text_status, theme.text_dim);
+    }
+
+    /// The fields for one date rule. Returns the y below them.
+    fn drawRuleEditor(self: *App, ed: *PaletteEditor, rule: *palette_mod.DateRule, x: f32, y_in: f32, w: f32) f32 {
+        var y = y_in;
+        const row_h = self.typo.pxF(text_status) + self.s(14);
+        const gap = self.s(8);
+        const label_w = self.s(80);
+        const field_w = (w - label_w - gap) / 2 - gap / 2;
+        var buf: [32]u8 = undefined;
+        var buf2: [32]u8 = undefined;
+
+        const kinds = [_][:0]const u8{ "Dates", "Easter", "Weekday" };
+        const kind_index: usize = switch (rule.*) {
+            .range => 0,
+            .easter => 1,
+            .weekday => 2,
+        };
+        if (self.segmented(x, y, w, row_h, &kinds, kind_index)) |k| {
+            rule.* = switch (k) {
+                0 => .{ .range = .{ .from = .{ .month = 1, .day = 1 }, .to = .{ .month = 1, .day = 7 } } },
+                1 => .{ .easter = .{ .before = 7, .after = 0 } },
+                else => .{ .weekday = .{ .month = 11, .weekday = .thursday, .nth = 4, .days = 1 } },
+            };
+            ed.dirty = true;
+        }
+        y += row_h + gap;
+
+        const fx = x + label_w + gap;
+        const fx2 = fx + field_w + gap;
+        switch (rule.*) {
+            .range => |*r| {
+                for ([_]*calendar.MonthDay{ &r.from, &r.to }, [_][:0]const u8{ "From", "To" }) |md, label| {
+                    self.typo.drawCentered(label, x, y, row_h, text_status, theme.text);
+                    const dm = self.stepper(.{ .x = fx, .y = y, .width = field_w, .height = row_h }, month_names[md.month - 1]);
+                    const dd = self.stepper(.{ .x = fx2, .y = y, .width = field_w, .height = row_h }, printZ(&buf, "{d}", .{md.day}));
+                    if (dm != 0 or dd != 0) {
+                        md.month = @intCast(@mod(@as(i32, md.month) - 1 + dm, 12) + 1);
+                        const days: i32 = calendar.daysInMonth(2024, md.month);
+                        md.day = @intCast(@mod(std.math.clamp(@as(i32, md.day), 1, days) - 1 + dd, days) + 1);
+                        ed.dirty = true;
+                    }
+                    y += row_h + gap;
+                }
+            },
+            .easter => |*e| {
+                for ([_]*u16{ &e.before, &e.after }, [_][:0]const u8{ "Days before", "Days after" }) |value, label| {
+                    self.typo.drawCentered(label, x, y, row_h, text_status, theme.text);
+                    const d = self.stepper(.{ .x = fx, .y = y, .width = field_w, .height = row_h }, printZ(&buf, "{d}", .{value.*}));
+                    if (d != 0) {
+                        value.* = @intCast(std.math.clamp(@as(i32, value.*) + d, 0, 366));
+                        ed.dirty = true;
+                    }
+                    y += row_h + gap;
+                }
+            },
+            .weekday => |*wd| {
+                self.typo.drawCentered("Which", x, y, row_h, text_status, theme.text);
+                const nth_label: [:0]const u8 = if (wd.nth < 0) "Last" else nth_names[@intCast(wd.nth - 1)];
+                const dn = self.stepper(.{ .x = fx, .y = y, .width = field_w, .height = row_h }, nth_label);
+                const dw = self.stepper(.{ .x = fx2, .y = y, .width = field_w, .height = row_h }, weekday_names[@intFromEnum(wd.weekday)]);
+                if (dn != 0) {
+                    // 1st..5th, then Last, as a cycle of six.
+                    const index: i32 = if (wd.nth < 0) 5 else wd.nth - 1;
+                    const next = @mod(index + dn, 6);
+                    wd.nth = if (next == 5) -1 else @intCast(next + 1);
+                    ed.dirty = true;
+                }
+                if (dw != 0) {
+                    wd.weekday = @enumFromInt(@as(u3, @intCast(@mod(@as(i32, @intFromEnum(wd.weekday)) + dw, 7))));
+                    ed.dirty = true;
+                }
+                y += row_h + gap;
+                self.typo.drawCentered("Month", x, y, row_h, text_status, theme.text);
+                const dm = self.stepper(.{ .x = fx, .y = y, .width = field_w, .height = row_h }, month_names[wd.month - 1]);
+                if (dm != 0) {
+                    wd.month = @intCast(@mod(@as(i32, wd.month) - 1 + dm, 12) + 1);
+                    ed.dirty = true;
+                }
+                y += row_h + gap;
+                self.typo.drawCentered("For", x, y, row_h, text_status, theme.text);
+                const dd = self.stepper(.{ .x = fx, .y = y, .width = field_w, .height = row_h }, printZ(&buf2, "{d} day{s}", .{ wd.days, if (wd.days == 1) "" else "s" }));
+                if (dd != 0) {
+                    wd.days = @intCast(std.math.clamp(@as(i32, wd.days) + dd, 1, 366));
+                    ed.dirty = true;
+                }
+                y += row_h + gap;
+            },
+        }
+        return y;
+    }
+
     const SwatchResult = struct { clicked: ?usize = null, hovered: ?usize = null };
 
+    /// The Settings swatches: the main built-in palettes, then Seasonal.
+    const swatch_count = palette_mod.picker_builtins.len + 1;
+
+    fn swatchKey(index: usize) []const u8 {
+        if (index < palette_mod.picker_builtins.len) return @tagName(palette_mod.picker_builtins[index]);
+        return palette_mod.seasonal_key;
+    }
+
     /// A row of buttons, one per palette choice, each showing the palette's
-    /// colors as stripes. Seasonal shows today's palette.
-    fn paletteSwatches(self: *App, x: f32, y: f32, w: f32, h: f32, selected: usize) SwatchResult {
-        const choices = &palette_mod.all;
+    /// colors (as edited) as stripes. Seasonal shows today's palette. A
+    /// palette picked in the editor matches none of them.
+    fn paletteSwatches(self: *App, x: f32, y: f32, w: f32, h: f32, selected_key: []const u8) SwatchResult {
         const gap = self.s(6);
-        const count: f32 = @floatFromInt(choices.len);
+        const count: f32 = @floatFromInt(swatch_count);
         const seg_w = (w - gap * (count - 1)) / count;
         const inset = self.s(5);
         var result: SwatchResult = .{};
 
-        for (choices, 0..) |choice, i| {
+        for (0..swatch_count) |i| {
+            const key = swatchKey(i);
             const r = rl.Rectangle{ .x = x + @as(f32, @floatFromInt(i)) * (seg_w + gap), .y = y, .width = seg_w, .height = h };
-            const is_selected = i == selected;
+            const is_selected = std.mem.eql(u8, key, selected_key);
             const hovered = hovering(r);
             rl.drawRectangleRounded(r, 0.25, 6, if (is_selected) theme.accent else if (hovered) theme.panel_alt else theme.bar);
             if (!is_selected) rl.drawRectangleLines(r, 1, if (hovered) theme.accent else theme.border);
 
-            const colors = choice.palette(self.today).colors;
+            const colors = self.palettes.resolve(key, self.today).colors();
             const stripe_w = (r.width - inset * 2) / @as(f32, @floatFromInt(colors.len));
             for (colors, 0..) |c, j| {
                 const stripe = rl.Rectangle{
@@ -2154,6 +2975,7 @@ pub const App = struct {
         return result;
     }
 
+    /// A row of equal-width toggle buttons. Returns the index clicked, if any.
     fn segmented(self: *App, x: f32, y: f32, w: f32, h: f32, labels: []const [:0]const u8, selected: usize) ?usize {
         const gap = self.s(6);
         const count: f32 = @floatFromInt(labels.len);

@@ -34,6 +34,7 @@ The raylib copy in `vendor/raylib` uses the zlib license. Its terms are in `vend
 | `src/system_theme.zig` | Reads Windows' light or dark app mode and sets the title bar to match |
 | `src/palette.zig` | The tile palettes, which one **Seasonal** picks, and the WCAG contrast math that checks them |
 | `src/calendar.zig` | Date math, the Easter date, and the date rules for seasonal palettes |
+| `src/palette_store.zig` | Reads and writes `palettes.json`, which holds your own palettes and changed built-in ones |
 | `src/history.zig` | When each drive was last scanned, and how that date is shown |
 | `src/typography.zig` | Loads fonts, scales text, and cuts long names short |
 | `src/layout.zig` | The math that sizes the drive buttons to fit the window |

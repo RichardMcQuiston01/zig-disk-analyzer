@@ -5,7 +5,35 @@
 //! no raylib or filesystem. Reading and writing the file is done by the UI.
 
 const std = @import("std");
-pub const PaletteChoice = @import("palette.zig").Choice;
+
+/// Which tile palette to use, as text: a built-in's id (`ocean`),
+/// `seasonal`, or `custom:` and a name. Kept inline, so `Settings` stays a
+/// plain value.
+pub const TileKey = struct {
+    pub const max_len = 64;
+
+    buf: [max_len]u8 = default_buf,
+    len: u8 = "default".len,
+
+    const default_buf: [max_len]u8 = blk: {
+        var b: [max_len]u8 = @splat(0);
+        @memcpy(b[0.."default".len], "default");
+        break :blk b;
+    };
+
+    /// Null if `text` is empty, too long, or spans lines.
+    pub fn init(text: []const u8) ?TileKey {
+        if (text.len == 0 or text.len > max_len) return null;
+        if (std.mem.indexOfAny(u8, text, "\r\n") != null) return null;
+        var key: TileKey = .{ .buf = @splat(0), .len = @intCast(text.len) };
+        @memcpy(key.buf[0..text.len], text);
+        return key;
+    }
+
+    pub fn slice(self: *const TileKey) []const u8 {
+        return self.buf[0..self.len];
+    }
+};
 
 pub const FontChoice = enum {
     arial,
@@ -118,7 +146,7 @@ pub const ThemeChoice = enum {
 
 pub const Settings = struct {
     theme: ThemeChoice = .dark,
-    tiles: PaletteChoice = .default,
+    tiles: TileKey = .{},
     font: FontChoice = .arial,
     size: SizeChoice = .normal,
     min_size: MinSizeChoice = .off,
@@ -145,7 +173,7 @@ pub fn parse(text: []const u8) Settings {
         if (std.mem.eql(u8, key, "theme")) {
             if (std.meta.stringToEnum(ThemeChoice, value)) |t| result.theme = t;
         } else if (std.mem.eql(u8, key, "tiles")) {
-            if (std.meta.stringToEnum(PaletteChoice, value)) |t| result.tiles = t;
+            if (TileKey.init(value)) |t| result.tiles = t;
         } else if (std.mem.eql(u8, key, "font")) {
             if (std.meta.stringToEnum(FontChoice, value)) |f| result.font = f;
         } else if (std.mem.eql(u8, key, "size")) {
@@ -164,7 +192,7 @@ pub fn format(buf: []u8, settings: Settings) ?[:0]u8 {
     const written = std.fmt.bufPrint(
         buf[0 .. buf.len - 1],
         "# DiskMosaic settings\ntheme={s}\ntiles={s}\nfont={s}\nsize={s}\nmin_size={s}\nbuttons={s}\n",
-        .{ @tagName(settings.theme), @tagName(settings.tiles), @tagName(settings.font), @tagName(settings.size), @tagName(settings.min_size), @tagName(settings.buttons) },
+        .{ @tagName(settings.theme), settings.tiles.slice(), @tagName(settings.font), @tagName(settings.size), @tagName(settings.min_size), @tagName(settings.buttons) },
     ) catch return null;
     buf[written.len] = 0;
     return buf[0..written.len :0];
@@ -172,7 +200,7 @@ pub fn format(buf: []u8, settings: Settings) ?[:0]u8 {
 
 test "parse round-trips format" {
     var buf: [192]u8 = undefined;
-    const original = Settings{ .theme = .system, .tiles = .high_contrast, .font = .courier, .size = .larger, .min_size = .mb100, .buttons = .both };
+    const original = Settings{ .theme = .system, .tiles = TileKey.init("custom:My palette").?, .font = .courier, .size = .larger, .min_size = .mb100, .buttons = .both };
     const text = format(&buf, original).?;
     const parsed = parse(text);
     try std.testing.expectEqual(original, parsed);
@@ -192,8 +220,8 @@ test "parse tolerates junk and keeps defaults" {
     try std.testing.expectEqual(ThemeChoice.dark, parse("font=times\n").theme);
     try std.testing.expectEqual(ThemeChoice.light, parse("theme=light\n").theme);
     // A file written before tile palettes existed keeps today's colors.
-    try std.testing.expectEqual(PaletteChoice.default, parse("font=times\n").tiles);
-    try std.testing.expectEqual(PaletteChoice.colorblind, parse("tiles=colorblind\n").tiles);
+    try std.testing.expectEqualStrings("default", parse("font=times\n").tiles.slice());
+    try std.testing.expectEqualStrings("colorblind", parse("tiles=colorblind\n").tiles.slice());
     try std.testing.expectEqual(Settings{}, parse(""));
 }
 
