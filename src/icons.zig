@@ -218,12 +218,12 @@ const disk_cleanup_shapes = [_]Shape{
     line(0.82, 0.30, 0.82, 0.50),
 };
 
-// A radar screen with its sweep and a blip: scan this drive.
+// A play button: start scanning this drive.
 const scan_shapes = [_]Shape{
     arc(0.5, 0.5, 0.42, 0, 360),
-    arc(0.5, 0.5, 0.20, 0, 360),
-    line(0.5, 0.5, 0.80, 0.20),
-    dot(0.30, 0.66, 0.07),
+    line(0.40, 0.29, 0.40, 0.71),
+    line(0.40, 0.71, 0.72, 0.50),
+    line(0.72, 0.50, 0.40, 0.29),
 };
 
 fn inUnitSquare(x: f32, y: f32) bool {
