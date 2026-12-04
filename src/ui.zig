@@ -125,6 +125,44 @@ fn rgbOf(c: rl.Color) system_theme.Rgb {
 /// Windows' app mode). Drawing is single-threaded, so a global is safe.
 var theme: *const Theme = &dark_theme;
 
+/// The app's colors under a Windows contrast theme, rebuilt from Windows'
+/// colors whenever they are read.
+var contrast_theme: Theme = dark_theme;
+
+/// App colors from a Windows contrast theme. Every role maps to a system
+/// color, so text, borders and highlights keep the contrast the user chose.
+fn themeFromContrast(c: system_theme.ContrastColors) Theme {
+    const bg = fromSys(c.window);
+    const text = fromSys(c.window_text);
+    return .{
+        .bg = bg,
+        .panel = bg,
+        .panel_alt = bg,
+        .bar = fromSys(c.button_face),
+        .text = text,
+        // Secondary text stays at full contrast.
+        .text_dim = text,
+        .accent = fromSys(c.highlight),
+        .on_accent = fromSys(c.highlight_text),
+        // Borders in the text color, so every box and button is outlined.
+        .border = text,
+        .file = text,
+        .tooltip = bg,
+        .overlay = rl.Color{ .r = 0, .g = 0, .b = 0, .a = 150 },
+        .danger = fromSys(c.highlight),
+        .danger_hover = fromSys(c.hot_light),
+        .on_danger = fromSys(c.highlight_text),
+        .error_text = text,
+        .success_text = text,
+        .warning_text = text,
+        .tile_file = fromSys(c.gray_text),
+    };
+}
+
+fn fromSys(c: system_theme.Rgb) rl.Color {
+    return rl.rgb(c.r, c.g, c.b);
+}
+
 /// Directory tile colors. A tile's color comes from a hash of its name, so it
 /// keeps its color while sizes (and therefore sort order) change mid-scan.
 // Base sizes (at "Normal"); scaled at use sites.
@@ -373,9 +411,11 @@ pub const App = struct {
     utc_offset: i64,
     /// Windows' app mode as last read, for the System theme.
     system_light: bool = false,
+    /// Windows' contrast theme colors as last read, or null when no
+    /// contrast theme is on. Used by the System theme.
+    system_contrast: ?system_theme.ContrastColors = null,
     /// When to read Windows' app mode again.
     next_system_check: f64 = 0,
-    /// Whether the title bar was last set dark, or null before the first set.
     /// The theme the title bar was last colored for.
     title_bar_theme: ?*const Theme = null,
     typo: Typography,
@@ -833,17 +873,23 @@ pub const App = struct {
             self.today = calendar.localDate(Io.Timestamp.now(self.io, .real).toSeconds(), self.utc_offset);
             self.next_date_check = clock + date_check_seconds;
         }
+        if (self.settings.theme == .system and clock >= self.next_system_check) {
+            self.system_light = system_theme.appsUseLightTheme() orelse false;
+            self.system_contrast = system_theme.contrastColors();
+            self.next_system_check = clock + system_check_seconds;
+        }
+        if (self.windowsContrast()) |colors| {
+            // A Windows contrast theme: draw with its colors, as Windows
+            // asks apps to. Windows draws the title bar itself.
+            contrast_theme = themeFromContrast(colors);
+            theme = &contrast_theme;
+            self.title_bar_theme = theme;
+            return;
+        }
         const light = switch (self.settings.theme) {
             .dark => false,
             .light => true,
-            .system => blk: {
-                const now = rl.time();
-                if (now >= self.next_system_check) {
-                    self.system_light = system_theme.appsUseLightTheme() orelse false;
-                    self.next_system_check = now + system_check_seconds;
-                }
-                break :blk self.system_light;
-            },
+            .system => self.system_light,
         };
         theme = if (light) &light_theme else &dark_theme;
         if (self.title_bar_theme != theme) {
@@ -851,6 +897,18 @@ pub const App = struct {
             system_theme.setTitleBar(rl.windowHandle(), !light, rgbOf(theme.panel), rgbOf(theme.text));
             self.title_bar_theme = theme;
         }
+    }
+
+    /// Windows' contrast theme colors while the System theme follows one.
+    fn windowsContrast(self: *const App) ?system_theme.ContrastColors {
+        return if (self.settings.theme == .system) self.system_contrast else null;
+    }
+
+    /// The palette the treemap draws with: the Tile colors choice, or High
+    /// contrast while a Windows contrast theme is followed.
+    fn tilePalette(self: *const App) *const palette_mod.Palette {
+        if (self.windowsContrast() != null) return &self.palettes.items[self.palettes.indexOfBuiltin(.high_contrast)];
+        return self.palettes.resolve(self.settings.tiles.slice(), self.today);
     }
 
     fn applySettings(self: *App, new: Settings) void {
@@ -1330,7 +1388,7 @@ pub const App = struct {
         const size_h = self.typo.pxF(text_small);
         const min_label_h = label_pad + name_h + self.s(3) + size_h + self.s(4);
         const min_label_w = self.s(60);
-        const tiles = self.palettes.resolve(self.settings.tiles.slice(), self.today);
+        const tiles = self.tilePalette();
         // High contrast widens the gap between tiles, so neighbors never blend.
         const border: f32 = if (tiles.high_contrast) 2 else 1;
 
@@ -2244,7 +2302,8 @@ pub const App = struct {
         y += self.typo.pxF(text_heading) + section_gap;
 
         // Colors.
-        self.typo.draw("Theme", x, y, text_status, theme.text_dim);
+        const theme_label = if (self.windowsContrast() != null) "Theme: following Windows' contrast theme" else "Theme";
+        self.typo.draw(theme_label, x, y, text_status, theme.text_dim);
         y += self.typo.pxF(text_status) + label_gap;
         const theme_labels = [_][:0]const u8{ ThemeChoice.dark.label(), ThemeChoice.light.label(), ThemeChoice.system.label() };
         if (self.segmented(x, y, content_w, seg_h, &theme_labels, @intFromEnum(self.settings.theme))) |index| {
@@ -2264,7 +2323,10 @@ pub const App = struct {
         var heading_buf: [96]u8 = undefined;
         var name_buf: [64]u8 = undefined;
         var fit_buf: [128]u8 = undefined;
-        const heading_text = std.fmt.bufPrint(&heading_buf, "Tile colors: {s}", .{self.palettes.displayName(&name_buf, shown, self.today)}) catch "Tile colors";
+        const heading_text = if (self.windowsContrast() != null and swatches.hovered == null)
+            "Tile colors: High contrast, for Windows' contrast theme"
+        else
+            std.fmt.bufPrint(&heading_buf, "Tile colors: {s}", .{self.palettes.displayName(&name_buf, shown, self.today)}) catch "Tile colors";
         const heading = self.typo.fit(&fit_buf, heading_text, content_w - edit_w - self.s(16), text_status);
         self.typo.draw(heading, x, y, text_status, theme.text_dim);
         if (swatches.clicked) |index| {

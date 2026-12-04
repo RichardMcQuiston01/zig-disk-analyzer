@@ -25,6 +25,14 @@ Under **Theme**, pick the app's colors.
 | `Light` | Dark text on light backgrounds. |
 | `System` | Follows Windows: Settings > Personalization > Colors > **Choose your default app mode**. If you change that while the app is open, the app follows within about two seconds. On Linux and macOS, and on Windows versions without that setting, System means Dark. |
 
+When a Windows contrast theme is on (Settings > Accessibility > **Contrast themes**), **System** follows it instead:
+
+- The app draws with the contrast theme's own colors for backgrounds, text, borders and highlights, as Windows asks apps to.
+- Tiles use the **High contrast** palette, whatever **Tile colors** is set to. The Settings panel says so above the Theme and Tile colors rows.
+- Windows draws the title bar itself.
+
+Turning the contrast theme on or off while the app is open takes effect within about two seconds. **Dark** and **Light** ignore contrast themes.
+
 On Windows 11, the title bar takes the color of the app's top bar, so the two blend together. On Windows 10 (version 20H1 or later), it turns dark or light to match, but Windows picks the exact color, and may use your accent color.
 
 [Back to Top](#configuration)
