@@ -30,10 +30,13 @@ The raylib copy in `vendor/raylib` uses the zlib license. Its terms are in `vend
 | `src/treemap.zig` | The math that lays out the treemap tiles |
 | `src/drives.zig` | Finds the drives you can scan |
 | `src/format.zig` | Turns byte counts into labels like `1.4 GB` |
-| `src/settings.zig` | The font and size choices and the settings file format |
+| `src/settings.zig` | The Settings choices and the settings file format |
+| `src/history.zig` | When each drive was last scanned, and how that date is shown |
 | `src/typography.zig` | Loads fonts, scales text, and cuts long names short |
 | `src/layout.zig` | The math that sizes the drive buttons to fit the window |
 | `src/export.zig` | Builds the JSON summary that **Export** saves |
+| `src/advice.zig` | The rules behind **Analyze**'s cleanup suggestions |
+| `src/icons.zig` | The button icons, drawn as lines and circles |
 | `src/shell.zig` | Opens folders, shows files, and moves items to the Recycle Bin |
 | `src/raylib.zig` | The app's own small link to raylib's C functions |
 | `vendor/raylib/` | raylib 5.5 for Windows, ready to link |

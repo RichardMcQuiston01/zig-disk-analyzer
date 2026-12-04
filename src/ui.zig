@@ -19,6 +19,7 @@ const format = @import("format.zig");
 const settings_mod = @import("settings.zig");
 const typography = @import("typography.zig");
 const shell = @import("shell.zig");
+const history_mod = @import("history.zig");
 const exporter = @import("export.zig");
 const layout = @import("layout.zig");
 const icons = @import("icons.zig");
@@ -182,6 +183,13 @@ pub const App = struct {
     roots: []drives.Root,
 
     settings: Settings,
+    /// When each drive was last scanned, saved with the settings.
+    history: history_mod.History,
+    /// The drive the running scan will mark as scanned once it finishes,
+    /// or null for a scan that shouldn't count. Points into `roots_arena`.
+    pending_history_key: ?[]const u8 = null,
+    /// The local time zone's offset from UTC, for showing scan times.
+    utc_offset: i64,
     typo: Typography,
     settings_open: bool = false,
     /// The icon button under the mouse this frame, if its name should pop up.
@@ -225,14 +233,16 @@ pub const App = struct {
         var roots_arena = std.heap.ArenaAllocator.init(gpa);
         errdefer roots_arena.deinit();
         const roots = try drives.enumerate(roots_arena.allocator(), io);
-        const loaded = loadSettings();
+        const loaded = loadConfig();
         return .{
             .gpa = gpa,
             .io = io,
             .roots_arena = roots_arena,
             .roots = roots,
-            .settings = loaded,
-            .typo = Typography.init(loaded),
+            .settings = loaded.settings,
+            .history = loaded.history,
+            .utc_offset = history_mod.localUtcOffset(),
+            .typo = Typography.init(loaded.settings),
         };
     }
 
@@ -288,10 +298,43 @@ pub const App = struct {
 
         const new_scan = try scanner.Scan.start(self.gpa, safe_path);
         self.scan = new_scan;
+        self.pending_history_key = self.rootKey(safe_path);
         self.nav.clearRetainingCapacity();
         try self.nav.append(self.gpa, new_scan.root);
         self.list_scroll = 0;
         self.mode = .browsing;
+    }
+
+    /// The history key of the drive at `path`, or null if `path` isn't one
+    /// of the drives on the picker.
+    fn rootKey(self: *const App, path: []const u8) ?[]const u8 {
+        for (self.roots) |root_entry| {
+            if (std.ascii.eqlIgnoreCase(root_entry.path, path)) return root_entry.key;
+        }
+        return null;
+    }
+
+    /// Once a whole-drive scan finishes, remember when. A cancelled or
+    /// failed scan doesn't count, and neither does a later Rescan Folder.
+    fn recordFinishedScan(self: *App) void {
+        const key = self.pending_history_key orelse return;
+        const active = self.scan orelse {
+            self.pending_history_key = null;
+            return;
+        };
+        switch (active.phase()) {
+            .idle, .scanning => return,
+            .cancelled, .failed => {},
+            .done => {
+                self.history.set(key, Io.Timestamp.now(self.io, .real).toSeconds());
+                self.saveConfig();
+            },
+        }
+        self.pending_history_key = null;
+    }
+
+    fn saveConfig(self: *const App) void {
+        saveConfigFile(self.settings, &self.history);
     }
 
     /// Scan the open folder again, keeping the rest of the tree. Much faster
@@ -428,6 +471,7 @@ pub const App = struct {
         rl.clearBackground(col_bg);
 
         self.pollDeleteJob();
+        self.recordFinishedScan();
 
         // An overlay that opens during this frame must not also react to the
         // click that opened it (e.g. read it as "clicked outside, close").
@@ -533,7 +577,7 @@ pub const App = struct {
             self.list_scroll = 0;
         }
         self.settings = new;
-        saveSettings(new);
+        self.saveConfig();
     }
 
     // --- picker --------------------------------------------------------------
@@ -590,10 +634,38 @@ pub const App = struct {
         const pad_x = self.s(18) * scale;
         const pad_y = self.s(10) * scale;
 
+        // "Scan" on the right, as an icon, text, or both, like the toolbar.
+        const choice = self.settings.buttons;
+        const cue_color = if (hovered) col_accent else col_text_dim;
+        const icon_size = @round(28 * scale * self.typo.factor());
+        const cue_text = "Scan";
+        const cue_gap = self.s(8) * scale;
+        var cue_w: f32 = 0;
+        if (choice.showsIcon()) cue_w += icon_size;
+        if (choice.showsText()) cue_w += self.typo.measure(cue_text, hint_size);
+        if (choice == .both) cue_w += cue_gap;
+        var cue_x = r.x + r.width - pad_x - cue_w;
+        if (choice.showsIcon()) {
+            self.drawIcon(.scan, cue_x, @round(r.y + (r.height - icon_size) / 2), icon_size, cue_color);
+            cue_x += icon_size + cue_gap;
+        }
+        if (choice.showsText()) self.typo.drawCentered(cue_text, cue_x, r.y, r.height, hint_size, cue_color);
+
+        const text_w = r.width - pad_x * 3 - cue_w;
         var buf: [256]u8 = undefined;
-        const label = self.typo.fit(&buf, root_entry.label, r.width - pad_x * 2, label_size);
+        const label = self.typo.fit(&buf, root_entry.label, text_w, label_size);
         self.typo.draw(label, r.x + pad_x, r.y + pad_y, label_size, col_text);
-        self.typo.draw("Scan >", r.x + pad_x, r.y + r.height - pad_y - self.typo.pxF(hint_size), hint_size, col_text_dim);
+
+        var when_buf: [40]u8 = undefined;
+        const when: []const u8 = if (self.history.get(root_entry.key)) |time|
+            history_mod.describe(&when_buf, time, Io.Timestamp.now(self.io, .real).toSeconds(), self.utc_offset)
+        else
+            "Never";
+        var line_buf: [64]u8 = undefined;
+        const line = std.fmt.bufPrint(&line_buf, "Last scanned: {s}", .{when}) catch "";
+        var fit_buf: [96]u8 = undefined;
+        const fitted = self.typo.fit(&fit_buf, line, text_w, hint_size);
+        self.typo.draw(fitted, r.x + pad_x, r.y + r.height - pad_y - self.typo.pxF(hint_size), hint_size, col_text_dim);
         return hovered and clicked();
     }
 
@@ -1941,7 +2013,12 @@ fn settingsPathNamed(buf: []u8, name: []const u8) ?[:0]const u8 {
     return buf[0..written.len :0];
 }
 
-fn loadSettings() Settings {
+const Config = struct {
+    settings: Settings = .{},
+    history: history_mod.History = .{},
+};
+
+fn loadConfig() Config {
     var path_buf: [1024]u8 = undefined;
     var path = settingsPath(&path_buf) orelse return .{};
     if (!rl.fileExists(path.ptr)) {
@@ -1952,15 +2029,20 @@ fn loadSettings() Settings {
     }
     const text = rl.loadFileText(path.ptr) orelse return .{};
     defer rl.unloadFileText(text);
-    return settings_mod.parse(std.mem.span(text));
+    const span = std.mem.span(text);
+    return .{ .settings = settings_mod.parse(span), .history = history_mod.parse(span) };
 }
 
-fn saveSettings(value: Settings) void {
+/// Write the settings, then the scan history, to the settings file.
+fn saveConfigFile(value: Settings, history: *const history_mod.History) void {
     var path_buf: [1024]u8 = undefined;
     const path = settingsPath(&path_buf) orelse return;
-    var text_buf: [256]u8 = undefined;
-    const text = settings_mod.format(&text_buf, value) orelse return;
-    _ = rl.saveFileText(path.ptr, text);
+    // Room for every history line at its longest.
+    var text_buf: [256 + history_mod.max_entries * (history_mod.key_prefix.len + history_mod.max_key_len + 24)]u8 = undefined;
+    const settings_text = settings_mod.format(text_buf[0 .. text_buf.len - 1], value) orelse return;
+    const used = settings_text.len + (history_mod.format(text_buf[settings_text.len .. text_buf.len - 1], history) orelse return);
+    text_buf[used] = 0;
+    _ = rl.saveFileText(path.ptr, text_buf[0..used :0]);
 }
 
 // --- small helpers -----------------------------------------------------------

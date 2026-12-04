@@ -2,15 +2,13 @@
 
 [Back to README](./README.md)
 
-| [Status](#status) | [Suggested Order](#suggested-order) | [Drive Picker](#drive-picker) | [Themes](#themes) | [Tile Colors](#tile-colors) | [Palette Editor](#palette-editor) | [Sharing Palettes](#sharing-palettes) | [Visualization Method](#visualization-method) | [Deleting](#deleting) |
+| [Status](#status) | [Suggested Order](#suggested-order) | [Themes](#themes) | [Tile Colors](#tile-colors) | [Palette Editor](#palette-editor) | [Sharing Palettes](#sharing-palettes) | [Visualization Method](#visualization-method) | [Deleting](#deleting) |
 
 Planned features, with notes on how each could be built.
 Finished features are described in [Features](./FEATURES.md) and [Configuration](./CONFIGURATION.md), not here.
 
 ## Status
 
-- [ ] Drive picker: **Scan** icon on each drive card
-- [ ] Drive picker: **Last scanned** date under each drive
 - [ ] Setting: **Theme**: Dark, Light, or System
 - [ ] Setting: **Tile colors**: choose a color palette for the treemap, including **Colorblind-safe** and **High contrast** (WCAG)
 - [ ] Seasonal and holiday palettes, plus a **Seasonal** choice that follows the calendar
@@ -24,30 +22,9 @@ Finished features are described in [Features](./FEATURES.md) and [Configuration]
 
 ## Suggested Order
 
-1. **Drive picker items.** Small and independent.
-2. **Themes.** Today every UI color is a fixed constant. Moving them into a theme that can be swapped at run time is the main work, and the tile palettes build on it.
-3. **Tile palettes**, then the **seasonal palettes**. Build them on the same data the editor will use (below), so the built-in palettes are just palettes the app ships with.
-4. **Palette editor**, then **import and export**.
-
-[Back to Top](#roadmap)
-
-## Drive Picker
-
-### Scan icon
-
-Add a **Scan** icon on the right side of each drive card, so it is clear that clicking the card starts a scan.
-
-- The whole card stays clickable; the icon is a cue, not the only target.
-- Use a new vector icon in `src/icons.zig`, drawn like the others. It should look different from **Rescan** (two arrows) and **Analyze** (magnifying glass). A "play" triangle or a radar sweep would both work.
-
-### Last scanned
-
-Show **Last scanned: Dec 4, 2026** under each drive letter, or **Last scanned: Never**.
-
-- Save the time when a full drive scan finishes. A cancelled scan or a **Rescan Folder** doesn't count.
-- Store it in `diskmosaic.ini`, one line per drive.
-- Key it by the volume's ID (`GetVolumeNameForVolumeMountPointW`, which returns `\\?\Volume{GUID}\`) rather than by letter. A USB drive can get a different letter each time it is plugged in, and a different drive can take the letter it had.
-- For recent scans, a friendlier form such as **Today, 3:05 PM** or **Yesterday** could replace the date.
+1. **Themes.** Today every UI color is a fixed constant. Moving them into a theme that can be swapped at run time is the main work, and the tile palettes build on it.
+2. **Tile palettes**, then the **seasonal palettes**. Build them on the same data the editor will use (below), so the built-in palettes are just palettes the app ships with.
+3. **Palette editor**, then **import and export**.
 
 [Back to Top](#roadmap)
 
