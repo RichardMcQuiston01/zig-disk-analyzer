@@ -11,6 +11,7 @@
 | [Zig](https://ziglang.org/) | 0.16.0 or 0.17.0 | The language and the build system |
 | [raylib](https://www.raylib.com/) | 5.5 | The window, drawing, fonts, and input |
 | Windows shell functions | Built into Windows | Opening File Explorer and using the Recycle Bin |
+| Foundation (macOS) | Built into macOS | Moving items to the Trash, loaded when needed |
 
 The raylib copy in `vendor/raylib` uses the zlib license. Its terms are in `vendor/raylib/LICENSE`.
 
@@ -44,6 +45,7 @@ The raylib copy in `vendor/raylib` uses the zlib license. Its terms are in `vend
 | `src/advice.zig` | The rules behind **Analyze**'s cleanup suggestions |
 | `src/icons.zig` | The button icons, drawn as lines and circles |
 | `src/shell.zig` | Opens folders, shows files, and moves items to the Recycle Bin |
+| `src/trash.zig` | Moves items to the Trash on Linux (the freedesktop.org layout) and macOS |
 | `src/raylib.zig` | The app's own small link to raylib's C functions |
 | `vendor/raylib/` | raylib 5.5 for Windows, ready to link |
 
