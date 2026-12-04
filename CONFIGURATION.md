@@ -2,7 +2,7 @@
 
 [Back to README](./README.md)
 
-| [Settings Window](#settings-window) | [Theme](#theme) | [Tile Colors](#tile-colors) | [Font](#font) | [Text Size](#text-size) | [Small Files](#small-files) | [Button Type](#button-type) | [Settings File](#settings-file) |
+| [Settings Window](#settings-window) | [Theme](#theme) | [Tile Colors](#tile-colors) | [Palette Editor](#palette-editor) | [Font](#font) | [Text Size](#text-size) | [Small Files](#small-files) | [Button Type](#button-type) | [Settings File](#settings-file) |
 
 ## Settings Window
 
@@ -71,6 +71,64 @@ A holiday wins over the season it falls in. The seasons are for the northern hem
 - File tiles have diagonal lines, so files and folders differ by more than color (1.4.1).
 
 Unit tests check these ratios for every built-in palette, so a later color change can't quietly break them.
+
+[Back to Top](#configuration)
+
+## Palette Editor
+
+Click **Edit palettes...** next to the **Tile colors** heading in Settings to change a palette or make your own.
+
+- **The list** on the left has every palette: the built-in ones, then yours. **New** starts a palette from the Default colors; **Duplicate** copies the selected one. Built-in palettes have **Reset** instead of **Delete**, and show **(changed)** once edited.
+- **Name**: click the box to rename your own palettes. Built-in names can't be changed. Two palettes can't share a name (case is ignored).
+- **Colors**: 2 to 16. Click a swatch, then pick its color with the shade square and hue bar, or type a hex code like `#FF8A65`. **Add**, **Remove**, **< Move** and **Move >** change the list. Below the hex box are the color's contrast ratios against the dark and light backgrounds, with a warning under 3:1. It's only a warning, so a low-contrast palette can still be saved.
+- **Seasonal dates**: when **Seasonal** is picked, it uses this palette on these days. Each rule is one of:
+  - **Dates**: a range like Dec 1 to Dec 25. It may wrap past the new year, like Dec 26 to Mar 19.
+  - **Easter**: some days before to some days after Easter Sunday, which moves every year.
+  - **Weekday**: the nth (or last) weekday of a month, for some days, like the 4th Thursday of November for 1 day.
+- **Priority**: when more than one palette's dates match a day, the highest priority wins. The built-in holidays are 20 and the seasons are 10. On a tie, the palette higher in the list wins.
+- **Use this palette** makes the selected palette the **Tile colors** choice, which is the only way to pick a palette outside the Settings row, such as one of your own or a single seasonal palette.
+
+Changes are saved when you click **Done**.
+
+### Palettes File
+
+Your palettes are saved in `palettes.json`, next to `diskmosaic.ini`. Only what differs from the app is saved: your own palettes, and built-in palettes you changed. That way a later version of the app can improve a built-in palette you haven't touched, and **Reset** always brings back the original.
+
+```json
+{
+  "format": "diskmosaic-palettes",
+  "version": 1,
+  "palettes": [
+    {
+      "name": "Thanksgiving",
+      "priority": 20,
+      "colors": ["#BF5B17", "#E6A23C", "#8C4A1E", "#D9C27E"],
+      "dates": [
+        { "kind": "weekday", "month": 11, "weekday": "thursday", "nth": 4, "days": 1 }
+      ]
+    },
+    {
+      "name": "Christmas",
+      "builtin": "christmas",
+      "priority": 20,
+      "colors": ["#C62828", "#2E7D32", "#F9A825", "#FAFAFA", "#8D6E63"],
+      "dates": [
+        { "kind": "range", "from": "12-01", "to": "12-26" }
+      ]
+    }
+  ]
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `name` | Up to 40 characters |
+| `builtin` | Present on a changed built-in palette; its tag, like `christmas` |
+| `priority` | 0 to 255 |
+| `colors` | 2 to 16 colors, each `#RRGGBB` |
+| `dates` | Up to 8 rules. `range` has `from` and `to` as `MM-DD`. `easter` has `before` and `after` in days. `weekday` has `month` (1 to 12), `weekday` (`sunday` to `saturday`), `nth` (1 to 5, or -1 for the last), and `days`. |
+
+You can edit the file by hand while the app is closed. If the app can't read it, it says why, uses the built-in palettes, and keeps a copy of the file as `palettes.damaged.json` so the next save doesn't lose your work.
 
 [Back to Top](#configuration)
 
@@ -161,7 +219,7 @@ last_scan.\\?\Volume{0e5f6c3a-1b2c-4d5e-8f90-123456789abc}\=1796396700
 | Key | Allowed values |
 |---|---|
 | `theme` | `dark`, `light`, `system` |
-| `tiles` | `default`, `colorblind`, `high_contrast`, `pastel`, `ocean`, `forest`, `sunset`, `seasonal` |
+| `tiles` | `default`, `colorblind`, `high_contrast`, `pastel`, `ocean`, `forest`, `sunset`, `seasonal`, a single seasonal palette like `christmas`, or `custom:` and the name of one of your palettes, like `custom:Thanksgiving` |
 | `font` | `arial`, `times`, `courier` |
 | `size` | `smaller`, `normal`, `larger` |
 | `min_size` | `off`, `mb1`, `mb10`, `mb100`, `gb1` |

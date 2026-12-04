@@ -69,6 +69,13 @@ pub const mouse_button_right: c_int = 1;
 pub const key_null: c_int = 0;
 pub const key_escape: c_int = 256;
 pub const key_f5: c_int = 294;
+pub const key_v: c_int = 86;
+pub const key_enter: c_int = 257;
+pub const key_tab: c_int = 258;
+pub const key_backspace: c_int = 259;
+pub const key_kp_enter: c_int = 335;
+pub const key_left_control: c_int = 341;
+pub const key_right_control: c_int = 345;
 
 pub const texture_filter_point: c_int = 0;
 pub const texture_filter_bilinear: c_int = 1;
@@ -103,6 +110,8 @@ extern fn DrawRectangleLinesEx(rec: Rectangle, thick: f32, color: Color) void;
 extern fn DrawRectangleRounded(rec: Rectangle, roundness: f32, segments: c_int, color: Color) void;
 extern fn DrawLineEx(start: Vector2, end: Vector2, thick: f32, color: Color) void;
 extern fn DrawCircleV(center: Vector2, radius: f32, color: Color) void;
+extern fn DrawRectangleGradientV(x: c_int, y: c_int, w: c_int, h: c_int, top: Color, bottom: Color) void;
+extern fn DrawRectangleGradientH(x: c_int, y: c_int, w: c_int, h: c_int, left: Color, right: Color) void;
 extern fn DrawRing(center: Vector2, inner_radius: f32, outer_radius: f32, start_angle: f32, end_angle: f32, segments: c_int, color: Color) void;
 
 extern fn GetFontDefault() Font;
@@ -118,6 +127,10 @@ extern fn IsMouseButtonPressed(button: c_int) bool;
 extern fn IsMouseButtonDown(button: c_int) bool;
 extern fn GetMouseWheelMove() f32;
 extern fn IsKeyPressed(key: c_int) bool;
+extern fn IsKeyPressedRepeat(key: c_int) bool;
+extern fn IsKeyDown(key: c_int) bool;
+extern fn GetCharPressed() c_int;
+extern fn GetClipboardText() ?[*:0]const u8;
 extern fn CheckCollisionPointRec(point: Vector2, rec: Rectangle) bool;
 
 extern fn BeginScissorMode(x: c_int, y: c_int, w: c_int, h: c_int) void;
@@ -310,6 +323,29 @@ pub fn unloadFileText(text: [*:0]u8) void {
 }
 pub fn saveFileText(file_name: [*:0]const u8, text: [:0]u8) bool {
     return SaveFileText(file_name, text.ptr);
+}
+
+pub fn drawGradientV(x: i32, y: i32, w: i32, h: i32, top: Color, bottom: Color) void {
+    DrawRectangleGradientV(@intCast(x), @intCast(y), @intCast(w), @intCast(h), top, bottom);
+}
+pub fn drawGradientH(x: i32, y: i32, w: i32, h: i32, left: Color, right: Color) void {
+    DrawRectangleGradientH(@intCast(x), @intCast(y), @intCast(w), @intCast(h), left, right);
+}
+/// True on the first press and again while the key is held (auto-repeat).
+pub fn keyPressedOrRepeat(key: c_int) bool {
+    return IsKeyPressed(key) or IsKeyPressedRepeat(key);
+}
+pub fn keyDown(key: c_int) bool {
+    return IsKeyDown(key);
+}
+/// The next typed character (a Unicode code point), or 0 when none is left
+/// this frame.
+pub fn charPressed() u21 {
+    const c = GetCharPressed();
+    return if (c > 0 and c <= 0x10FFFF) @intCast(c) else 0;
+}
+pub fn clipboardText() ?[*:0]const u8 {
+    return GetClipboardText();
 }
 
 pub fn rgb(r: u8, g: u8, b: u8) Color {
