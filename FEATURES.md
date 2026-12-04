@@ -65,10 +65,10 @@ The menu shows the item's name at the top, then these choices:
 | **Open Folder** | Folders | Opens the folder in File Explorer. |
 | **Open Containing Folder** | Files | Opens the file's folder in File Explorer, with the file selected. |
 | **Copy Path** | Both | Copies the item's full path, such as `C:\Program Files\Windows Kits`, so you can paste it elsewhere. |
-| **Delete (to Recycle Bin)** | Both | Asks you to confirm, then moves the item to the Recycle Bin. |
+| **Delete (to Recycle Bin)** | Both | Asks you to confirm, then moves the item to the Recycle Bin. On Linux and macOS it reads **Delete (to Trash)** and moves the item to the Trash. |
 
 Delete works while a scan is still running. If the scan is inside the folder you delete, it stops there first, so Windows can move the folder. If you then cancel, or the folder can't be moved, that folder is scanned again once the scan finishes, so its size is right.
-On Linux and macOS, Delete is grayed out and reads **Delete (Windows only)**.
+On other systems, such as BSD, Delete is grayed out.
 
 To close the menu, press Esc or click anywhere else.
 
@@ -89,6 +89,14 @@ After you confirm:
 
 Space is only freed when you empty the Recycle Bin.
 The `$Recycle.Bin` folder in the views does not grow until you rescan.
+
+### On Linux and macOS
+
+The same steps move the item to the Trash instead, and the buttons say **Trash**.
+Nothing is ever deleted for good: if the item can't be moved to the Trash, it stays where it was and the message says why.
+
+- **Linux**: items go to the Trash your file manager uses. Items in your home folder's drive go to `~/.local/share/Trash`. Items on another drive go to a `.Trash-<your user id>` folder at the top of that drive. Either way, the file manager can put them back where they were.
+- **macOS**: items go to the Trash in Finder, the same as dragging them there, so **Put Back** works.
 
 If only part of a folder could be moved, the app says so and asks you to rescan.
 This can happen when files are in use or protected by Windows.

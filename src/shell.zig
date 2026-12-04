@@ -1,13 +1,14 @@
 //! Platform shell actions: open a folder, reveal a file in its folder, and
-//! move an item to the Recycle Bin.
+//! move an item to the Recycle Bin (the Trash on Linux and macOS).
 //!
 //! Windows uses the Win32 shell APIs directly (wide-char, so any file name
 //! works). Elsewhere, opening goes through raylib's `OpenURL` (xdg-open /
-//! open), and Recycle Bin support is reported as unavailable.
+//! open), and the Trash through `trash.zig`.
 
 const std = @import("std");
 const builtin = @import("builtin");
 const rl = @import("raylib.zig");
+const trash = @import("trash.zig");
 
 const is_windows = builtin.os.tag == .windows;
 
@@ -37,8 +38,11 @@ pub const RecycleOutcome = union(enum) {
 };
 
 pub fn recycleSupported() bool {
-    return is_windows;
+    return is_windows or trash.supported();
 }
+
+/// What the system calls the place deleted items go.
+pub const bin_name = if (is_windows) "Recycle Bin" else "Trash";
 
 /// Open `path` (a folder) in the system file manager.
 pub fn openFolder(gpa: std.mem.Allocator, path: []const u8) OpenError!void {
@@ -124,11 +128,19 @@ pub fn revealInFolder(gpa: std.mem.Allocator, path: []const u8) OpenError!void {
     return openWithRaylib(gpa, parent);
 }
 
-/// Move `path` (file or folder) to the Recycle Bin. Blocks until done, so call
-/// it from a worker thread. `owner` is the window that Windows' own prompts
-/// and progress dialog should belong to.
-pub fn moveToRecycleBin(gpa: std.mem.Allocator, path: []const u8, owner: ?*anyopaque) RecycleOutcome {
-    if (!is_windows) return .unsupported;
+/// Move `path` (file or folder) to the Recycle Bin, or the Trash on Linux
+/// and macOS. Blocks until done, so call it from a worker thread. `owner` is
+/// the window that Windows' own prompts and progress dialog should belong
+/// to. `local_seconds` (local time, Unix seconds) dates the item in the
+/// Linux Trash.
+pub fn moveToRecycleBin(gpa: std.mem.Allocator, io: std.Io, path: []const u8, owner: ?*anyopaque, local_seconds: i64) RecycleOutcome {
+    if (!is_windows) {
+        if (!trash.supported()) return .unsupported;
+        return switch (trash.moveToTrash(gpa, io, path, local_seconds)) {
+            .trashed => .recycled,
+            .failed => |code| .{ .failed = code },
+        };
+    }
 
     const com_hr = win32.CoInitializeEx(null, win32.coinit_apartmentthreaded | win32.coinit_disable_ole1dde);
     defer if (com_hr >= 0) win32.CoUninitialize();
@@ -175,6 +187,7 @@ pub fn moveToRecycleBin(gpa: std.mem.Allocator, path: []const u8, owner: ?*anyop
 
 /// Human-readable text for an error code from `moveToRecycleBin`.
 pub fn describeError(code: u32) []const u8 {
+    if (!is_windows) return trash.describe(code);
     return switch (code) {
         0 => "some items could not be moved",
         2, 3, 0x7C => "the item no longer exists or the path is invalid",
@@ -266,6 +279,7 @@ const win32 = struct {
 };
 
 test "describeError covers common codes" {
+    if (!is_windows) return;
     try std.testing.expect(std.mem.indexOf(u8, describeError(5), "access denied") != null);
     try std.testing.expect(std.mem.indexOf(u8, describeError(32), "in use") != null);
     try std.testing.expectEqualStrings("Windows reported an error", describeError(0xDEAD));

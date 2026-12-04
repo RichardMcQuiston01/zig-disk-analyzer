@@ -2,7 +2,7 @@
 
 [Back to README](./README.md)
 
-| [Status](#status) | [Suggested Order](#suggested-order) | [Tile Colors](#tile-colors) | [Palette Editor](#palette-editor) | [Visualization Method](#visualization-method) | [Deleting](#deleting) |
+| [Status](#status) | [Suggested Order](#suggested-order) | [Tile Colors](#tile-colors) | [Palette Editor](#palette-editor) | [Visualization Method](#visualization-method) |
 
 Planned features, with notes on how each could be built.
 Finished features are described in [Features](./FEATURES.md) and [Configuration](./CONFIGURATION.md), not here.
@@ -10,14 +10,12 @@ Finished features are described in [Features](./FEATURES.md) and [Configuration]
 ## Status
 
 - [ ] Setting: **Visualization method**: Squares, Circles, Spheres
-- [ ] Delete on Linux and macOS (to the Trash)
 
 [Back to Top](#roadmap)
 
 ## Suggested Order
 
-1. **Delete on Linux and macOS**, to the Trash; see [Deleting](#deleting).
-2. **Visualization method**. The largest change: a second layout and drawing mode.
+1. **Visualization method**. The largest change: a second layout and drawing mode.
 
 [Back to Top](#roadmap)
 
@@ -48,12 +46,6 @@ A setting for how the treemap draws: **Squares** (today), **Circles**, or **Sphe
 - **Circles**: circle packing, where each circle's area matches its size. Use a front-chain packing algorithm, like d3's `packSiblings`, then scale the packed group to fit the panel. Circles leave gaps, so they show less detail than squares; that is the trade-off for the look.
 - **Spheres**: the same layout as Circles, with each circle drawn as a radial gradient (`DrawCircleGradient`), the light spot offset toward the top-left, plus a small highlight. A 3D look without any 3D drawing.
 - Keep layout and drawing behind one interface (`layout(sizes, area) -> shapes`, `draw(shape)`), so hovering, tooltips, and click-to-open work the same in every mode.
-
-[Back to Top](#roadmap)
-
-## Deleting
-
-- **On Linux and macOS**: move items to the Trash. On Linux use `gio trash` or the freedesktop.org trash layout; on macOS, Finder's move-to-trash.
 
 [Back to Top](#roadmap)
 

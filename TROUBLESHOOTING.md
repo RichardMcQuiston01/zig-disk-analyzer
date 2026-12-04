@@ -73,7 +73,7 @@ See [Configuration](./CONFIGURATION.md#font).
 
 ## Delete Is Grayed Out
 
-- **Delete (Windows only)**: the Recycle Bin feature only works on Windows for now.
+- **Delete (not supported)**: on systems other than Windows, Linux and macOS, such as BSD, the app can't move items to a Recycle Bin or Trash.
 
 [Back to Top](#troubleshooting)
 

@@ -73,7 +73,7 @@ Ubuntu does not have a raylib package, so you use the official raylib release in
 The app looks for the Liberation fonts first, then DejaVu.
 On Ubuntu, `sudo apt install fonts-liberation` adds them if they are missing.
 
-On Linux, the right-click menu can open folders, but **Delete** works on Windows only.
+On Linux, the right-click menu can open folders, and **Delete** moves items to the Trash. Your file manager can put them back.
 
 [Back to Top](#getting-started)
 
@@ -148,8 +148,8 @@ The buttons along the top show icons. Rest the mouse on one to see its name.
 
 1. Wait for the scan to finish.
 2. Right-click a file or folder you no longer need.
-3. Click **Delete (to Recycle Bin)**, then click **Move to Recycle Bin**.
-4. Empty the Recycle Bin to get the space back.
+3. Click **Delete (to Recycle Bin)**, then click **Move to Recycle Bin**. On Linux and macOS these say **Trash**.
+4. Empty the Recycle Bin or Trash to get the space back.
 
 **Make the text bigger**
 
@@ -178,6 +178,7 @@ They check:
 - sorting files into kinds by extension, and each folder's bytes per kind as the scanner adds, deletes and rescans
 - reading and writing `palettes.json`, including the messages for a damaged file
 - importing palettes (new, replaced, kept both, skipped) and the names of exported files
+- moving files and folders to the Linux Trash, and reading where each drive is mounted
 - the export file
 - the cleanup suggestion rules
 - the toolbar icons

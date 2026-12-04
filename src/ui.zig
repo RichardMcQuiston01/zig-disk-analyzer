@@ -9,6 +9,7 @@
 //! `s()`, so the font and text-size settings apply everywhere.
 
 const std = @import("std");
+const builtin = @import("builtin");
 const Io = std.Io;
 const rl = @import("raylib.zig");
 const model = @import("model.zig");
@@ -360,7 +361,7 @@ const MenuState = struct {
     y: f32,
 };
 
-/// A pending "Move to Recycle Bin?" confirmation. Owns `path`.
+/// A pending "Move to Recycle Bin?" (or Trash) confirmation. Owns `path`.
 const ConfirmState = struct {
     target: ChildSnapshot,
     path: []u8,
@@ -374,6 +375,8 @@ const DeleteJob = struct {
     target: ChildSnapshot,
     path: []u8,
     owner: ?*anyopaque,
+    /// Local time when the delete was confirmed, for the Linux Trash.
+    local_seconds: i64,
     /// Set when the running scan was inside the folder and has been told to
     /// back out of it (`Scan.abandon`). The job waits for that first, since
     /// Windows won't move a folder the scanner has open.
@@ -395,7 +398,7 @@ const DeleteJob = struct {
                 job.io.sleep(.fromMilliseconds(leave_poll_ms), .awake) catch break;
             }
         }
-        job.outcome = shell.moveToRecycleBin(job.gpa, job.path, job.owner);
+        job.outcome = shell.moveToRecycleBin(job.gpa, job.io, job.path, job.owner, job.local_seconds);
         job.done.store(true, .release);
     }
 };
@@ -1622,9 +1625,9 @@ pub const App = struct {
         const can_delete = shell.recycleSupported();
         const open_label: [:0]const u8 = if (node.is_dir) "Open Folder" else "Open Containing Folder";
         const delete_label: [:0]const u8 = if (!shell.recycleSupported())
-            "Delete (Windows only)"
+            "Delete (not supported)"
         else
-            "Delete (to Recycle Bin)";
+            "Delete (to " ++ shell.bin_name ++ ")";
 
         const Item = struct { label: [:0]const u8, enabled: bool, action: MenuAction };
         const items = [_]Item{
@@ -1766,7 +1769,7 @@ pub const App = struct {
 
         const x = panel.x + pad;
         var y = panel.y + pad;
-        self.typo.draw("Move to Recycle Bin?", x, y, text_heading, theme.text);
+        self.typo.draw("Move to " ++ shell.bin_name ++ "?", x, y, text_heading, theme.text);
         y += self.typo.pxF(text_heading) + self.s(14);
 
         var buf: [512]u8 = undefined;
@@ -1785,10 +1788,14 @@ pub const App = struct {
         self.typo.draw(self.typo.fit(&buf, c.path, content_w, text_small), x, y, text_small, theme.text_dim);
         y += self.typo.pxF(text_small) + self.s(16);
 
-        self.typo.draw("Space is freed when the Recycle Bin is emptied.", x, y, text_small, theme.text_dim);
+        self.typo.draw("Space is freed when the " ++ shell.bin_name ++ " is emptied.", x, y, text_small, theme.text_dim);
         y += self.typo.pxF(text_small) + self.s(3);
+        const fallback_note = if (builtin.os.tag == .windows)
+            "If it can't be recycled, Windows asks before deleting it permanently."
+        else
+            "If it can't be moved to the Trash, nothing is deleted.";
         self.typo.draw(
-            self.typo.fit(&buf, "If it can't be recycled, Windows asks before deleting it permanently.", content_w, text_small),
+            self.typo.fit(&buf, fallback_note, content_w, text_small),
             x,
             y,
             text_small,
@@ -1797,7 +1804,7 @@ pub const App = struct {
         y += self.typo.pxF(text_small) + self.s(3) + self.s(18);
 
         var right = panel.x + panel.width - pad;
-        const confirmed = self.styledButton(&right, y, "Move to Recycle Bin", .danger);
+        const confirmed = self.styledButton(&right, y, "Move to " ++ shell.bin_name, .danger);
         const cancelled = self.button(&right, y, "Cancel");
         const outside_click = clicked() and !rl.pointInRect(rl.mousePosition(), panel);
         const escape = input_enabled and rl.keyPressed(rl.key_escape);
@@ -1826,6 +1833,7 @@ pub const App = struct {
         job.* = .{
             .gpa = self.gpa,
             .io = self.io,
+            .local_seconds = Io.Timestamp.now(self.io, .real).toSeconds() + self.utc_offset,
             .leaving_scan = leaving_scan,
             .target = pending.target,
             .path = pending.path,
@@ -1867,9 +1875,9 @@ pub const App = struct {
                 self.invalidateCache();
                 self.notify(
                     .success,
-                    "Moved \"{s}\" to the Recycle Bin",
+                    "Moved \"{s}\" to the " ++ shell.bin_name,
                     .{name},
-                    "{s} will be freed when the Recycle Bin is emptied.",
+                    "{s} will be freed when the " ++ shell.bin_name ++ " is emptied.",
                     .{size_str},
                 );
             },
@@ -1883,12 +1891,12 @@ pub const App = struct {
                 self.notify(.failure, "Some items in \"{s}\" couldn't be moved", .{name}, "Rescan to see what's left and refresh the sizes.", .{}),
             .failed => |code| self.notify(
                 .failure,
-                "Couldn't move \"{s}\" to the Recycle Bin",
+                "Couldn't move \"{s}\" to the " ++ shell.bin_name,
                 .{name},
                 "Reason: {s} (code {d}).",
                 .{ shell.describeError(code), code },
             ),
-            .unsupported => self.notify(.failure, "Delete isn't supported on this system", .{}, "Only Windows is supported for now.", .{}),
+            .unsupported => self.notify(.failure, "Delete isn't supported on this system", .{}, "Windows, Linux and macOS are supported.", .{}),
         }
     }
 
@@ -1908,7 +1916,7 @@ pub const App = struct {
         // Animated dots so it's clear the app hasn't frozen.
         const dots: usize = @intFromFloat(@mod(rl.time() * 2.5, 4.0));
         var title_buf: [64]u8 = undefined;
-        const title = printZ(&title_buf, "Moving to the Recycle Bin{s}", .{"..."[0..dots]});
+        const title = printZ(&title_buf, "Moving to the " ++ shell.bin_name ++ "{s}", .{"..."[0..dots]});
 
         var y = panel.y + pad;
         self.typo.draw(title, panel.x + pad, y, text_subtitle, theme.text);
@@ -1916,7 +1924,11 @@ pub const App = struct {
         var buf: [512]u8 = undefined;
         self.typo.draw(self.typo.fit(&buf, job.target.node.name, panel_w - pad * 2, text_body), panel.x + pad, y, text_body, theme.text_dim);
         y += self.typo.pxF(text_body) + self.s(8);
-        self.typo.draw("Windows may show its own progress window or a question.", panel.x + pad, y, text_small, theme.text_dim);
+        const progress_note = if (builtin.os.tag == .windows)
+            "Windows may show its own progress window or a question."
+        else
+            "Nothing is deleted permanently.";
+        self.typo.draw(progress_note, panel.x + pad, y, text_small, theme.text_dim);
     }
 
     // --- notices -------------------------------------------------------------
