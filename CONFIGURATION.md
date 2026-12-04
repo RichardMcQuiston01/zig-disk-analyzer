@@ -2,7 +2,7 @@
 
 [Back to README](./README.md)
 
-| [Settings Window](#settings-window) | [Theme](#theme) | [Tile Colors](#tile-colors) | [Palette Editor](#palette-editor) | [Font](#font) | [Text Size](#text-size) | [Small Files](#small-files) | [Button Type](#button-type) | [Settings File](#settings-file) |
+| [Settings Window](#settings-window) | [Theme](#theme) | [Tile Colors](#tile-colors) | [Palette Editor](#palette-editor) | [Color Tiles By](#color-tiles-by) | [Font](#font) | [Text Size](#text-size) | [Small Files](#small-files) | [Button Type](#button-type) | [Settings File](#settings-file) |
 
 ## Settings Window
 
@@ -140,6 +140,35 @@ You can edit the file by hand while the app is closed. If the app can't read it,
 
 [Back to Top](#configuration)
 
+## Color Tiles By
+
+Under **Color tiles by**, pick what a tile's color means.
+
+| Choice | What you get |
+|---|---|
+| `Name` | Each folder gets a color from its name, and files are gray. This is the default. |
+| `File type` | Every tile is colored by the kind of file, so you can see at a glance what fills a folder. |
+
+By file type, a file's kind comes from its extension, and a folder takes the color of the kind that fills most of its bytes. A legend under the treemap names each color in view, and hovering over a folder shows its share, as in **Mostly video (62%)**.
+
+| Kind | Extensions (some of them) |
+|---|---|
+| Video | `.mp4`, `.mkv`, `.mov`, `.avi`, `.wmv` |
+| Images | `.jpg`, `.png`, `.heic`, `.raw`, `.psd` |
+| Audio | `.mp3`, `.wav`, `.flac`, `.m4a` |
+| Documents | `.pdf`, `.docx`, `.xlsx`, `.pptx`, `.txt`, `.pst` |
+| Archives | `.zip`, `.rar`, `.7z`, `.tar`, `.gz` |
+| Disk images | `.iso`, `.vhdx`, `.vmdk`, `.wim` |
+| Programs | `.exe`, `.dll`, `.msi`, `.sys`, `.jar` |
+| Code | source files, `.json`, `.obj`, `.pdb`, `.lib` |
+| Other | no extension, or one not in the list. Shown gray. |
+
+The colors come from the **Tile colors** palette, in order: Video uses its first color, Images its second, and so on. A palette with fewer than 8 colors reuses them, so two kinds can share a color; the legend shows which.
+
+The full list is in `src/file_types.zig`.
+
+[Back to Top](#configuration)
+
 ## Font
 
 Pick one of three fonts. Arial is the default.
@@ -217,6 +246,7 @@ The file looks like this:
 # DiskMosaic settings
 theme=dark
 tiles=default
+color_by=name
 font=arial
 size=normal
 min_size=off
@@ -228,6 +258,7 @@ last_scan.\\?\Volume{0e5f6c3a-1b2c-4d5e-8f90-123456789abc}\=1796396700
 |---|---|
 | `theme` | `dark`, `light`, `system` |
 | `tiles` | `default`, `colorblind`, `high_contrast`, `pastel`, `ocean`, `forest`, `sunset`, `seasonal`, a single seasonal palette like `christmas`, or `custom:` and the name of one of your palettes, like `custom:Thanksgiving` |
+| `color_by` | `name`, `type` |
 | `font` | `arial`, `times`, `courier` |
 | `size` | `smaller`, `normal`, `larger` |
 | `min_size` | `off`, `mb1`, `mb10`, `mb100`, `gb1` |

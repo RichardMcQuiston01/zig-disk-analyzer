@@ -9,6 +9,7 @@
 //! `Scan.snapshotChildren`, never read those two fields directly.
 
 const std = @import("std");
+const file_types = @import("file_types.zig");
 
 pub const Node = struct {
     /// Base name (the full path for the scan root). Owned by the scan arena.
@@ -21,6 +22,9 @@ pub const Node = struct {
     modified: i64 = 0,
     /// Set when a directory could not be opened (permissions, vanished).
     unreadable: bool = false,
+    /// For directories: bytes of each kind of file in the subtree, kept in
+    /// step with `size` under the scan lock. Null for files.
+    kinds: ?*file_types.Totals = null,
     /// Containing directory; null only for the scan root.
     parent: ?*Node = null,
     children: std.ArrayList(*Node) = .empty,

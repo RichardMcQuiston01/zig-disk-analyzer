@@ -33,6 +33,7 @@ The raylib copy in `vendor/raylib` uses the zlib license. Its terms are in `vend
 | `src/settings.zig` | The Settings choices and the settings file format |
 | `src/system_theme.zig` | Reads Windows' light or dark app mode and sets the title bar to match |
 | `src/palette.zig` | The tile palettes, which one **Seasonal** picks, and the WCAG contrast math that checks them |
+| `src/file_types.zig` | Sorts file names into kinds (video, images, ...) by extension, for coloring tiles by file type |
 | `src/calendar.zig` | Date math, the Easter date, and the date rules for seasonal palettes |
 | `src/palette_store.zig` | Reads and writes `palettes.json` and shared palette files, and decides what an import adds or replaces |
 | `src/file_dialog.zig` | The Windows Save and Open dialogs, and reading and writing files at any path |

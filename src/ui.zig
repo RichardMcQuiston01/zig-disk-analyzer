@@ -33,8 +33,10 @@ const Rect = treemap.Rect;
 const ChildSnapshot = scanner.ChildSnapshot;
 const Settings = settings_mod.Settings;
 const ThemeChoice = settings_mod.ThemeChoice;
+const ColorByChoice = settings_mod.ColorByChoice;
 const palette_store = @import("palette_store.zig");
 const file_dialog = @import("file_dialog.zig");
+const file_types = @import("file_types.zig");
 const FontChoice = settings_mod.FontChoice;
 const SizeChoice = settings_mod.SizeChoice;
 const MinSizeChoice = settings_mod.MinSizeChoice;
@@ -1285,11 +1287,14 @@ pub const App = struct {
 
     fn drawTreemap(self: *App, area: rl.Rectangle) void {
         const pad = self.s(base_pad);
+        const by_type = self.settings.color_by == .type;
+        // By file type, a legend under the tiles says which color is which.
+        const legend_h: f32 = if (by_type) self.typo.pxF(text_status) + self.s(10) else 0;
         const inner = rl.Rectangle{
             .x = area.x + pad,
             .y = area.y + pad,
             .width = area.width - pad * 2,
-            .height = area.height - pad * 2,
+            .height = area.height - pad * 2 - legend_h,
         };
 
         // Positive-size children only (the cache is sorted desc, zeros trail).
@@ -1334,7 +1339,9 @@ pub const App = struct {
             if (r.width < 1 or r.height < 1) continue;
             const node = entry.node;
 
-            const fill = if (node.is_dir)
+            const fill = if (by_type)
+                kindColor(tiles, entry.kind)
+            else if (node.is_dir)
                 palette_mod.colorFor(tiles, node.name)
             else
                 tiles.file orelse toRgb(theme.tile_file);
@@ -1360,6 +1367,12 @@ pub const App = struct {
             }
         }
 
+        if (by_type) {
+            var shown: [file_types.kind_count]bool = @splat(false);
+            for (self.tm_entries.items) |entry| shown[@intFromEnum(entry.kind)] = true;
+            self.drawKindLegend(tiles, &shown, inner.x, inner.y + inner.height + self.s(6), inner.width, legend_h - self.s(6));
+        }
+
         if (hovered) |entry| {
             rl.drawRectangleLines(hovered_rect, 2, theme.text);
             if (rightClicked()) {
@@ -1371,16 +1384,60 @@ pub const App = struct {
         }
     }
 
+    /// A row of color swatches naming each kind of file in `shown`, in
+    /// list order, as many as fit in `w`.
+    fn drawKindLegend(self: *App, tiles: *const palette_mod.Palette, shown: *const [file_types.kind_count]bool, x: f32, y: f32, w: f32, h: f32) void {
+        const box = @round(self.typo.pxF(text_status) * 0.8);
+        const gap = self.s(14);
+        var cx = x;
+        for (std.enums.values(file_types.Kind)) |kind| {
+            if (!shown[@intFromEnum(kind)]) continue;
+            var label_buf: [32]u8 = undefined;
+            const label = printZ(&label_buf, "{s}", .{kind.label()});
+            const item_w = box + self.s(6) + self.typo.measure(label.ptr, text_status);
+            if (cx + item_w > x + w) break;
+            const swatch = rl.Rectangle{ .x = cx, .y = @round(y + (h - box) / 2), .width = box, .height = box };
+            rl.drawRectangleRec(swatch, toColor(kindColor(tiles, kind)));
+            rl.drawRectangleLines(swatch, 1, theme.border);
+            self.typo.drawCentered(label.ptr, cx + box + self.s(6), y, h, text_status, theme.text_dim);
+            cx += item_w + gap;
+        }
+    }
+
     fn drawTooltip(self: *App, entry: ChildSnapshot, mouse: rl.Vector2, bounds: rl.Rectangle) void {
         var name_buf: [512]u8 = undefined;
         const name = self.typo.fit(&name_buf, entry.node.name, bounds.width * 0.8, text_tile);
         var size_buf: [32]u8 = undefined;
         const size_str = format.bytesZ(&size_buf, entry.size);
 
+        // By file type, a third line says what kind it is, or what fills
+        // a folder: "Mostly video (62%)".
+        var kind_buf: [64]u8 = undefined;
+        var kind_line: ?[:0]const u8 = null;
+        if (self.settings.color_by == .type) {
+            if (!entry.node.is_dir) {
+                kind_line = printZ(&kind_buf, "{s}", .{entry.kind.label()});
+            } else if (self.scan) |active| {
+                const totals = active.kindTotals(entry.node);
+                var total: u64 = 0;
+                for (totals) |bytes| total += bytes;
+                if (total > 0) {
+                    const share = model.fractionOf(totals[@intFromEnum(entry.kind)], total) * 100;
+                    var lower_buf: [32]u8 = undefined;
+                    const lower = std.ascii.lowerString(&lower_buf, entry.kind.label());
+                    kind_line = printZ(&kind_buf, "Mostly {s} ({d:.0}%)", .{ lower, share });
+                }
+            }
+        }
+
         const inner_pad = self.s(10);
         const line_gap = self.s(4);
-        const tw = @max(self.typo.measure(name, text_tile), self.typo.measure(size_str, text_status)) + inner_pad * 2;
-        const th = inner_pad * 2 + self.typo.pxF(text_tile) + line_gap + self.typo.pxF(text_status);
+        var tw = @max(self.typo.measure(name, text_tile), self.typo.measure(size_str, text_status)) + inner_pad * 2;
+        var th = inner_pad * 2 + self.typo.pxF(text_tile) + line_gap + self.typo.pxF(text_status);
+        if (kind_line) |line| {
+            tw = @max(tw, self.typo.measure(line.ptr, text_status) + inner_pad * 2);
+            th += line_gap + self.typo.pxF(text_status);
+        }
         var tx = mouse.x + self.s(16);
         var ty = mouse.y + self.s(16);
         if (tx + tw > bounds.x + bounds.width) tx = mouse.x - tw - self.s(8);
@@ -1390,7 +1447,11 @@ pub const App = struct {
         rl.drawRectangleRec(r, theme.tooltip);
         rl.drawRectangleLines(r, 1, theme.border);
         self.typo.draw(name, tx + inner_pad, ty + inner_pad, text_tile, theme.text);
-        self.typo.draw(size_str, tx + inner_pad, ty + inner_pad + self.typo.pxF(text_tile) + line_gap, text_status, theme.accent);
+        const size_y = ty + inner_pad + self.typo.pxF(text_tile) + line_gap;
+        self.typo.draw(size_str, tx + inner_pad, size_y, text_status, theme.accent);
+        if (kind_line) |line| {
+            self.typo.draw(line.ptr, tx + inner_pad, size_y + self.typo.pxF(text_status) + line_gap, text_status, theme.text_dim);
+        }
     }
 
     /// A small folder glyph: a tab on top of a body, in the accent color.
@@ -2155,14 +2216,14 @@ pub const App = struct {
         const panel_w = @min(sw - self.s(40), self.s(560));
         // In a short window, squeeze the gaps between sections so the Done
         // button stays on screen.
-        const section_gaps = 9;
+        const section_gaps = 10;
         const fixed_h = pad * 2 + self.typo.pxF(text_heading) +
-            (self.typo.pxF(text_status) + label_gap + seg_h) * 6 +
+            (self.typo.pxF(text_status) + label_gap + seg_h) * 7 +
             self.typo.pxF(text_status) + label_gap + preview_h +
             self.typo.pxF(text_status) + label_gap + about_h + done_h;
         section_gap = @max(self.s(6), @min(section_gap, (sh - self.s(20) - fixed_h) / section_gaps));
         const panel_h = pad + self.typo.pxF(text_heading) + section_gap +
-            (self.typo.pxF(text_status) + label_gap + seg_h + section_gap) * 6 +
+            (self.typo.pxF(text_status) + label_gap + seg_h + section_gap) * 7 +
             self.typo.pxF(text_status) + label_gap + preview_h + section_gap +
             self.typo.pxF(text_status) + label_gap + about_h + section_gap + done_h + pad;
         const panel = rl.Rectangle{
@@ -2221,6 +2282,17 @@ pub const App = struct {
             if (clicked()) self.openPaletteEditor();
         }
         y = swatches_y + seg_h + section_gap;
+
+        // Color tiles by name or by file type.
+        self.typo.draw("Color tiles by", x, y, text_status, theme.text_dim);
+        y += self.typo.pxF(text_status) + label_gap;
+        const color_by_labels = [_][:0]const u8{ ColorByChoice.name.label(), ColorByChoice.type.label() };
+        if (self.segmented(x, y, content_w, seg_h, &color_by_labels, @intFromEnum(self.settings.color_by))) |index| {
+            var next = self.settings;
+            next.color_by = @enumFromInt(index);
+            self.applySettings(next);
+        }
+        y += seg_h + section_gap;
 
         // Font family.
         self.typo.draw("Font", x, y, text_status, theme.text_dim);
@@ -3511,6 +3583,14 @@ fn toZ(buf: []u8, text: []const u8) [:0]const u8 {
     @memcpy(buf[0..n], text[0..n]);
     buf[n] = 0;
     return buf[0..n :0];
+}
+
+/// The tile color for a kind of file: the palette's colors in order, and
+/// the palette's file color (gray) for files of no known kind.
+fn kindColor(tiles: *const palette_mod.Palette, kind: file_types.Kind) palette_mod.Rgb {
+    if (kind == .other) return tiles.file orelse toRgb(theme.tile_file);
+    const colors = tiles.colors();
+    return colors[@intFromEnum(kind) % colors.len];
 }
 
 /// Joins short phrases with ", ", as in "2 added, 1 skipped".
