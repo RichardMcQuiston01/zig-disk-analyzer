@@ -32,6 +32,7 @@ The raylib copy in `vendor/raylib` uses the zlib license. Its terms are in `vend
 | `src/format.zig` | Turns byte counts into labels like `1.4 GB` |
 | `src/settings.zig` | The Settings choices and the settings file format |
 | `src/system_theme.zig` | Reads Windows' light or dark app mode and sets the title bar to match |
+| `src/palette.zig` | The tile palettes and the WCAG contrast math that checks them |
 | `src/history.zig` | When each drive was last scanned, and how that date is shown |
 | `src/typography.zig` | Loads fonts, scales text, and cuts long names short |
 | `src/layout.zig` | The math that sizes the drive buttons to fit the window |

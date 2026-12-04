@@ -9,7 +9,8 @@ Finished features are described in [Features](./FEATURES.md) and [Configuration]
 
 ## Status
 
-- [ ] Setting: **Tile colors**: choose a color palette for the treemap, including **Colorblind-safe** and **High contrast** (WCAG)
+- [ ] Setting: **Color tiles by**: Name or File type
+- [ ] **System** theme follows Windows' contrast themes
 - [ ] Seasonal and holiday palettes, plus a **Seasonal** choice that follows the calendar
 - [ ] Palette editor: change colors and date rules, and create new palettes
 - [ ] Import and export palettes as JSON files, for sharing
@@ -21,48 +22,26 @@ Finished features are described in [Features](./FEATURES.md) and [Configuration]
 
 ## Suggested Order
 
-1. **Tile palettes**, then the **seasonal palettes**. Build them on the same data the editor will use (below), so the built-in palettes are just palettes the app ships with.
+1. **Seasonal palettes**. The tile palettes are already plain data (a name and its colors, in `src/palette.zig`), the same shape the editor will use, so seasonal palettes are just more built-in palettes plus date rules.
 2. **Palette editor**, then **import and export**.
 
 [Back to Top](#roadmap)
 
 ## Tile Colors
 
-### Palettes
+The **Tile colors** setting and its built-in palettes, including **Colorblind-safe** and **High contrast**, are done; see [Configuration](./CONFIGURATION.md#tile-colors). What's left:
 
-A **Tile colors** setting to pick the treemap palette. Today a tile's color comes from a hash of its name, picked from one fixed list of 10 colors; that stays, with the list coming from the chosen palette.
+### Color tiles by
 
-Each palette needs a version for the Light theme too, and tile labels should be black or white per tile, whichever stands out more. Today labels are always near-black, which works because the current colors are all light. See [High contrast and WCAG](#high-contrast-and-wcag).
+A **Color tiles by** setting, either **Name** (today) or **File type**. By file type, all videos would share a color, all images another, and so on, so you can see at a glance what kind of data fills a folder. The export already groups files by extension, so that list could be reused.
 
-Suggested built-in palettes:
+### Windows contrast themes
 
-| Palette | Idea |
-|---|---|
-| **Default** | Today's colors |
-| **Colorblind-safe** | Based on the Okabe-Ito colors, which stay distinct with the common kinds of color blindness |
-| **High contrast** | Meets the WCAG contrast guidelines; see below |
-| **Pastel** | Softer colors, easier on the eyes in the Light theme |
-| **Ocean**, **Forest**, **Sunset** | Shades of one family, for a calmer look |
+When Windows' own high contrast mode is on (`SystemParametersInfoW` with `SPI_GETHIGHCONTRAST`), the **System** theme could switch to the **High contrast** palette automatically.
 
-Another idea: a **Color tiles by** setting, either **Name** (today) or **File type**. By file type, all videos would share a color, all images another, and so on, so you can see at a glance what kind of data fills a folder. The export already groups files by extension, so that list could be reused.
+### Contrast checks for custom palettes
 
-### High contrast and WCAG
-
-The **High contrast** palette follows the WCAG 2.2 contrast guidelines (success criteria 1.4.3 and 1.4.11). Contrast is measured as a ratio from 1:1 (no difference) to 21:1 (black on white):
-
-| What | Minimum | WCAG rule |
-|---|---|---|
-| Tile labels against their tile | 4.5:1 (7:1 for the stricter AAA level) | 1.4.3 Contrast, for text |
-| Each tile against the treemap background | 3:1 | 1.4.11 Non-text Contrast |
-| Tile against tile | No WCAG number applies | Tiles already have a 1px border in the background color; make it 2px, so neighbors never blend even when two colors are close |
-
-- Pick label colors per tile, black or white, whichever has more contrast. Today labels are always drawn in the background color, and the size line is faded to 75%; High contrast should draw both at full strength. The other palettes would benefit from per-tile label colors too.
-- It needs a dark and a light version, one for each theme, since a color that stands out on a dark background may not on a light one.
-- Add a unit test that computes these ratios for every built-in palette in both themes, using the WCAG relative-luminance formula. Then a later color tweak can't quietly break them.
-- **Windows contrast themes**: when Windows' own high contrast mode is on (`SystemParametersInfoW` with `SPI_GETHIGHCONTRAST`), the **System** theme could switch to the High contrast palette and colors automatically.
-- Don't rely on color alone (WCAG 1.4.1). Today files are gray and folders are colored, and that is the only difference between them. High contrast should add a second cue, such as a light diagonal hatch on file tiles. Small tiles have no label, but the hover tooltip shows their name and size.
-
-The same checks help with custom palettes. In the editor, each swatch shows its contrast ratio against the background and the label color it gets, with a warning icon below 3:1. It's a warning, not a block, since some people want a low-contrast look.
+The WCAG checks in `src/palette.zig` work for any colors. In the [editor](#palette-editor), each swatch shows its contrast ratio against both backgrounds, with a warning icon below 3:1. It's a warning, not a block, since some people want a low-contrast look. Labels need no check: black or white is always at least 4.58:1 on any color.
 
 ### Seasonal palettes
 

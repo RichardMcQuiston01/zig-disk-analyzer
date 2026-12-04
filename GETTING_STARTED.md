@@ -124,6 +124,7 @@ The buttons along the top show icons. Rest the mouse on one to see its name.
 | Scroll the list | Use the mouse wheel over the list |
 | Open, show, copy the path of, or delete an item | Right-click its row or tile |
 | Switch to light colors | Click **Settings**, then pick **Light** or **System** under **Theme** |
+| Change the treemap colors | Click **Settings**, then pick a palette under **Tile colors** |
 | Change the font or text size | Click **Settings** |
 | Hide small files | Click **Settings**, then pick a size under **Hide files smaller than** |
 | Show names on the buttons | Click **Settings**, then pick **Text Only** or **Both** under **Button type** |
@@ -168,7 +169,8 @@ They check:
 - the byte size labels, like `1.4 GB`
 - the treemap and screen layouts
 - the scanner and the folder tree, using small folders it creates and then deletes
-- the settings file
+- the settings file and the Last scanned dates
+- the tile palettes' WCAG contrast ratios
 - the export file
 - the cleanup suggestion rules
 - the toolbar icons

@@ -25,12 +25,14 @@ const exporter = @import("export.zig");
 const layout = @import("layout.zig");
 const icons = @import("icons.zig");
 const advice = @import("advice.zig");
+const palette_mod = @import("palette.zig");
 
 const Node = model.Node;
 const Rect = treemap.Rect;
 const ChildSnapshot = scanner.ChildSnapshot;
 const Settings = settings_mod.Settings;
 const ThemeChoice = settings_mod.ThemeChoice;
+const PaletteChoice = settings_mod.PaletteChoice;
 const FontChoice = settings_mod.FontChoice;
 const SizeChoice = settings_mod.SizeChoice;
 const MinSizeChoice = settings_mod.MinSizeChoice;
@@ -65,12 +67,10 @@ const Theme = struct {
     warning_text: rl.Color,
     /// File tiles in the treemap.
     tile_file: rl.Color,
-    /// Names and sizes drawn on treemap tiles.
-    tile_text: rl.Color,
 };
 
 const dark_theme = Theme{
-    .bg = rl.rgb(24, 26, 31),
+    .bg = toColor(palette_mod.dark_background),
     .panel = rl.rgb(31, 34, 40),
     .panel_alt = rl.rgb(37, 41, 48),
     .bar = rl.rgb(44, 48, 56),
@@ -89,11 +89,10 @@ const dark_theme = Theme{
     .success_text = rl.rgb(129, 199, 132),
     .warning_text = rl.rgb(255, 202, 92),
     .tile_file = rl.rgb(96, 105, 119),
-    .tile_text = rl.rgb(24, 26, 31),
 };
 
 const light_theme = Theme{
-    .bg = rl.rgb(243, 244, 246),
+    .bg = toColor(palette_mod.light_background),
     .panel = rl.rgb(255, 255, 255),
     .panel_alt = rl.rgb(234, 238, 244),
     .bar = rl.rgb(228, 231, 236),
@@ -112,7 +111,6 @@ const light_theme = Theme{
     .success_text = rl.rgb(36, 118, 50),
     .warning_text = rl.rgb(150, 92, 0),
     .tile_file = rl.rgb(178, 185, 196),
-    .tile_text = rl.rgb(24, 26, 31),
 };
 
 fn rgbOf(c: rl.Color) system_theme.Rgb {
@@ -125,19 +123,6 @@ var theme: *const Theme = &dark_theme;
 
 /// Directory tile colors. A tile's color comes from a hash of its name, so it
 /// keeps its color while sizes (and therefore sort order) change mid-scan.
-const palette = [_]rl.Color{
-    rl.rgb(94, 164, 255),
-    rl.rgb(255, 138, 101),
-    rl.rgb(129, 199, 132),
-    rl.rgb(186, 139, 245),
-    rl.rgb(255, 202, 92),
-    rl.rgb(100, 211, 204),
-    rl.rgb(240, 113, 164),
-    rl.rgb(159, 168, 218),
-    rl.rgb(174, 213, 129),
-    rl.rgb(255, 171, 145),
-};
-
 // Base sizes (at "Normal"); scaled at use sites.
 const base_top_bar_h: f32 = 56;
 const base_row_h: f32 = 26;
@@ -1144,22 +1129,33 @@ pub const App = struct {
         const size_h = self.typo.pxF(text_small);
         const min_label_h = label_pad + name_h + self.s(3) + size_h + self.s(4);
         const min_label_w = self.s(60);
+        const tiles = self.settings.tiles.palette();
+        // High contrast widens the gap between tiles, so neighbors never blend.
+        const border: f32 = if (tiles.high_contrast) 2 else 1;
 
         for (self.tm_entries.items, self.tm_rects.items) |entry, cell| {
             const r = rl.Rectangle{ .x = cell.x, .y = cell.y, .width = cell.w, .height = cell.h };
             if (r.width < 1 or r.height < 1) continue;
             const node = entry.node;
 
-            rl.drawRectangleRec(r, if (node.is_dir) colorFor(node.name) else theme.tile_file);
-            rl.drawRectangleLines(r, 1, theme.bg);
+            const fill = if (node.is_dir)
+                palette_mod.colorFor(tiles, node.name)
+            else
+                tiles.file orelse toRgb(theme.tile_file);
+            const label = toColor(palette_mod.labelColor(fill));
+            rl.drawRectangleRec(r, toColor(fill));
+            if (tiles.high_contrast and !node.is_dir) drawHatch(r, self.s(8), rl.fade(label, 0.35));
+            rl.drawRectangleLines(r, border, theme.bg);
 
             if (r.width > min_label_w and r.height > min_label_h) {
                 var name_buf: [512]u8 = undefined;
                 const name = self.typo.fit(&name_buf, node.name, r.width - label_pad * 2, text_tile);
-                self.typo.draw(name, r.x + label_pad, r.y + label_pad, text_tile, theme.tile_text);
+                self.typo.draw(name, r.x + label_pad, r.y + label_pad, text_tile, label);
                 var size_buf: [32]u8 = undefined;
                 const size_str = format.bytesZ(&size_buf, entry.size);
-                self.typo.draw(size_str, r.x + label_pad, r.y + label_pad + name_h + self.s(3), text_small, rl.fade(theme.tile_text, 0.75));
+                // High contrast keeps the size at full strength, for WCAG.
+                const size_color = if (tiles.high_contrast) label else rl.fade(label, 0.75);
+                self.typo.draw(size_str, r.x + label_pad, r.y + label_pad + name_h + self.s(3), text_small, size_color);
             }
 
             if (hovering(r)) {
@@ -1963,14 +1959,14 @@ pub const App = struct {
         const panel_w = @min(sw - self.s(40), self.s(560));
         // In a short window, squeeze the gaps between sections so the Done
         // button stays on screen.
-        const section_gaps = 8;
+        const section_gaps = 9;
         const fixed_h = pad * 2 + self.typo.pxF(text_heading) +
-            (self.typo.pxF(text_status) + label_gap + seg_h) * 5 +
+            (self.typo.pxF(text_status) + label_gap + seg_h) * 6 +
             self.typo.pxF(text_status) + label_gap + preview_h +
             self.typo.pxF(text_status) + label_gap + about_h + done_h;
         section_gap = @max(self.s(6), @min(section_gap, (sh - self.s(20) - fixed_h) / section_gaps));
         const panel_h = pad + self.typo.pxF(text_heading) + section_gap +
-            (self.typo.pxF(text_status) + label_gap + seg_h + section_gap) * 5 +
+            (self.typo.pxF(text_status) + label_gap + seg_h + section_gap) * 6 +
             self.typo.pxF(text_status) + label_gap + preview_h + section_gap +
             self.typo.pxF(text_status) + label_gap + about_h + section_gap + done_h + pad;
         const panel = rl.Rectangle{
@@ -2000,6 +1996,20 @@ pub const App = struct {
             self.applySettings(next);
         }
         y += seg_h + section_gap;
+
+        // Tile colors: one swatch per palette, named in the heading.
+        const swatches_y = y + self.typo.pxF(text_status) + label_gap;
+        const swatches = self.paletteSwatches(x, swatches_y, content_w, seg_h, @intFromEnum(self.settings.tiles));
+        const shown: PaletteChoice = @enumFromInt(swatches.hovered orelse @intFromEnum(self.settings.tiles));
+        var heading_buf: [64]u8 = undefined;
+        const heading = printZ(&heading_buf, "Tile colors: {s}", .{shown.palette().name});
+        self.typo.draw(heading, x, y, text_status, theme.text_dim);
+        if (swatches.clicked) |index| {
+            var next = self.settings;
+            next.tiles = @enumFromInt(index);
+            self.applySettings(next);
+        }
+        y = swatches_y + seg_h + section_gap;
 
         // Font family.
         self.typo.draw("Font", x, y, text_status, theme.text_dim);
@@ -2093,6 +2103,43 @@ pub const App = struct {
     }
 
     /// A row of equal-width toggle buttons. Returns the index clicked, if any.
+    const SwatchResult = struct { clicked: ?usize = null, hovered: ?usize = null };
+
+    /// A row of buttons, one per built-in palette, each showing the
+    /// palette's colors as stripes.
+    fn paletteSwatches(self: *App, x: f32, y: f32, w: f32, h: f32, selected: usize) SwatchResult {
+        const choices = &palette_mod.all;
+        const gap = self.s(6);
+        const count: f32 = @floatFromInt(choices.len);
+        const seg_w = (w - gap * (count - 1)) / count;
+        const inset = self.s(5);
+        var result: SwatchResult = .{};
+
+        for (choices, 0..) |choice, i| {
+            const r = rl.Rectangle{ .x = x + @as(f32, @floatFromInt(i)) * (seg_w + gap), .y = y, .width = seg_w, .height = h };
+            const is_selected = i == selected;
+            const hovered = hovering(r);
+            rl.drawRectangleRounded(r, 0.25, 6, if (is_selected) theme.accent else if (hovered) theme.panel_alt else theme.bar);
+            if (!is_selected) rl.drawRectangleLines(r, 1, if (hovered) theme.accent else theme.border);
+
+            const colors = choice.palette().colors;
+            const stripe_w = (r.width - inset * 2) / @as(f32, @floatFromInt(colors.len));
+            for (colors, 0..) |c, j| {
+                const stripe = rl.Rectangle{
+                    .x = @round(r.x + inset + @as(f32, @floatFromInt(j)) * stripe_w),
+                    .y = r.y + inset,
+                    .width = @round(r.x + inset + @as(f32, @floatFromInt(j + 1)) * stripe_w) - @round(r.x + inset + @as(f32, @floatFromInt(j)) * stripe_w),
+                    .height = r.height - inset * 2,
+                };
+                rl.drawRectangleRec(stripe, toColor(c));
+            }
+
+            if (hovered) result.hovered = i;
+            if (hovered and clicked() and !is_selected) result.clicked = i;
+        }
+        return result;
+    }
+
     fn segmented(self: *App, x: f32, y: f32, w: f32, h: f32, labels: []const [:0]const u8, selected: usize) ?usize {
         const gap = self.s(6);
         const count: f32 = @floatFromInt(labels.len);
@@ -2166,9 +2213,29 @@ fn saveConfigFile(value: Settings, history: *const history_mod.History) void {
 
 // --- small helpers -----------------------------------------------------------
 
-fn colorFor(name: []const u8) rl.Color {
-    const hash = std.hash.Wyhash.hash(0, name);
-    return palette[@intCast(hash % palette.len)];
+fn toColor(c: palette_mod.Rgb) rl.Color {
+    return .{ .r = c.r, .g = c.g, .b = c.b, .a = 255 };
+}
+
+fn toRgb(c: rl.Color) palette_mod.Rgb {
+    return .{ .r = c.r, .g = c.g, .b = c.b };
+}
+
+/// Diagonal lines across `r`, `spacing` apart, clipped to it. High contrast
+/// marks file tiles this way, so files and folders differ by more than color.
+fn drawHatch(r: rl.Rectangle, spacing: f32, color: rl.Color) void {
+    const x0 = r.x;
+    const y0 = r.y;
+    const x1 = r.x + r.width;
+    const y1 = r.y + r.height;
+    // Each line is x + y = k.
+    var k = x0 + y0 + spacing;
+    while (k < x1 + y1) : (k += spacing) {
+        const xa = @max(x0, k - y1);
+        const xb = @min(x1, k - y0);
+        if (xb <= xa) continue;
+        rl.drawLine(.{ .x = xa, .y = k - xa }, .{ .x = xb, .y = k - xb }, 1, color);
+    }
 }
 
 /// Drop files smaller than `min_bytes` from `entries`, keeping the order of

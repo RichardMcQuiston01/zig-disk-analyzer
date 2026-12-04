@@ -1,10 +1,11 @@
-//! User settings: theme, font family, text size, the small-file filter, and
+//! User settings: theme, tile colors, font family, text size, the small-file filter, and
 //! what the toolbar buttons show.
 //!
 //! Pure data plus a tiny `key=value` text format, so it is unit-testable with
 //! no raylib or filesystem. Reading and writing the file is done by the UI.
 
 const std = @import("std");
+pub const PaletteChoice = @import("palette.zig").Choice;
 
 pub const FontChoice = enum {
     arial,
@@ -117,6 +118,7 @@ pub const ThemeChoice = enum {
 
 pub const Settings = struct {
     theme: ThemeChoice = .dark,
+    tiles: PaletteChoice = .default,
     font: FontChoice = .arial,
     size: SizeChoice = .normal,
     min_size: MinSizeChoice = .off,
@@ -142,6 +144,8 @@ pub fn parse(text: []const u8) Settings {
 
         if (std.mem.eql(u8, key, "theme")) {
             if (std.meta.stringToEnum(ThemeChoice, value)) |t| result.theme = t;
+        } else if (std.mem.eql(u8, key, "tiles")) {
+            if (std.meta.stringToEnum(PaletteChoice, value)) |t| result.tiles = t;
         } else if (std.mem.eql(u8, key, "font")) {
             if (std.meta.stringToEnum(FontChoice, value)) |f| result.font = f;
         } else if (std.mem.eql(u8, key, "size")) {
@@ -159,16 +163,16 @@ pub fn parse(text: []const u8) Settings {
 pub fn format(buf: []u8, settings: Settings) ?[:0]u8 {
     const written = std.fmt.bufPrint(
         buf[0 .. buf.len - 1],
-        "# DiskMosaic settings\ntheme={s}\nfont={s}\nsize={s}\nmin_size={s}\nbuttons={s}\n",
-        .{ @tagName(settings.theme), @tagName(settings.font), @tagName(settings.size), @tagName(settings.min_size), @tagName(settings.buttons) },
+        "# DiskMosaic settings\ntheme={s}\ntiles={s}\nfont={s}\nsize={s}\nmin_size={s}\nbuttons={s}\n",
+        .{ @tagName(settings.theme), @tagName(settings.tiles), @tagName(settings.font), @tagName(settings.size), @tagName(settings.min_size), @tagName(settings.buttons) },
     ) catch return null;
     buf[written.len] = 0;
     return buf[0..written.len :0];
 }
 
 test "parse round-trips format" {
-    var buf: [160]u8 = undefined;
-    const original = Settings{ .theme = .system, .font = .courier, .size = .larger, .min_size = .mb100, .buttons = .both };
+    var buf: [192]u8 = undefined;
+    const original = Settings{ .theme = .system, .tiles = .high_contrast, .font = .courier, .size = .larger, .min_size = .mb100, .buttons = .both };
     const text = format(&buf, original).?;
     const parsed = parse(text);
     try std.testing.expectEqual(original, parsed);
@@ -187,6 +191,9 @@ test "parse tolerates junk and keeps defaults" {
     // A file written before themes existed stays dark.
     try std.testing.expectEqual(ThemeChoice.dark, parse("font=times\n").theme);
     try std.testing.expectEqual(ThemeChoice.light, parse("theme=light\n").theme);
+    // A file written before tile palettes existed keeps today's colors.
+    try std.testing.expectEqual(PaletteChoice.default, parse("font=times\n").tiles);
+    try std.testing.expectEqual(PaletteChoice.colorblind, parse("tiles=colorblind\n").tiles);
     try std.testing.expectEqual(Settings{}, parse(""));
 }
 
