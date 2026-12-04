@@ -10,16 +10,14 @@ Finished features are described in [Features](./FEATURES.md) and [Configuration]
 ## Status
 
 - [ ] Setting: **Visualization method**: Squares, Circles, Spheres
-- [ ] Delete while a scan is running
 - [ ] Delete on Linux and macOS (to the Trash)
 
 [Back to Top](#roadmap)
 
 ## Suggested Order
 
-1. **Delete while a scan is running**. A small change to the scanner's locking; see [Deleting](#deleting).
-2. **Delete on Linux and macOS**, to the Trash.
-3. **Visualization method**. The largest change: a second layout and drawing mode.
+1. **Delete on Linux and macOS**, to the Trash; see [Deleting](#deleting).
+2. **Visualization method**. The largest change: a second layout and drawing mode.
 
 [Back to Top](#roadmap)
 
@@ -55,7 +53,6 @@ A setting for how the treemap draws: **Squares** (today), **Circles**, or **Sphe
 
 ## Deleting
 
-- **While a scan is running**: today **Delete** is grayed out until the scan finishes. To allow it sooner, the scanner thread would apply the removal under its lock, so the tree stays consistent.
 - **On Linux and macOS**: move items to the Trash. On Linux use `gio trash` or the freedesktop.org trash layout; on macOS, Finder's move-to-trash.
 
 [Back to Top](#roadmap)

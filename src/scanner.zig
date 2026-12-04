@@ -14,6 +14,9 @@
 //!     pointers *and* their sizes under the lock. Immutable fields (`name`,
 //!     `is_dir`, `parent`) can be read lock-free once a node is visible.
 //!   * Node pointers are stable: nodes are arena-allocated and never moved.
+//!   * Deleting mid-scan: `abandon` marks a folder the worker is inside, so
+//!     it publishes nothing more there and backs out. `removeNode` then
+//!     unlinks it; the worker never touches an unlinked subtree again.
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -67,6 +70,9 @@ pub const Scan = struct {
     bytes_done: std.atomic.Value(u64),
     items_done: std.atomic.Value(u64),
     phase_raw: std.atomic.Value(u8),
+    /// The folder the worker is listing (or about to open). Read and written
+    /// only under `mutex`.
+    current: ?*Node = null,
 
     /// Begin scanning `path` (must be an absolute path). The returned scan owns
     /// a worker thread and an arena; release it with `deinit`.
@@ -163,12 +169,41 @@ pub const Scan = struct {
         return if (node.kinds) |k| k.* else @splat(0);
     }
 
+    /// Before deleting `node` mid-scan: if the worker is inside it (or about
+    /// to open it), mark it abandoned so the worker backs out and closes its
+    /// handles, and return true; wait for `workerInside` to turn false
+    /// before deleting. Returns false when the worker will never touch
+    /// `node` again (a file, or a folder already finished), so it needs no
+    /// waiting and keeps its full size.
+    pub fn abandon(self: *Scan, node: *Node) bool {
+        if (!node.is_dir) return false;
+        self.mutex.lock();
+        defer self.mutex.unlock();
+        if (!self.isScanning() or !self.insideLocked(node)) return false;
+        node.abandoned = true;
+        return true;
+    }
+
+    /// True while the worker is listing `node` or a folder inside it.
+    pub fn workerInside(self: *Scan, node: *Node) bool {
+        self.mutex.lock();
+        defer self.mutex.unlock();
+        return self.isScanning() and self.insideLocked(node);
+    }
+
+    fn insideLocked(self: *Scan, node: *Node) bool {
+        var cursor = self.current;
+        while (cursor) |n| : (cursor = n.parent) {
+            if (n == node) return true;
+        }
+        return false;
+    }
+
     /// Unlink `node` (after it was deleted on disk) and subtract its size and
-    /// item count from every ancestor. Only valid once the scan has stopped:
-    /// mid-scan the worker could still be publishing into this subtree.
+    /// item count from every ancestor. Safe mid-scan once the worker is out
+    /// of `node` (see `abandon`): a folder it has left is never revisited.
     /// Returns false if the node was not found under its parent.
     pub fn removeNode(self: *Scan, node: *Node) bool {
-        std.debug.assert(!self.isScanning());
         const parent = node.parent orelse return false;
 
         self.mutex.lock();
@@ -176,6 +211,8 @@ pub const Scan = struct {
 
         const index = std.mem.indexOfScalar(*Node, parent.children.items, node) orelse return false;
         _ = parent.children.orderedRemove(index);
+        // Nothing may be published into it from now on.
+        node.abandoned = true;
 
         const removed_size = node.size;
         const removed_kinds = kindsOf(node);
@@ -214,6 +251,7 @@ pub const Scan = struct {
             const old_items = countNodes(node) - 1;
             node.children.clearRetainingCapacity();
             node.unreadable = false;
+            node.abandoned = false;
 
             var cursor: ?*Node = node;
             while (cursor) |n| : (cursor = n.parent) {
@@ -267,7 +305,10 @@ pub const Scan = struct {
         };
         defer dir.close(io);
 
-        self.scanInto(io, dir, self.target);
+        if (self.enter(self.target)) {
+            self.scanInto(io, dir, self.target);
+            self.leave(self.target);
+        }
         self.setPhase(if (self.cancel_flag.load(.monotonic)) .cancelled else .done);
     }
 
@@ -284,7 +325,7 @@ pub const Scan = struct {
                 .sym_link => .link,
                 else => .file,
             };
-            self.addEntry(io, dir, entry.name, kind, null, node);
+            if (!self.addEntry(io, dir, entry.name, kind, null, node)) return;
         }
     }
 
@@ -325,7 +366,7 @@ pub const Scan = struct {
                 var name_buf: [max_name_units * 3]u8 = undefined;
                 const name = record.nameWtf8(&name_buf) orelse continue;
                 if (std.mem.eql(u8, name, ".") or std.mem.eql(u8, name, "..")) continue;
-                self.addEntry(io, dir, name, record.kind(), .{ .size = record.size, .modified = record.modified }, node);
+                if (!self.addEntry(io, dir, name, record.kind(), .{ .size = record.size, .modified = record.modified }, node)) return;
             }
         }
     }
@@ -333,6 +374,8 @@ pub const Scan = struct {
     /// Create a node for one directory entry, publish it immediately, and
     /// recurse into it if it is a directory. `known` holds the file's details
     /// when the listing already supplied them; otherwise the file is asked.
+    /// Returns false when `parent` is being deleted, so the caller stops
+    /// listing it.
     fn addEntry(
         self: *Scan,
         io: Io,
@@ -341,34 +384,37 @@ pub const Scan = struct {
         entry_kind: EntryKind,
         known: ?FileDetails,
         parent: *Node,
-    ) void {
+    ) bool {
         // Only the worker allocates from the arena, so this needs no lock.
-        const node = self.arena.create(Node) catch return;
-        const name = self.arena.dupe(u8, entry_name) catch return;
+        const node = self.arena.create(Node) catch return true;
+        const name = self.arena.dupe(u8, entry_name) catch return true;
         node.* = .{ .name = name, .parent = parent };
 
         switch (entry_kind) {
             .directory => {
                 node.is_dir = true;
-                const kinds = self.arena.create(file_types.Totals) catch return;
+                const kinds = self.arena.create(file_types.Totals) catch return true;
                 kinds.* = @splat(0);
                 node.kinds = kinds;
                 // Publish the empty folder first so it shows up right away and
                 // grows as its contents are found.
-                self.publish(node, 0);
+                // Entering it in the same locked step leaves no moment where
+                // it is visible (so deletable) but not yet marked as current.
+                if (!self.publishAndEnter(node)) return false;
+                defer self.leave(node);
                 var sub = dir.openDir(io, name, .{
                     .iterate = true,
                     .follow_symlinks = false,
                 }) catch {
                     node.unreadable = true;
-                    return;
+                    return true;
                 };
                 defer sub.close(io);
                 self.scanInto(io, sub, node);
             },
             // Never follow symlinks: count the link itself as negligible to
             // avoid cycles and double-counting the target.
-            .link => self.publish(node, 0),
+            .link => return self.publish(node, 0),
             .file => {
                 const details: FileDetails = known orelse if (dir.statFile(io, name, .{ .follow_symlinks = false })) |st|
                     .{ .size = st.size, .modified = st.mtime.toSeconds() }
@@ -376,20 +422,51 @@ pub const Scan = struct {
                     .{ .size = self.lockedFileSize(node) orelse 0 };
                 const size = details.size;
                 node.modified = details.modified;
-                self.publish(node, size);
+                if (!self.publish(node, size)) return false;
                 _ = self.bytes_done.fetchAdd(size, .monotonic);
             },
         }
+        return true;
+    }
+
+    /// Mark `node` as the folder being scanned, unless it is being deleted.
+    fn enter(self: *Scan, node: *Node) bool {
+        self.mutex.lock();
+        defer self.mutex.unlock();
+        if (abandonedLocked(node)) return false;
+        self.current = node;
+        return true;
+    }
+
+    fn leave(self: *Scan, node: *Node) void {
+        self.mutex.lock();
+        defer self.mutex.unlock();
+        self.current = node.parent;
     }
 
     /// Link `node` into its parent and add `size` to every ancestor, as one
-    /// atomic step with respect to readers.
-    fn publish(self: *Scan, node: *Node, size: u64) void {
-        const parent = node.parent orelse return;
-        const kind = @intFromEnum(file_types.kindOf(node.name));
+    /// atomic step with respect to readers. Returns false, publishing
+    /// nothing, when the parent is being deleted.
+    fn publish(self: *Scan, node: *Node, size: u64) bool {
         self.mutex.lock();
         defer self.mutex.unlock();
-        parent.children.append(self.arena, node) catch return;
+        return self.publishLocked(node, size);
+    }
+
+    /// Publish an empty folder and mark it as the one being scanned.
+    fn publishAndEnter(self: *Scan, node: *Node) bool {
+        self.mutex.lock();
+        defer self.mutex.unlock();
+        if (!self.publishLocked(node, 0)) return false;
+        self.current = node;
+        return true;
+    }
+
+    fn publishLocked(self: *Scan, node: *Node, size: u64) bool {
+        const parent = node.parent orelse return true;
+        const kind = @intFromEnum(file_types.kindOf(node.name));
+        if (abandonedLocked(parent)) return false;
+        parent.children.append(self.arena, node) catch return true;
         node.size = size;
         var ancestor: ?*Node = parent;
         while (ancestor) |a| : (ancestor = a.parent) {
@@ -397,6 +474,7 @@ pub const Scan = struct {
             if (a.kinds) |k| k[kind] +|= size;
         }
         _ = self.items_done.fetchAdd(1, .monotonic);
+        return true;
     }
 
     fn setPhase(self: *Scan, p: Phase) void {
@@ -514,7 +592,16 @@ const DirRecordIterator = struct {
     }
 };
 
-/// Number of nodes in the subtree rooted at `node`, including `node`.
+/// True if `node` or a folder above it is being deleted. Call with the lock
+/// held.
+fn abandonedLocked(node: *const Node) bool {
+    var cursor: ?*const Node = node;
+    while (cursor) |n| : (cursor = n.parent) {
+        if (n.abandoned) return true;
+    }
+    return false;
+}
+
 /// The bytes of each kind of file `node` holds: its totals for a folder,
 /// or its own size under its kind for a file. Call with the lock held.
 fn kindsOf(node: *const Node) file_types.Totals {
@@ -529,6 +616,7 @@ fn subtractKinds(node: *Node, amounts: *const file_types.Totals) void {
     for (k, amounts) |*total, amount| total.* -|= amount;
 }
 
+/// Number of nodes in the subtree rooted at `node`, including `node`.
 fn countNodes(node: *const Node) u64 {
     var total: u64 = 1;
     for (node.children.items) |child| total += countNodes(child);
@@ -796,6 +884,125 @@ test "removeNode keeps every total consistent" {
     // Removing it again is a no-op that reports not-found.
     try std.testing.expect(!scan.removeNode(deep));
     try std.testing.expectEqual(@as(u64, 140), scan.rootSize());
+}
+
+test "a folder abandoned mid-scan takes no more entries and can be removed" {
+    const gpa = std.testing.allocator;
+    var threaded = Io.Threaded.init(gpa, .{});
+    defer threaded.deinit();
+    const io = threaded.io();
+
+    const base = "ztmp_scanner_abandon";
+    var cwd = Io.Dir.cwd();
+    cwd.deleteTree(io, base) catch {};
+    defer cwd.deleteTree(io, base) catch {};
+    try cwd.createDirPath(io, base);
+    var path_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const abs_len = try cwd.realPathFile(io, base, &path_buf);
+    const scan = try Scan.start(gpa, path_buf[0..abs_len]);
+    defer scan.deinit();
+    scan.wait();
+
+    // Play the worker by hand: root/{keep.bin=10, sub/{a.bin=5}}, with the
+    // worker inside sub.
+    scan.setPhase(.scanning);
+    const keep = try scan.arena.create(Node);
+    keep.* = .{ .name = "keep.bin", .parent = scan.root };
+    try std.testing.expect(scan.publish(keep, 10));
+    const sub = try scan.arena.create(Node);
+    const sub_kinds = try scan.arena.create(file_types.Totals);
+    sub_kinds.* = @splat(0);
+    sub.* = .{ .name = "sub", .is_dir = true, .kinds = sub_kinds, .parent = scan.root };
+    try std.testing.expect(scan.publish(sub, 0));
+    try std.testing.expect(scan.enter(sub));
+    const a = try scan.arena.create(Node);
+    a.* = .{ .name = "a.bin", .parent = sub };
+    try std.testing.expect(scan.publish(a, 5));
+
+    // A file, or a folder the worker isn't in, needs no abandoning.
+    try std.testing.expect(!scan.abandon(keep));
+    try std.testing.expect(scan.abandon(sub));
+    try std.testing.expect(scan.workerInside(sub));
+
+    // The worker's next entry in sub is refused, and so is entering a
+    // folder inside it.
+    const b = try scan.arena.create(Node);
+    b.* = .{ .name = "b.bin", .parent = sub };
+    try std.testing.expect(!scan.publish(b, 1000));
+    const inner = try scan.arena.create(Node);
+    inner.* = .{ .name = "inner", .is_dir = true, .parent = sub };
+    try std.testing.expect(!scan.enter(inner));
+    try std.testing.expectEqual(@as(u64, 15), scan.rootSize());
+
+    scan.leave(sub);
+    try std.testing.expect(!scan.workerInside(sub));
+    try std.testing.expect(scan.removeNode(sub));
+    try std.testing.expectEqual(@as(u64, 10), scan.rootSize());
+    try expectConsistent(scan.root);
+
+    // The rest of the scan carries on as usual.
+    const later = try scan.arena.create(Node);
+    later.* = .{ .name = "later.bin", .parent = scan.root };
+    try std.testing.expect(scan.publish(later, 3));
+    try std.testing.expectEqual(@as(u64, 13), scan.rootSize());
+    try expectConsistent(scan.root);
+    scan.setPhase(.done);
+}
+
+test "deleting folders while the scan runs keeps every total consistent" {
+    const gpa = std.testing.allocator;
+    var threaded = Io.Threaded.init(gpa, .{});
+    defer threaded.deinit();
+    const io = threaded.io();
+
+    // 30 folders of 4 subfolders of 10 files each.
+    const base = "ztmp_scanner_delete_live";
+    var cwd = Io.Dir.cwd();
+    cwd.deleteTree(io, base) catch {};
+    defer cwd.deleteTree(io, base) catch {};
+    var name_buf: [96]u8 = undefined;
+    for (0..30) |d| {
+        for (0..4) |e| {
+            const dir_name = try std.fmt.bufPrint(&name_buf, base ++ "/d{d}/e{d}", .{ d, e });
+            try cwd.createDirPath(io, dir_name);
+            for (0..10) |f| {
+                var file_buf: [128]u8 = undefined;
+                const file_name = try std.fmt.bufPrint(&file_buf, "{s}/f{d}.bin", .{ dir_name, f });
+                try cwd.writeFile(io, .{ .sub_path = file_name, .data = "0123456789" });
+            }
+        }
+    }
+
+    var path_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const abs_len = try cwd.realPathFile(io, base, &path_buf);
+    const scan = try Scan.start(gpa, path_buf[0..abs_len]);
+    defer scan.deinit();
+
+    // While it runs, keep removing the newest top-level folder, as the UI
+    // does: abandon, wait for the worker to leave, then unlink. Only the
+    // tree is changed; the files stay on disk.
+    var kids: std.ArrayList(ChildSnapshot) = .empty;
+    defer kids.deinit(gpa);
+    var removed: usize = 0;
+    while (scan.isScanning()) {
+        _ = try scan.snapshotChildren(scan.root, &kids, gpa);
+        if (kids.items.len == 0) continue;
+        const target = kids.items[kids.items.len - 1].node;
+        if (scan.abandon(target)) {
+            while (scan.workerInside(target)) std.atomic.spinLoopHint();
+        }
+        if (scan.removeNode(target)) removed += 1;
+    }
+    scan.wait();
+
+    try std.testing.expect(removed > 0);
+    try expectConsistent(scan.root);
+    try std.testing.expectEqual(countNodes(scan.root) - 1, scan.itemsScanned());
+    for (scan.root.children.items) |child| {
+        try std.testing.expect(!child.abandoned);
+        // Every folder left was scanned in full: 4 subfolders of 100 bytes.
+        try std.testing.expectEqual(@as(u64, 400), child.size);
+    }
 }
 
 test "buildPathAlloc joins the parent chain" {

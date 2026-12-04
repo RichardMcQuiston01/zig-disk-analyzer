@@ -67,8 +67,8 @@ The menu shows the item's name at the top, then these choices:
 | **Copy Path** | Both | Copies the item's full path, such as `C:\Program Files\Windows Kits`, so you can paste it elsewhere. |
 | **Delete (to Recycle Bin)** | Both | Asks you to confirm, then moves the item to the Recycle Bin. |
 
-While a scan is running, Delete is grayed out and reads **Delete (after the scan finishes)**.
-On Linux and macOS, it reads **Delete (Windows only)**.
+Delete works while a scan is still running. If the scan is inside the folder you delete, it stops there first, so Windows can move the folder. If you then cancel, or the folder can't be moved, that folder is scanned again once the scan finishes, so its size is right.
+On Linux and macOS, Delete is grayed out and reads **Delete (Windows only)**.
 
 To close the menu, press Esc or click anywhere else.
 
