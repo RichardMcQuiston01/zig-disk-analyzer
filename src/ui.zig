@@ -34,6 +34,7 @@ const ChildSnapshot = scanner.ChildSnapshot;
 const Settings = settings_mod.Settings;
 const ThemeChoice = settings_mod.ThemeChoice;
 const palette_store = @import("palette_store.zig");
+const file_dialog = @import("file_dialog.zig");
 const FontChoice = settings_mod.FontChoice;
 const SizeChoice = settings_mod.SizeChoice;
 const MinSizeChoice = settings_mod.MinSizeChoice;
@@ -244,6 +245,38 @@ const TextField = struct {
 };
 
 const EditorFocus = enum { none, name, hex };
+/// A question shown over the palette editor.
+const EditorModal = enum { none, export_choice, import_question };
+
+/// A palette file being imported. It goes one palette at a time, pausing
+/// to ask when a name is already used.
+const ImportQueue = struct {
+    items: [palette_mod.max_palettes]palette_mod.Palette = undefined,
+    len: usize = 0,
+    /// The palette to import next (or being asked about).
+    next: usize = 0,
+    added: usize = 0,
+    replaced: usize = 0,
+    skipped: usize = 0,
+    /// Identical to one already here, so left alone without asking.
+    same: usize = 0,
+    /// The library was full, so the rest were left out.
+    full: bool = false,
+    /// "Do this for the rest" is ticked.
+    for_rest: bool = false,
+    /// The answer to every remaining name question, once given with
+    /// "Do this for the rest".
+    answer_all: ?palette_store.ImportChoice = null,
+    /// The palette added or replaced last, to select when done.
+    last: ?usize = null,
+    /// The file's name, for messages.
+    source_buf: [96]u8 = undefined,
+    source_len: usize = 0,
+
+    fn source(self: *const ImportQueue) []const u8 {
+        return self.source_buf[0..self.source_len];
+    }
+};
 const EditorDrag = enum { none, shade, hue };
 
 const PaletteEditor = struct {
@@ -268,6 +301,9 @@ const PaletteEditor = struct {
     focus_set_by_code: bool = false,
     /// The whole text is selected: the next typed character replaces it.
     select_all: bool = false,
+    modal: EditorModal = .none,
+    /// A palette file being imported, owned by the editor.
+    import: ?*ImportQueue = null,
 };
 
 const month_names = [_][:0]const u8{ "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
@@ -696,6 +732,8 @@ pub const App = struct {
         }
 
         self.drawFooter();
+
+        self.takeDroppedFiles(top_at_start);
 
         const top_now = self.overlay();
         input_enabled = top_now == top_at_start;
@@ -2288,6 +2326,7 @@ pub const App = struct {
         if (self.editor == null) return;
         const ed = &self.editor.?;
         self.commitName(ed);
+        if (ed.import) |queue| self.gpa.destroy(queue);
         if (ed.dirty) self.savePalettes();
         self.editor = null;
     }
@@ -2467,6 +2506,12 @@ pub const App = struct {
         rl.drawRectangleRounded(panel, 0.03, 8, theme.panel);
         rl.drawRectangleLines(panel, 1, theme.border);
 
+        // While a question is open, it alone takes input.
+        const input_before = input_enabled;
+        const modal_open = ed.modal != .none;
+        if (modal_open) input_enabled = false;
+        defer input_enabled = input_before;
+
         // Esc ends typing first, then closes the editor.
         const escape = input_enabled and rl.keyPressed(rl.key_escape);
         if (escape and ed.focus != .none) {
@@ -2512,13 +2557,21 @@ pub const App = struct {
         if (was_naming and ed.focus != .name) self.commitName(ed);
 
         const clicked_outside = clicked() and ed.drag == .none and !rl.pointInRect(rl.mousePosition(), panel);
-        if (done or clicked_outside) self.closePaletteEditor();
+        if (done or clicked_outside) {
+            self.closePaletteEditor();
+            return;
+        }
+
+        if (modal_open) {
+            input_enabled = input_before;
+            self.drawEditorModal(ed, panel);
+        }
     }
 
     fn drawPaletteList(self: *App, ed: *PaletteEditor, area: rl.Rectangle) void {
         const btn_h = self.typo.pxF(text_status) + self.s(14);
         const gap = self.s(6);
-        const list = rl.Rectangle{ .x = area.x, .y = area.y, .width = area.width, .height = area.height - btn_h - gap };
+        const list = rl.Rectangle{ .x = area.x, .y = area.y, .width = area.width, .height = area.height - (btn_h + gap) * 2 };
         rl.drawRectangleRec(list, theme.bg);
         rl.drawRectangleLines(list, 1, theme.border);
 
@@ -2562,8 +2615,20 @@ pub const App = struct {
         rl.endScissor();
         if (pick) |i| self.selectPalette(i);
 
-        // New, Duplicate, and Delete (or Reset for a built-in).
-        const by = area.y + area.height - btn_h;
+        // Import and Export, at the bottom.
+        const half = (area.width - gap) / 2;
+        const io_y = area.y + area.height - btn_h;
+        if (self.boxButton(.{ .x = area.x, .y = io_y, .width = half, .height = btn_h }, "Import...", ed.import == null)) {
+            self.commitName(ed);
+            self.importWithDialog();
+        }
+        if (self.boxButton(.{ .x = area.x + half + gap, .y = io_y, .width = half, .height = btn_h }, "Export...", true)) {
+            self.commitName(ed);
+            ed.modal = .export_choice;
+        }
+
+        // Above them: New, Duplicate, and Delete (or Reset for a built-in).
+        const by = io_y - gap - btn_h;
         const bw = (area.width - gap * 2) / 3;
         const p = self.editedPalette(ed);
         const room = self.palettes.len < palette_mod.max_palettes;
@@ -2611,6 +2676,353 @@ pub const App = struct {
         ed.focus = .name;
         ed.focus_set_by_code = true;
         ed.select_all = true;
+    }
+
+    // --- import and export -------------------------------------------------------
+
+    /// Import files dropped onto the window. Only while nothing else (like
+    /// a delete confirmation) is in the way.
+    fn takeDroppedFiles(self: *App, top_at_start: Overlay) void {
+        const dropped = rl.droppedFiles() orelse return;
+        defer dropped.deinit();
+        switch (top_at_start) {
+            .none, .settings, .palettes => {},
+            else => return,
+        }
+        for (dropped.paths()) |path_z| {
+            const path = std.mem.span(path_z);
+            if (std.ascii.endsWithIgnoreCase(path, ".json")) {
+                self.importFromFile(path);
+                return;
+            }
+        }
+        self.notify(.info, "Nothing to import", .{}, "Drop a palette file (.json) to import its palettes.", .{});
+    }
+
+    fn importWithDialog(self: *App) void {
+        if (!file_dialog.supported()) {
+            self.notify(.info, "Drag a palette file here", .{}, "Drop a palette file (.json) onto the window to import it.", .{});
+            return;
+        }
+        var path_buf: [4096]u8 = undefined;
+        switch (file_dialog.openJson(rl.windowHandle(), "Import palettes", &path_buf)) {
+            .picked => |path| self.importFromFile(path),
+            .cancelled => {},
+            .failed => |code| self.notify(.failure, "Couldn't open the file picker", .{}, "Windows reported error {d}.", .{code}),
+        }
+    }
+
+    fn importFromFile(self: *App, path: []const u8) void {
+        if (self.editor == null) self.openPaletteEditor();
+        const ed = &self.editor.?;
+        if (ed.import != null) {
+            self.notify(.info, "Already importing", .{}, "Finish the current import first.", .{});
+            return;
+        }
+        self.commitName(ed);
+        const base = std.fs.path.basename(path);
+        const text = file_dialog.readFile(self.gpa, path, palette_store.max_file_size) orelse {
+            self.notify(.failure, "Couldn't import {s}", .{base}, "It couldn't be read, or is larger than {d} KB.", .{palette_store.max_file_size / 1024});
+            return;
+        };
+        defer self.gpa.free(text);
+
+        const queue = self.gpa.create(ImportQueue) catch {
+            self.notify(.failure, "Couldn't import {s}", .{base}, "Out of memory.", .{});
+            return;
+        };
+        queue.* = .{};
+        var problem: palette_store.Problem = .{};
+        queue.len = palette_store.parse(self.gpa, text, &queue.items, &problem) catch {
+            self.gpa.destroy(queue);
+            self.notify(.failure, "Couldn't import {s}", .{base}, "{s} Nothing was imported.", .{problem.text()});
+            return;
+        };
+        if (queue.len == 0) {
+            self.gpa.destroy(queue);
+            self.notify(.info, "Nothing to import", .{}, "{s} has no palettes.", .{base});
+            return;
+        }
+        const n = @min(base.len, queue.source_buf.len);
+        @memcpy(queue.source_buf[0..n], base[0..n]);
+        queue.source_len = n;
+        ed.import = queue;
+        self.continueImport();
+    }
+
+    /// Import palettes until one needs a question, or all are done.
+    fn continueImport(self: *App) void {
+        if (self.editor == null) return;
+        const editor = &self.editor.?;
+        const queue = editor.import orelse return;
+        while (queue.next < queue.len) {
+            const p = &queue.items[queue.next];
+            if (palette_store.alreadyHave(&self.palettes, p)) {
+                queue.same += 1;
+                queue.next += 1;
+                continue;
+            }
+            const choice = if (palette_store.conflictFor(&self.palettes, p) == null)
+                palette_store.ImportChoice.keep_both
+            else
+                queue.answer_all orelse {
+                    editor.modal = .import_question;
+                    return;
+                };
+            self.importOne(queue, choice);
+            if (queue.full) break;
+        }
+        self.finishImport();
+    }
+
+    fn importOne(self: *App, queue: *ImportQueue, choice: palette_store.ImportChoice) void {
+        const p = queue.items[queue.next];
+        const clash = palette_store.conflictFor(&self.palettes, &p);
+        switch (palette_store.importPalette(&self.palettes, p, choice)) {
+            .added => {
+                queue.added += 1;
+                queue.last = self.palettes.len - 1;
+            },
+            .replaced => {
+                queue.replaced += 1;
+                queue.last = clash;
+            },
+            .skipped => queue.skipped += 1,
+            .full => {
+                queue.full = true;
+                return;
+            },
+        }
+        queue.next += 1;
+    }
+
+    fn answerImport(self: *App, choice: palette_store.ImportChoice) void {
+        const ed = &self.editor.?;
+        const queue = ed.import orelse return;
+        ed.modal = .none;
+        if (queue.for_rest) queue.answer_all = choice;
+        self.importOne(queue, choice);
+        if (queue.full) {
+            self.finishImport();
+        } else {
+            self.continueImport();
+        }
+    }
+
+    /// Say what was imported, save, and show the last palette imported.
+    fn finishImport(self: *App) void {
+        const ed = &self.editor.?;
+        const queue = ed.import orelse return;
+        defer {
+            self.gpa.destroy(queue);
+            ed.import = null;
+        }
+        ed.modal = .none;
+        const changed = queue.added + queue.replaced;
+        if (changed > 0) {
+            ed.dirty = true;
+            self.savePalettes();
+            if (queue.last) |i| {
+                self.selectPalette(i);
+                const row_h = self.typo.pxF(text_body) + self.s(14);
+                ed.list_scroll = @as(f32, @floatFromInt(i)) * row_h;
+            }
+        }
+
+        var detail_buf: [200]u8 = undefined;
+        var w: PartList = .{ .buf = &detail_buf };
+        if (queue.added > 0) w.part("{d} added", .{queue.added});
+        if (queue.replaced > 0) w.part("{d} replaced", .{queue.replaced});
+        if (queue.skipped > 0) w.part("{d} skipped", .{queue.skipped});
+        if (queue.same > 0) w.part("{d} already here", .{queue.same});
+        if (queue.full) w.part("the rest left out: at most {d} palettes", .{palette_mod.max_palettes});
+        const detail = w.text();
+
+        if (changed == 0) {
+            self.notify(.info, "Nothing new in {s}", .{queue.source()}, "{s}.", .{detail});
+        } else {
+            const plural: []const u8 = if (changed == 1) "" else "s";
+            self.notify(if (queue.full) .failure else .success, "Imported {d} palette{s}", .{ changed, plural }, "{s}.", .{detail});
+        }
+    }
+
+    /// Save one palette, or all the new and changed ones, as a file to share.
+    fn exportPalettes(self: *App, all: bool) void {
+        const ed = &self.editor.?;
+        ed.modal = .none;
+        self.commitName(ed);
+
+        var list: [palette_mod.max_palettes]palette_mod.Palette = undefined;
+        var count: usize = 1;
+        var name_buf: [palette_mod.max_name_len + 16]u8 = undefined;
+        var suggested: []const u8 = undefined;
+        if (all) {
+            count = palette_store.changedPalettes(&self.palettes, &list);
+            if (count == 0) return;
+            suggested = "DiskMosaic palettes.json";
+        } else {
+            list[0] = self.editedPalette(ed).*;
+            suggested = palette_store.exportFileName(&name_buf, list[0].name());
+        }
+
+        const buf = self.gpa.alloc(u8, palette_store.max_file_size) catch {
+            self.notify(.failure, "Couldn't export", .{}, "Out of memory.", .{});
+            return;
+        };
+        defer self.gpa.free(buf);
+        const text = palette_store.format(buf[0 .. buf.len - 1], list[0..count], false) orelse {
+            self.notify(.failure, "Couldn't export", .{}, "There is too much to save.", .{});
+            return;
+        };
+        buf[text.len] = 0;
+        const text_z = buf[0..text.len :0];
+
+        var path_buf: [4096]u8 = undefined;
+        var path: []const u8 = undefined;
+        const beside_app = !file_dialog.supported();
+        if (beside_app) {
+            path = std.fmt.bufPrint(&path_buf, "{s}{s}", .{ std.mem.span(rl.applicationDirectory()), suggested }) catch return;
+        } else {
+            switch (file_dialog.saveJson(rl.windowHandle(), "Export palettes", suggested, &path_buf)) {
+                .picked => |picked| path = picked,
+                .cancelled => return,
+                .failed => |code| {
+                    self.notify(.failure, "Couldn't open the file picker", .{}, "Windows reported error {d}.", .{code});
+                    return;
+                },
+            }
+        }
+
+        const base = std.fs.path.basename(path);
+        if (!file_dialog.writeFile(path, text_z)) {
+            self.notify(.failure, "Couldn't export", .{}, "{s} couldn't be written there.", .{base});
+            return;
+        }
+        if (all) {
+            const plural: []const u8 = if (count == 1) "" else "s";
+            self.notify(.success, "Exported {d} palette{s}", .{ count, plural }, "Saved as {s}{s}", .{ base, if (beside_app) ", next to the app." else "." });
+        } else {
+            self.notify(.success, "Exported \"{s}\"", .{list[0].name()}, "Saved as {s}{s}", .{ base, if (beside_app) ", next to the app." else "." });
+        }
+        if (beside_app) shell.revealInFolder(self.gpa, path) catch {};
+    }
+
+    /// The export choice or an import question, over the editor.
+    fn drawEditorModal(self: *App, ed: *PaletteEditor, panel: rl.Rectangle) void {
+        rl.drawRectangleRec(panel, rl.fade(theme.bg, 0.6));
+        const pad = self.s(20);
+        const w = @min(panel.width - self.s(60), self.s(480));
+        const btn_h = self.typo.pxF(text_body) + self.s(16);
+        const line_h = self.typo.pxF(text_body) + self.s(8);
+        const heading_h = self.typo.pxF(text_heading) + self.s(14);
+        const gap = self.s(8);
+
+        switch (ed.modal) {
+            .none => {},
+            .export_choice => {
+                const h = pad * 2 + heading_h + line_h + btn_h * 3 + gap * 2;
+                const box = self.modalBox(panel, w, h);
+                var y = box.y + pad;
+                self.typo.draw("Export palettes", box.x + pad, y, text_heading, theme.text);
+                y += heading_h;
+                self.typo.draw("Save a file you can share or keep as a backup.", box.x + pad, y, text_status, theme.text_dim);
+                y += line_h;
+
+                const bw = box.width - pad * 2;
+                var label_buf: [128]u8 = undefined;
+                const one = std.fmt.bufPrint(label_buf[0..64], "This palette: {s}", .{self.editedPalette(ed).name()}) catch "This palette";
+                var fit_buf: [128]u8 = undefined;
+                const one_z = self.typo.fit(&fit_buf, one, bw - self.s(24), text_body);
+                if (self.boxButton(.{ .x = box.x + pad, .y = y, .width = bw, .height = btn_h }, one_z.ptr, true)) {
+                    self.exportPalettes(false);
+                    return;
+                }
+                y += btn_h + gap;
+                var scratch: [palette_mod.max_palettes]palette_mod.Palette = undefined;
+                const changed = palette_store.changedPalettes(&self.palettes, &scratch);
+                const all_label = if (changed == 0)
+                    printZ(&label_buf, "All new and changed palettes (none yet)", .{})
+                else
+                    printZ(&label_buf, "All new and changed palettes ({d})", .{changed});
+                if (self.boxButton(.{ .x = box.x + pad, .y = y, .width = bw, .height = btn_h }, all_label.ptr, changed > 0)) {
+                    self.exportPalettes(true);
+                    return;
+                }
+                y += btn_h + gap;
+                var right = box.x + box.width - pad;
+                const cancel = self.button(&right, y, "Cancel");
+                const escape = input_enabled and rl.keyPressed(rl.key_escape);
+                const outside = clicked() and !rl.pointInRect(rl.mousePosition(), box);
+                if (cancel or escape or outside) ed.modal = .none;
+            },
+            .import_question => {
+                const queue = ed.import orelse {
+                    ed.modal = .none;
+                    return;
+                };
+                const p = &queue.items[queue.next];
+                // How many after this one will also need an answer.
+                var more: usize = 0;
+                for (queue.items[queue.next + 1 .. queue.len]) |*later| {
+                    if (palette_store.conflictFor(&self.palettes, later) != null and !palette_store.alreadyHave(&self.palettes, later)) more += 1;
+                }
+                const check_h: f32 = if (more > 0) line_h + gap else 0;
+                const h = pad * 2 + heading_h + line_h * 2 + check_h + btn_h + gap;
+                const box = self.modalBox(panel, w, h);
+                var y = box.y + pad;
+                const tw = box.width - pad * 2;
+
+                var buf: [160]u8 = undefined;
+                var fit_buf: [160]u8 = undefined;
+                const title = std.fmt.bufPrint(&buf, "You already have \"{s}\"", .{p.name()}) catch "You already have this palette";
+                self.typo.draw(self.typo.fit(&fit_buf, title, tw, text_heading).ptr, box.x + pad, y, text_heading, theme.text);
+                y += heading_h;
+                const from = std.fmt.bufPrint(&buf, "{s} has a palette with the same name.", .{queue.source()}) catch "";
+                self.typo.draw(self.typo.fit(&fit_buf, from, tw, text_status).ptr, box.x + pad, y, text_status, theme.text_dim);
+                y += line_h;
+                self.typo.draw("Replace yours, keep both, or skip this one?", box.x + pad, y, text_status, theme.text_dim);
+                y += line_h;
+
+                if (more > 0) {
+                    const size = self.s(16);
+                    const tick = rl.Rectangle{ .x = box.x + pad, .y = y + (line_h - size) / 2, .width = size, .height = size };
+                    const label = printZ(&buf, "Do the same for the other {d}", .{more});
+                    const row = rl.Rectangle{ .x = tick.x, .y = y, .width = size + self.s(8) + self.typo.measure(label.ptr, text_status), .height = line_h };
+                    const hovered = hovering(row);
+                    rl.drawRectangleLines(tick, 1, if (hovered) theme.accent else theme.border);
+                    if (queue.for_rest) {
+                        const inset = self.s(4);
+                        rl.drawRectangleRec(.{ .x = tick.x + inset, .y = tick.y + inset, .width = size - inset * 2, .height = size - inset * 2 }, theme.accent);
+                    }
+                    self.typo.drawCentered(label.ptr, tick.x + size + self.s(8), y, line_h, text_status, theme.text);
+                    if (hovered and clicked()) queue.for_rest = !queue.for_rest;
+                    y += line_h + gap;
+                }
+
+                y += gap;
+                var right = box.x + box.width - pad;
+                const skip = self.button(&right, y, "Skip");
+                const keep = self.button(&right, y, "Keep both");
+                const replace = self.button(&right, y, "Replace");
+                const escape = input_enabled and rl.keyPressed(rl.key_escape);
+                if (replace) {
+                    self.answerImport(.replace);
+                } else if (keep) {
+                    self.answerImport(.keep_both);
+                } else if (skip or escape) {
+                    self.answerImport(.skip);
+                }
+            },
+        }
+    }
+
+    /// A dialog box centered on `panel`.
+    fn modalBox(self: *App, panel: rl.Rectangle, w: f32, h: f32) rl.Rectangle {
+        const box = rl.Rectangle{ .x = @round(panel.x + (panel.width - w) / 2), .y = @round(panel.y + (panel.height - h) / 2), .width = w, .height = h };
+        rl.drawRectangleRounded(box, 0.04, 8, theme.panel);
+        rl.drawRectangleLines(box, 1, theme.accent);
+        _ = self;
+        return box;
     }
 
     fn drawPaletteColors(self: *App, ed: *PaletteEditor, x: f32, top: f32, w: f32, bottom: f32) void {
@@ -3100,6 +3512,22 @@ fn toZ(buf: []u8, text: []const u8) [:0]const u8 {
     buf[n] = 0;
     return buf[0..n :0];
 }
+
+/// Joins short phrases with ", ", as in "2 added, 1 skipped".
+const PartList = struct {
+    buf: []u8,
+    len: usize = 0,
+
+    fn part(self: *PartList, comptime fmt: []const u8, args: anytype) void {
+        const sep: []const u8 = if (self.len == 0) "" else ", ";
+        const written = std.fmt.bufPrint(self.buf[self.len..], "{s}" ++ fmt, .{sep} ++ args) catch return;
+        self.len += written.len;
+    }
+
+    fn text(self: *const PartList) []const u8 {
+        return self.buf[0..self.len];
+    }
+};
 
 fn printZ(buf: []u8, comptime fmt: []const u8, args: anytype) [:0]const u8 {
     const written = std.fmt.bufPrint(buf[0 .. buf.len - 1], fmt, args) catch buf[0..0];

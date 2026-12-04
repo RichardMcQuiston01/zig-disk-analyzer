@@ -131,6 +131,14 @@ extern fn IsKeyPressedRepeat(key: c_int) bool;
 extern fn IsKeyDown(key: c_int) bool;
 extern fn GetCharPressed() c_int;
 extern fn GetClipboardText() ?[*:0]const u8;
+const FilePathList = extern struct {
+    capacity: c_uint,
+    count: c_uint,
+    paths: [*][*:0]u8,
+};
+extern fn IsFileDropped() bool;
+extern fn LoadDroppedFiles() FilePathList;
+extern fn UnloadDroppedFiles(files: FilePathList) void;
 extern fn CheckCollisionPointRec(point: Vector2, rec: Rectangle) bool;
 
 extern fn BeginScissorMode(x: c_int, y: c_int, w: c_int, h: c_int) void;
@@ -346,6 +354,22 @@ pub fn charPressed() u21 {
 }
 pub fn clipboardText() ?[*:0]const u8 {
     return GetClipboardText();
+}
+
+/// Files dropped onto the window this frame. Call `deinit` when done.
+pub const DroppedFiles = struct {
+    list: FilePathList,
+
+    pub fn paths(self: *const DroppedFiles) []const [*:0]u8 {
+        return self.list.paths[0..self.list.count];
+    }
+    pub fn deinit(self: DroppedFiles) void {
+        UnloadDroppedFiles(self.list);
+    }
+};
+pub fn droppedFiles() ?DroppedFiles {
+    if (!IsFileDropped()) return null;
+    return .{ .list = LoadDroppedFiles() };
 }
 
 pub fn rgb(r: u8, g: u8, b: u8) Color {
