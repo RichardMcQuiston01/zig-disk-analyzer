@@ -2,7 +2,7 @@
 
 [Back to README](./README.md)
 
-| [Status](#status) | [Suggested Order](#suggested-order) | [Drive Picker](#drive-picker) | [Themes](#themes) | [Tile Colors](#tile-colors) | [Palette Editor](#palette-editor) | [Sharing Palettes](#sharing-palettes) | [Explorer Right-Click Menu](#explorer-right-click-menu) | [Visualization Method](#visualization-method) | [Deleting](#deleting) |
+| [Status](#status) | [Suggested Order](#suggested-order) | [Drive Picker](#drive-picker) | [Themes](#themes) | [Tile Colors](#tile-colors) | [Palette Editor](#palette-editor) | [Sharing Palettes](#sharing-palettes) | [Visualization Method](#visualization-method) | [Deleting](#deleting) |
 
 Planned features, with notes on how each could be built.
 Finished features are described in [Features](./FEATURES.md) and [Configuration](./CONFIGURATION.md), not here.
@@ -16,7 +16,6 @@ Finished features are described in [Features](./FEATURES.md) and [Configuration]
 - [ ] Seasonal and holiday palettes, plus a **Seasonal** choice that follows the calendar
 - [ ] Palette editor: change colors and date rules, and create new palettes
 - [ ] Import and export palettes as JSON files, for sharing
-- [ ] Windows Explorer right-click menu: **Scan with DiskMosaic**
 - [ ] Setting: **Visualization method**: Squares, Circles, Spheres
 - [ ] Delete while a scan is running
 - [ ] Delete on Linux and macOS (to the Trash)
@@ -26,11 +25,9 @@ Finished features are described in [Features](./FEATURES.md) and [Configuration]
 ## Suggested Order
 
 1. **Drive picker items.** Small and independent.
-2. **Command-line path.** Let `diskmosaic.exe "D:\Photos"` start scanning that drive or folder. The Explorer menu needs this, and it is useful on its own.
-3. **Themes.** Today every UI color is a fixed constant. Moving them into a theme that can be swapped at run time is the main work, and the tile palettes build on it.
-4. **Tile palettes**, then the **seasonal palettes**. Build them on the same data the editor will use (below), so the built-in palettes are just palettes the app ships with.
-5. **Palette editor**, then **import and export**.
-6. **Explorer right-click menu.**
+2. **Themes.** Today every UI color is a fixed constant. Moving them into a theme that can be swapped at run time is the main work, and the tile palettes build on it.
+3. **Tile palettes**, then the **seasonal palettes**. Build them on the same data the editor will use (below), so the built-in palettes are just palettes the app ships with.
+4. **Palette editor**, then **import and export**.
 
 [Back to Top](#roadmap)
 
@@ -203,23 +200,6 @@ The file is plain, readable JSON, so it can be shared in a forum post, a gist, o
 - **Same name as an existing palette**: ask **Replace**, **Keep both** (the import gets "(2)" added), or **Skip**.
 - **Saving and opening files**: the Windows Save and Open dialogs (`GetSaveFileNameW`, `GetOpenFileNameW`), so people can pick any folder. Elsewhere, save next to the exe and rely on drag-and-drop to import.
 - **Safety**: an imported file only holds colors, names and dates. The app never runs anything from it, so sharing palettes carries no risk.
-
-[Back to Top](#roadmap)
-
-## Explorer Right-Click Menu
-
-Yes, this is possible. Add a **Scan with DiskMosaic** item to the right-click menu for drives and folders in Windows Explorer. One item covering both is simpler than separate "Scan Drive" and "Scan Folder" items, since the app can tell which it was given.
-
-- **First, the command line**: the app needs to take a path when started, as in `diskmosaic.exe "D:\Photos"`, and start scanning it straight away.
-- **No installer and no admin rights.** Add a setting, **Add to Explorer right-click menu**, that writes the menu keys under `HKCU\Software\Classes`, which only affects the current user:
-  - `Drive\shell\DiskMosaic`: right-clicking a drive
-  - `Directory\shell\DiskMosaic`: right-clicking a folder
-  - `Directory\Background\shell\DiskMosaic`: right-clicking empty space inside a folder
-
-  Each key gets the item text, an `Icon` value pointing at the exe, and a `command` subkey of `"<path to diskmosaic.exe>" "%V"`.
-- **Turning the setting off** deletes those keys. If someone deletes the exe without turning it off first, the menu item stays but does nothing; TROUBLESHOOTING.md should say how to remove it.
-- **Moving the exe** would break the item, since it stores the exe's path. On startup, if the setting is on and the stored path doesn't match where the app is running from, the app rewrites it.
-- **Windows 11** shows items added this way under **Show more options** (or Shift+F10), not in the short menu. The short menu only accepts items from apps with a package identity (an MSIX or "sparse" package) that is code-signed. That isn't practical for an unsigned app, so the item will be one click deeper on Windows 11. Windows 10 shows it directly.
 
 [Back to Top](#roadmap)
 
