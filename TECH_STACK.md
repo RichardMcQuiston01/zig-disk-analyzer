@@ -29,6 +29,7 @@ The raylib copy in `vendor/raylib` uses the zlib license. Its terms are in `vend
 | `src/scanner.zig` | The background scan and the tree of files and folders |
 | `src/model.zig` | The `Node` type that stores one file or folder |
 | `src/treemap.zig` | The math that lays out the treemap tiles |
+| `src/circle_pack.zig` | The math that packs circles for the Circles and Spheres views |
 | `src/drives.zig` | Finds the drives you can scan |
 | `src/format.zig` | Turns byte counts into labels like `1.4 GB` |
 | `src/settings.zig` | The Settings choices and the settings file format |

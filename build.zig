@@ -106,6 +106,7 @@ pub fn build(b: *std.Build) void {
         "src/calendar.zig",
         "src/file_types.zig",
         "src/trash.zig",
+        "src/circle_pack.zig",
     }) |path| {
         const t = b.addTest(.{
             .root_module = b.createModule(.{

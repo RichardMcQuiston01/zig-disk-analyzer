@@ -125,6 +125,7 @@ The buttons along the top show icons. Rest the mouse on one to see its name.
 | Open, show, copy the path of, or delete an item | Right-click its row or tile |
 | Switch to light colors | Click **Settings**, then pick **Light** or **System** under **Theme** |
 | Change the treemap colors | Click **Settings**, then pick a palette under **Tile colors** |
+| Draw circles instead of squares | Click **Settings**, then pick **Circles** or **Spheres** under **Visualization** |
 | Make your own palette | Click **Settings**, then **Edit palettes...** |
 | Share a palette | In the palette editor, click **Export...**; to bring one in, click **Import...** or drag the `.json` file onto the window |
 | Change the font or text size | Click **Settings** |
@@ -170,6 +171,7 @@ They check:
 
 - the byte size labels, like `1.4 GB`
 - the treemap and screen layouts
+- packing circles: sizes keep their proportions, circles never overlap, and all fit the panel
 - the scanner and the folder tree, using small folders it creates and then deletes, including deleting folders while a scan runs
 - the settings file and the Last scanned dates
 - the tile palettes' WCAG contrast ratios

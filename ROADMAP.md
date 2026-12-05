@@ -2,20 +2,22 @@
 
 [Back to README](./README.md)
 
-| [Status](#status) | [Suggested Order](#suggested-order) | [Tile Colors](#tile-colors) | [Palette Editor](#palette-editor) | [Visualization Method](#visualization-method) |
+| [Status](#status) | [Suggested Order](#suggested-order) | [Tile Colors](#tile-colors) | [Palette Editor](#palette-editor) |
 
 Planned features, with notes on how each could be built.
 Finished features are described in [Features](./FEATURES.md) and [Configuration](./CONFIGURATION.md), not here.
 
 ## Status
 
-- [ ] Setting: **Visualization method**: Squares, Circles, Spheres
+Nothing is in progress. The sections below list smaller ideas left over from finished features.
 
 [Back to Top](#roadmap)
 
 ## Suggested Order
 
-1. **Visualization method**. The largest change: a second layout and drawing mode.
+1. **Palette editor preview**, a small sample treemap; see [Palette Editor](#palette-editor).
+2. **Drag to reorder** swatches in the palette editor.
+3. **Check any date** in the palette editor.
 
 [Back to Top](#roadmap)
 
@@ -36,16 +38,6 @@ The editor, including import and export, is done; see [Configuration](./CONFIGUR
 - **A live preview** of a sample treemap in the selected palette's colors.
 - **Drag to reorder** swatches, in place of the **< Move** and **Move >** buttons.
 - **Check any date**: the editor shows which palette **Seasonal** uses today; a date picker beside it would let you test your rules on other days.
-
-[Back to Top](#roadmap)
-
-## Visualization Method
-
-A setting for how the treemap draws: **Squares** (today), **Circles**, or **Spheres**.
-
-- **Circles**: circle packing, where each circle's area matches its size. Use a front-chain packing algorithm, like d3's `packSiblings`, then scale the packed group to fit the panel. Circles leave gaps, so they show less detail than squares; that is the trade-off for the look.
-- **Spheres**: the same layout as Circles, with each circle drawn as a radial gradient (`DrawCircleGradient`), the light spot offset toward the top-left, plus a small highlight. A 3D look without any 3D drawing.
-- Keep layout and drawing behind one interface (`layout(sizes, area) -> shapes`, `draw(shape)`), so hovering, tooltips, and click-to-open work the same in every mode.
 
 [Back to Top](#roadmap)
 
