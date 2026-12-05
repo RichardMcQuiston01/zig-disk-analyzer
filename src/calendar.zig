@@ -113,6 +113,20 @@ pub fn daysInMonth(year: i32, month: u8) u8 {
     };
 }
 
+/// `date` moved by `days`, crossing months and years as needed.
+pub fn addDays(date: Date, days: i64) Date {
+    return fromDayNumber(dayNumber(date) + days);
+}
+
+/// `date` moved by `months`. A day past the end of the new month becomes
+/// its last day, so Jan 31 plus one month is Feb 28 (or 29).
+pub fn addMonths(date: Date, months: i64) Date {
+    const index = @as(i64, date.year) * 12 + date.month - 1 + months;
+    const year: i32 = @intCast(@divFloor(index, 12));
+    const month: u8 = @intCast(@mod(index, 12) + 1);
+    return .{ .year = year, .month = month, .day = @min(date.day, daysInMonth(year, month)) };
+}
+
 /// The nth `weekday` of a month (nth 1 to 5, or -1 for the last), or null
 /// if the month has no such day, like a 5th Monday in most months.
 pub fn nthWeekday(year: i32, month: u8, weekday: Weekday, nth: i8) ?Date {
@@ -171,6 +185,15 @@ test "day numbers round-trip" {
     while (n < 40000) : (n += 1) {
         try std.testing.expectEqual(n, dayNumber(fromDayNumber(n)));
     }
+}
+
+test "adding days and months" {
+    try std.testing.expectEqual(Date{ .year = 2027, .month = 1, .day = 1 }, addDays(.{ .year = 2026, .month = 12, .day = 31 }, 1));
+    try std.testing.expectEqual(Date{ .year = 2024, .month = 2, .day = 29 }, addDays(.{ .year = 2024, .month = 3, .day = 1 }, -1));
+    try std.testing.expectEqual(Date{ .year = 2025, .month = 2, .day = 28 }, addMonths(.{ .year = 2025, .month = 1, .day = 31 }, 1));
+    try std.testing.expectEqual(Date{ .year = 2025, .month = 12, .day = 15 }, addMonths(.{ .year = 2026, .month = 1, .day = 15 }, -1));
+    // A year from Feb 29 is Feb 28.
+    try std.testing.expectEqual(Date{ .year = 2025, .month = 2, .day = 28 }, addMonths(.{ .year = 2024, .month = 2, .day = 29 }, 12));
 }
 
 test "local date uses the offset" {
