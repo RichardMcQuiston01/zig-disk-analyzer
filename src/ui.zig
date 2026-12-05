@@ -349,6 +349,30 @@ const PaletteEditor = struct {
     import: ?*ImportQueue = null,
 };
 
+/// What the palette editor's preview draws: made-up folders, at least one
+/// per kind of file, and two files. Sorted by size, largest first.
+const PreviewItem = struct { name: []const u8, size: u64, is_dir: bool, kind: file_types.Kind };
+const preview_sample = blk: {
+    const gb: u64 = 1024 * 1024 * 1024;
+    const mb: u64 = 1024 * 1024;
+    break :blk [_]PreviewItem{
+        .{ .name = "Videos", .size = 9 * gb, .is_dir = true, .kind = .video },
+        .{ .name = "Photos", .size = 5 * gb, .is_dir = true, .kind = .images },
+        .{ .name = "Games", .size = 3 * gb + 400 * mb, .is_dir = true, .kind = .programs },
+        .{ .name = "pagefile.sys", .size = 2 * gb + 500 * mb, .is_dir = false, .kind = .other },
+        .{ .name = "Music", .size = 2 * gb + 200 * mb, .is_dir = true, .kind = .audio },
+        .{ .name = "Backups", .size = 1 * gb + 600 * mb, .is_dir = true, .kind = .disk_images },
+        .{ .name = "Projects", .size = 1 * gb + 100 * mb, .is_dir = true, .kind = .code },
+        .{ .name = "Documents", .size = 700 * mb, .is_dir = true, .kind = .documents },
+        .{ .name = "Downloads", .size = 450 * mb, .is_dir = true, .kind = .archives },
+        .{ .name = "Mail", .size = 380 * mb, .is_dir = true, .kind = .documents },
+        .{ .name = "setup.zip", .size = 300 * mb, .is_dir = false, .kind = .archives },
+        .{ .name = "Podcasts", .size = 260 * mb, .is_dir = true, .kind = .audio },
+        .{ .name = "Desktop", .size = 200 * mb, .is_dir = true, .kind = .images },
+        .{ .name = "Recordings", .size = 150 * mb, .is_dir = true, .kind = .video },
+    };
+};
+
 const month_names = [_][:0]const u8{ "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
 const weekday_names = [_][:0]const u8{ "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday" };
 const nth_names = [_][:0]const u8{ "1st", "2nd", "3rd", "4th", "5th" };
@@ -1487,76 +1511,18 @@ pub const App = struct {
         var hovered: ?ChildSnapshot = null;
         var hovered_shape: TileShape = undefined;
 
-        // A tile shows a label only if both lines fit.
-        const label_pad = self.s(6);
-        const name_h = self.typo.pxF(text_tile);
-        const size_h = self.typo.pxF(text_small);
-        const min_label_h = label_pad + name_h + self.s(3) + size_h + self.s(4);
-        const min_label_w = self.s(60);
         const tiles = self.tilePalette();
-        // High contrast widens the gap between tiles, so neighbors never blend.
-        const border: f32 = if (tiles.high_contrast) 2 else 1;
-
         for (self.tm_entries.items[0..count], 0..) |entry, i| {
-            const node = entry.node;
-            const fill = if (by_type)
-                kindColor(tiles, entry.kind)
-            else if (node.is_dir)
-                palette_mod.colorFor(tiles, node.name)
+            const tile = if (round)
+                circleTile(self.tm_circles.items[i], tiles.high_contrast)
             else
-                tiles.file orelse toRgb(theme.tile_file);
-            const label = toColor(palette_mod.labelColor(fill));
-            const hatch = tiles.high_contrast and !node.is_dir;
-
-            // Draw the tile, and find the box its label may use.
-            var tile: TileShape = undefined;
-            var label_box: rl.Rectangle = undefined;
-            if (round) {
-                const packed_circle = self.tm_circles.items[i];
-                // Packed circles touch, so shrinking each leaves a gap.
-                const radius = packed_circle.r - border / 2;
-                if (radius < 0.75) continue;
-                const center = rl.Vector2{ .x = packed_circle.x, .y = packed_circle.y };
-                tile = .{ .circle = .{ .center = center, .radius = radius } };
-                // High contrast draws flat circles, so labels keep their contrast.
-                if (shape == .spheres and !tiles.high_contrast)
-                    drawSphere(center, radius, toColor(fill))
-                else
-                    rl.drawCircle(center, radius, toColor(fill));
-                if (hatch) drawHatchCircle(center, radius, self.s(8), rl.fade(label, 0.35));
-                // The widest box of the label's height that fits in the circle.
-                const half_h = (min_label_h - label_pad) / 2;
-                const half_w = if (radius > half_h) @sqrt(radius * radius - half_h * half_h) * 0.9 else 0;
-                label_box = .{ .x = center.x - half_w, .y = center.y - half_h, .width = half_w * 2, .height = half_h * 2 };
-            } else {
-                const cell = self.tm_rects.items[i];
-                const r = rl.Rectangle{ .x = cell.x, .y = cell.y, .width = cell.w, .height = cell.h };
-                if (r.width < 1 or r.height < 1) continue;
-                tile = .{ .rect = r };
-                rl.drawRectangleRec(r, toColor(fill));
-                if (hatch) drawHatch(r, self.s(8), rl.fade(label, 0.35));
-                rl.drawRectangleLines(r, border, theme.bg);
-                label_box = .{ .x = r.x + label_pad, .y = r.y + label_pad, .width = r.width - label_pad * 2, .height = r.height - label_pad };
-            }
-
-            if (label_box.width + label_pad * 2 > min_label_w and label_box.height + label_pad >= min_label_h) {
-                var name_buf: [512]u8 = undefined;
-                const name = self.typo.fit(&name_buf, node.name, label_box.width, text_tile);
-                var size_buf: [32]u8 = undefined;
-                const size_str = format.bytesZ(&size_buf, entry.size);
-                // High contrast keeps the size at full strength, for WCAG.
-                const size_color = if (tiles.high_contrast) label else rl.fade(label, 0.75);
-                // Circles center their label; rectangles put it top left.
-                const name_x = if (round) @round(label_box.x + (label_box.width - self.typo.measure(name, text_tile)) / 2) else label_box.x;
-                const size_x = if (round) @round(label_box.x + (label_box.width - self.typo.measure(size_str, text_small)) / 2) else label_box.x;
-                const top = if (round) @round(label_box.y) else label_box.y;
-                self.typo.draw(name, name_x, top, text_tile, label);
-                self.typo.draw(size_str, size_x, top + name_h + self.s(3), text_small, size_color);
-            }
-
-            if (input_enabled and tile.contains(mouse)) {
+                rectTile(self.tm_rects.items[i]);
+            const t = tile orelse continue;
+            const fill = tileFill(tiles, by_type, entry.node.is_dir, entry.node.name, entry.kind);
+            self.drawTile(t, fill, entry.node.is_dir, entry.node.name, entry.size, tiles, shape);
+            if (input_enabled and t.contains(mouse)) {
                 hovered = entry;
-                hovered_shape = tile;
+                hovered_shape = t;
             }
         }
 
@@ -1578,6 +1544,57 @@ pub const App = struct {
                 if (entry.node.is_dir and clicked()) self.navTo(entry.node);
             }
         }
+    }
+
+    /// Draw one treemap tile, with its name and size when they fit.
+    fn drawTile(self: *App, tile: TileShape, fill: palette_mod.Rgb, is_dir: bool, name_text: []const u8, size: u64, tiles: *const palette_mod.Palette, shape: ShapeChoice) void {
+        const label = toColor(palette_mod.labelColor(fill));
+        const hatch = tiles.high_contrast and !is_dir;
+        const label_pad = self.s(6);
+        const name_h = self.typo.pxF(text_tile);
+        const size_h = self.typo.pxF(text_small);
+        // A tile shows a label only if both lines fit.
+        const min_label_h = label_pad + name_h + self.s(3) + size_h + self.s(4);
+        const min_label_w = self.s(60);
+
+        // Draw the tile, and find the box its label may use.
+        var label_box: rl.Rectangle = undefined;
+        switch (tile) {
+            .circle => |c| {
+                // High contrast draws flat circles, so labels keep their contrast.
+                if (shape == .spheres and !tiles.high_contrast)
+                    drawSphere(c.center, c.radius, toColor(fill))
+                else
+                    rl.drawCircle(c.center, c.radius, toColor(fill));
+                if (hatch) drawHatchCircle(c.center, c.radius, self.s(8), rl.fade(label, 0.35));
+                // The widest box of the label's height that fits in the circle.
+                const half_h = (min_label_h - label_pad) / 2;
+                const half_w = if (c.radius > half_h) @sqrt(c.radius * c.radius - half_h * half_h) * 0.9 else 0;
+                label_box = .{ .x = c.center.x - half_w, .y = c.center.y - half_h, .width = half_w * 2, .height = half_h * 2 };
+            },
+            .rect => |r| {
+                rl.drawRectangleRec(r, toColor(fill));
+                if (hatch) drawHatch(r, self.s(8), rl.fade(label, 0.35));
+                // High contrast widens the gap between tiles, so neighbors never blend.
+                rl.drawRectangleLines(r, if (tiles.high_contrast) 2 else 1, theme.bg);
+                label_box = .{ .x = r.x + label_pad, .y = r.y + label_pad, .width = r.width - label_pad * 2, .height = r.height - label_pad };
+            },
+        }
+
+        if (label_box.width + label_pad * 2 <= min_label_w or label_box.height + label_pad < min_label_h) return;
+        var name_buf: [512]u8 = undefined;
+        const name = self.typo.fit(&name_buf, name_text, label_box.width, text_tile);
+        var size_buf: [32]u8 = undefined;
+        const size_str = format.bytesZ(&size_buf, size);
+        // High contrast keeps the size at full strength, for WCAG.
+        const size_color = if (tiles.high_contrast) label else rl.fade(label, 0.75);
+        // Circles center their label; rectangles put it top left.
+        const round = tile == .circle;
+        const name_x = if (round) @round(label_box.x + (label_box.width - self.typo.measure(name, text_tile)) / 2) else label_box.x;
+        const size_x = if (round) @round(label_box.x + (label_box.width - self.typo.measure(size_str, text_small)) / 2) else label_box.x;
+        const top = if (round) @round(label_box.y) else label_box.y;
+        self.typo.draw(name, name_x, top, text_tile, label);
+        self.typo.draw(size_str, size_x, top + name_h + self.s(3), text_small, size_color);
     }
 
     /// A row of color swatches naming each kind of file in `shown`, in
@@ -2841,7 +2858,7 @@ pub const App = struct {
 
         const pad = self.s(20);
         const panel_w = @min(sw - self.s(40), self.s(920));
-        const panel_h = @min(sh - self.s(20), self.s(660));
+        const panel_h = @min(sh - self.s(20), self.s(780));
         const panel = rl.Rectangle{ .x = @round((sw - panel_w) / 2), .y = @round((sh - panel_h) / 2), .width = panel_w, .height = panel_h };
         rl.drawRectangleRounded(panel, 0.03, 8, theme.panel);
         rl.drawRectangleLines(panel, 1, theme.border);
@@ -3366,7 +3383,6 @@ pub const App = struct {
     }
 
     fn drawPaletteColors(self: *App, ed: *PaletteEditor, x: f32, top: f32, w: f32, bottom: f32) void {
-        _ = bottom;
         var p = self.editedPalette(ed);
         var y = top;
         const label_gap = self.s(6);
@@ -3508,6 +3524,50 @@ pub const App = struct {
         if (@min(on_dark, on_light) < 3) {
             const which = if (on_dark < on_light) "dark" else "light";
             self.typo.draw(printZ(&ratio_buf, "Below 3:1: hard to see on the {s} background", .{which}), x, y, text_small, theme.warning_text);
+        }
+        // Room for the warning is kept, so the preview doesn't jump.
+        y += self.typo.pxF(text_small) + self.s(14);
+
+        // A sample treemap in this palette, in a window tall enough for it.
+        const preview_h = bottom - y - self.typo.pxF(text_status) - label_gap;
+        if (preview_h < self.s(60)) return;
+        self.typo.draw("Preview", x, y, text_status, theme.text_dim);
+        y += self.typo.pxF(text_status) + label_gap;
+        self.drawPalettePreview(p, ed.color, .{ .x = x, .y = y, .width = w, .height = preview_h });
+    }
+
+    /// Sample folders and files drawn as the treemap would draw them in
+    /// palette `p`, following the Color tiles by and Visualization settings.
+    /// By name, the folders take the palette's colors in order, so each one
+    /// shows, and the largest takes color `first`: the one being edited.
+    fn drawPalettePreview(self: *App, p: *const palette_mod.Palette, first: usize, area: rl.Rectangle) void {
+        rl.drawRectangleRec(area, theme.bg);
+        rl.drawRectangleLines(area, 1, theme.border);
+        const inner = rl.Rectangle{ .x = area.x + 2, .y = area.y + 2, .width = area.width - 4, .height = area.height - 4 };
+        const layout_area = Rect{ .x = inner.x, .y = inner.y, .w = inner.width, .h = inner.height };
+
+        var sizes: [preview_sample.len]u64 = undefined;
+        for (preview_sample, &sizes) |item, *size| size.* = item.size;
+        const shape = self.settings.shape;
+        var rects: [preview_sample.len]Rect = undefined;
+        var circles: [preview_sample.len]circle_pack.Circle = undefined;
+        var work: [preview_sample.len]circle_pack.Work = undefined;
+        if (shape == .squares)
+            treemap.squarify(&sizes, layout_area, &rects)
+        else
+            circle_pack.pack(&sizes, layout_area, &circles, &work);
+
+        const by_type = self.settings.color_by == .type;
+        rl.beginScissor(@intFromFloat(inner.x), @intFromFloat(inner.y), @intFromFloat(inner.width), @intFromFloat(inner.height));
+        defer rl.endScissor();
+        const colors = p.colors();
+        var folder: usize = 0;
+        for (preview_sample, 0..) |item, i| {
+            const fill = if (!by_type and item.is_dir) colors[(first + folder) % colors.len] else tileFill(p, by_type, item.is_dir, item.name, item.kind);
+            if (item.is_dir) folder += 1;
+            const tile = if (shape == .squares) rectTile(rects[i]) else circleTile(circles[i], p.high_contrast);
+            const t = tile orelse continue;
+            self.drawTile(t, fill, item.is_dir, item.name, item.size, p, shape);
         }
     }
 
@@ -3840,6 +3900,27 @@ const TileShape = union(enum) {
         };
     }
 };
+
+/// A tile's color: by kind of file, or by folder name with files gray.
+fn tileFill(tiles: *const palette_mod.Palette, by_type: bool, is_dir: bool, name: []const u8, kind: file_types.Kind) palette_mod.Rgb {
+    if (by_type) return kindColor(tiles, kind);
+    if (is_dir) return palette_mod.colorFor(tiles, name);
+    return tiles.file orelse toRgb(theme.tile_file);
+}
+
+fn rectTile(cell: Rect) ?TileShape {
+    if (cell.w < 1 or cell.h < 1) return null;
+    return .{ .rect = .{ .x = cell.x, .y = cell.y, .width = cell.w, .height = cell.h } };
+}
+
+fn circleTile(c: circle_pack.Circle, high_contrast: bool) ?TileShape {
+    // Packed circles touch, so shrinking each leaves a gap; high contrast
+    // widens it, so neighbors never blend.
+    const gap: f32 = if (high_contrast) 2 else 1;
+    const radius = c.r - gap / 2;
+    if (radius < 0.75) return null;
+    return .{ .circle = .{ .center = .{ .x = c.x, .y = c.y }, .radius = radius } };
+}
 
 /// Identifies a circle layout by its sizes and panel.
 fn circlesKey(sizes: []const u64, area: Rect) u64 {

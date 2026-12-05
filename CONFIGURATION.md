@@ -89,6 +89,7 @@ Click **Edit palettes...** (the pencil) next to the **Tile colors** heading in S
 - **The list** on the left has every palette: the built-in ones, then yours. **New** starts a palette from the Default colors; **Duplicate** copies the selected one. Built-in palettes have **Reset** instead of **Delete**, and show **(changed)** once edited.
 - **Name**: click the box to rename your own palettes. Built-in names can't be changed. Two palettes can't share a name (case is ignored).
 - **Colors**: 2 to 16. Click a swatch, then pick its color with the shade square and hue bar, or type a hex code like `#FF8A65`. **Add**, **Remove**, **< Move** and **Move >** change the list. Below the hex box are the color's contrast ratios against the dark and light backgrounds, with a warning under 3:1. It's only a warning, so a low-contrast palette can still be saved.
+- **Preview**: under the colors, a sample treemap of made-up folders and files in the palette, drawn the way your **Color tiles by** and **Visualization** settings draw the real one. Colored by name, the folders show every color in order, and the biggest one shows the swatch you're editing, so changes appear there as you drag. The preview shows when the window is tall enough.
 - **Seasonal dates**: when **Seasonal** is picked, it uses this palette on these days. Each rule is one of:
   - **Dates**: a range like Dec 1 to Dec 25. It may wrap past the new year, like Dec 26 to Mar 19.
   - **Easter**: some days before to some days after Easter Sunday, which moves every year.
