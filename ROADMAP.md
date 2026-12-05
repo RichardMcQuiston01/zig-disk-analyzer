@@ -15,8 +15,7 @@ Nothing is in progress. The sections below list smaller ideas left over from fin
 
 ## Suggested Order
 
-1. **Drag to reorder** swatches in the palette editor; see [Palette Editor](#palette-editor).
-2. **Check any date** in the palette editor.
+1. **Check any date** in the palette editor; see [Palette Editor](#palette-editor).
 
 [Back to Top](#roadmap)
 
@@ -34,7 +33,6 @@ Thanksgiving isn't built in, since its date differs between the US and Canada an
 
 The editor, including import and export, is done; see [Configuration](./CONFIGURATION.md#palette-editor). What's left:
 
-- **Drag to reorder** swatches, in place of the **< Move** and **Move >** buttons.
 - **Check any date**: the editor shows which palette **Seasonal** uses today; a date picker beside it would let you test your rules on other days.
 
 [Back to Top](#roadmap)

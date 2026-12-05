@@ -320,7 +320,9 @@ const ImportQueue = struct {
         return self.source_buf[0..self.source_len];
     }
 };
-const EditorDrag = enum { none, shade, hue };
+/// What the mouse is dragging in the palette editor: the shade square, the
+/// hue bar, or a swatch being moved.
+const EditorDrag = enum { none, shade, hue, swatch };
 
 const PaletteEditor = struct {
     /// Index in `App.palettes`.
@@ -334,6 +336,10 @@ const PaletteEditor = struct {
     name: TextField = .{},
     hex: TextField = .{},
     drag: EditorDrag = .none,
+    /// Where a swatch drag started; it moves the swatch only once the
+    /// mouse has gone a few pixels, so a click just selects.
+    drag_start: rl.Vector2 = .{ .x = 0, .y = 0 },
+    drag_moving: bool = false,
     /// The edited color as hue, saturation and value, kept separately so the
     /// hue isn't lost while the color is gray or black.
     hsv: palette_mod.Hsv = .{ .h = 0, .s = 0, .v = 0 },
@@ -2910,6 +2916,15 @@ pub const App = struct {
         self.drawPaletteDates(ed, rx + col_w + col_gap, top, col_w, bottom);
         ed.focus_set_by_code = false;
 
+        // A swatch being dragged, on top of everything, under the mouse.
+        if (ed.drag == .swatch and ed.drag_moving) {
+            const size = self.s(26);
+            const m = rl.mousePosition();
+            const r = rl.Rectangle{ .x = m.x - size / 2, .y = m.y - size / 2, .width = size, .height = size };
+            rl.drawRectangleRec(r, toColor(self.editedPalette(ed).colors()[ed.color]));
+            rl.drawRectangleLines(r, 2, theme.text);
+        }
+
         // Leaving the name box (Enter, Tab, or a click elsewhere) saves it.
         if (was_naming and ed.focus != .name) self.commitName(ed);
 
@@ -3412,6 +3427,27 @@ pub const App = struct {
         const size = self.s(26);
         const gap = self.s(6);
         const per_row: usize = @max(1, @as(usize, @intFromFloat((w + gap) / (size + gap))));
+        const rows = (p.color_count + per_row - 1) / per_row;
+        const swatch_area = rl.Rectangle{ .x = x, .y = y, .width = w, .height = @as(f32, @floatFromInt(rows)) * (size + gap) };
+        const mouse = rl.mousePosition();
+
+        // Press a swatch to select it; drag it to move it. The others make
+        // room as it passes them.
+        if (ed.drag == .swatch) {
+            if (!rl.mouseDownLeft()) {
+                ed.drag = .none;
+            } else {
+                if (!ed.drag_moving and @abs(mouse.x - ed.drag_start.x) + @abs(mouse.y - ed.drag_start.y) > self.s(4)) ed.drag_moving = true;
+                if (ed.drag_moving) {
+                    const target = layout.swatchSlot(mouse.x - swatch_area.x, mouse.y - swatch_area.y, per_row, size + gap, p.color_count);
+                    if (p.moveColorTo(ed.color, target)) {
+                        ed.color = target;
+                        ed.dirty = true;
+                    }
+                }
+            }
+        }
+
         for (p.colors(), 0..) |c, i| {
             const r = rl.Rectangle{
                 .x = x + @as(f32, @floatFromInt(i % per_row)) * (size + gap),
@@ -3419,39 +3455,47 @@ pub const App = struct {
                 .width = size,
                 .height = size,
             };
+            const lifted = ed.drag == .swatch and ed.drag_moving and i == ed.color;
+            if (lifted) {
+                // An outline where it will land; the swatch follows the mouse.
+                rl.drawRectangleLines(r, 2, theme.accent);
+                continue;
+            }
             rl.drawRectangleRec(r, toColor(c));
             if (i == ed.color) {
                 rl.drawRectangleLines(.{ .x = r.x - 3, .y = r.y - 3, .width = r.width + 6, .height = r.height + 6 }, 2, theme.accent);
-            } else if (hovering(r)) {
+            } else if (hovering(r) and ed.drag == .none) {
                 rl.drawRectangleLines(r, 1, theme.text);
             } else {
                 rl.drawRectangleLines(r, 1, theme.border);
             }
-            if (hovering(r) and clicked()) self.selectColor(ed, i);
+            if (hovering(r) and clicked() and ed.drag == .none) {
+                self.selectColor(ed, i);
+                ed.drag = .swatch;
+                ed.drag_start = mouse;
+                ed.drag_moving = false;
+            }
         }
-        const rows = (p.color_count + per_row - 1) / per_row;
         y += @as(f32, @floatFromInt(rows)) * (size + gap) + self.s(2);
 
-        // Add, remove, and move the selected swatch.
+        // Add and remove; moving is done by dragging.
         const small = self.typo.pxF(text_status) + self.s(12);
         const bw = (w - gap * 3) / 4;
-        const labels = [_][*:0]const u8{ "Add", "Remove", "< Move", "Move >" };
-        const enabled = [_]bool{ p.color_count < palette_mod.max_colors, p.color_count > palette_mod.min_colors, ed.color > 0, ed.color + 1 < p.color_count };
+        const labels = [_][*:0]const u8{ "Add", "Remove" };
+        const enabled = [_]bool{ p.color_count < palette_mod.max_colors, p.color_count > palette_mod.min_colors };
         for (labels, enabled, 0..) |label, on, i| {
             const r = rl.Rectangle{ .x = x + @as(f32, @floatFromInt(i)) * (bw + gap), .y = y, .width = bw, .height = small };
             if (!self.boxButton(r, label, on)) continue;
             switch (i) {
                 0 => if (p.insertColor(ed.color + 1, p.colors()[ed.color])) self.selectColor(ed, ed.color + 1),
-                1 => if (p.removeColor(ed.color)) self.selectColor(ed, if (ed.color > 0) ed.color - 1 else 0),
-                2 => if (p.moveColor(ed.color, -1)) {
-                    ed.color -= 1;
-                },
-                else => if (p.moveColor(ed.color, 1)) {
-                    ed.color += 1;
-                },
+                else => if (p.removeColor(ed.color)) self.selectColor(ed, if (ed.color > 0) ed.color - 1 else 0),
             }
             ed.dirty = true;
         }
+        const hint_x = x + (bw + gap) * 2 + self.s(4);
+        var hint_buf: [64]u8 = undefined;
+        const hint = self.typo.fit(&hint_buf, "Drag a swatch to move it", x + w - hint_x, text_small);
+        self.typo.drawCentered(hint, hint_x, y, small, text_small, theme.text_dim);
         y += small + self.s(16);
         p = self.editedPalette(ed);
 
@@ -3484,9 +3528,8 @@ pub const App = struct {
             if (hovering(square)) ed.drag = .shade else if (hovering(bar)) ed.drag = .hue;
         }
         if (!rl.mouseDownLeft()) ed.drag = .none;
-        const mouse = rl.mousePosition();
         switch (ed.drag) {
-            .none => {},
+            .none, .swatch => {},
             .shade => {
                 ed.hsv.s = std.math.clamp((mouse.x - square.x) / square.width, 0, 1);
                 ed.hsv.v = 1 - std.math.clamp((mouse.y - square.y) / square.height, 0, 1);
