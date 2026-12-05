@@ -16,6 +16,7 @@ Names that are too long end with `...`.
 
 **Treemap view (right).**
 Each item is a tile, and the tile's area matches its size.
+Tiles are rectangles by default. Under **Visualization** in [Settings](./CONFIGURATION.md#visualization), you can draw them as circles or shaded spheres instead.
 Folders get a color based on their name, so a folder keeps its color while the scan runs. The colors come from the **Tile colors** palette in [Settings](./CONFIGURATION.md#tile-colors), which you can change or add to in the [palette editor](./CONFIGURATION.md#palette-editor).
 Files are gray.
 With **Color tiles by: File type**, tiles are colored by the kind of file instead (video, images, documents, and so on), and a folder takes the color of whatever fills most of it. See [Color Tiles By](./CONFIGURATION.md#color-tiles-by).

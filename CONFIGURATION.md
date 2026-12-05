@@ -2,7 +2,7 @@
 
 [Back to README](./README.md)
 
-| [Settings Window](#settings-window) | [Theme](#theme) | [Tile Colors](#tile-colors) | [Palette Editor](#palette-editor) | [Color Tiles By](#color-tiles-by) | [Font](#font) | [Text Size](#text-size) | [Small Files](#small-files) | [Button Type](#button-type) | [Settings File](#settings-file) |
+| [Settings Window](#settings-window) | [Theme](#theme) | [Tile Colors](#tile-colors) | [Palette Editor](#palette-editor) | [Color Tiles By](#color-tiles-by) | [Visualization](#visualization) | [Font](#font) | [Text Size](#text-size) | [Small Files](#small-files) | [Button Type](#button-type) | [Settings File](#settings-file) |
 
 ## Settings Window
 
@@ -177,6 +177,22 @@ The full list is in `src/file_types.zig`.
 
 [Back to Top](#configuration)
 
+## Visualization
+
+Under **Visualization**, pick how the treemap draws each item.
+
+| Choice | What you get |
+|---|---|
+| `Squares` | Rectangles that fill the whole panel. They show the most detail. This is the default. |
+| `Circles` | Circles packed side by side, the biggest in the middle. Each circle's area matches its size. |
+| `Spheres` | The same circles, shaded to look like balls lit from the upper left. |
+
+Circles leave gaps between them, so they show less detail than squares.
+In a folder with more than 1,500 items, Circles and Spheres draw the 1,500 largest. The others would be too small to see; they are still in the list.
+With the **High contrast** palette, Spheres are drawn flat, like Circles, so labels keep their contrast.
+
+[Back to Top](#configuration)
+
 ## Font
 
 Pick one of three fonts. Arial is the default.
@@ -261,6 +277,7 @@ The file looks like this:
 theme=dark
 tiles=default
 color_by=name
+shape=squares
 font=arial
 size=normal
 min_size=off
@@ -273,6 +290,7 @@ last_scan.\\?\Volume{0e5f6c3a-1b2c-4d5e-8f90-123456789abc}\=1796396700
 | `theme` | `dark`, `light`, `system` |
 | `tiles` | `default`, `colorblind`, `high_contrast`, `pastel`, `ocean`, `forest`, `sunset`, `seasonal`, a single seasonal palette like `christmas`, or `custom:` and the name of one of your palettes, like `custom:Thanksgiving` |
 | `color_by` | `name`, `type` |
+| `shape` | `squares`, `circles`, `spheres` |
 | `font` | `arial`, `times`, `courier` |
 | `size` | `smaller`, `normal`, `larger` |
 | `min_size` | `off`, `mb1`, `mb10`, `mb100`, `gb1` |

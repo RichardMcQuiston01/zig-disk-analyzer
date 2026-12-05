@@ -29,6 +29,9 @@ pub const Icon = enum {
     moon,
     sun,
     system_theme,
+    squares,
+    circles,
+    spheres,
 
     pub fn shapes(self: Icon) []const Shape {
         return switch (self) {
@@ -53,6 +56,9 @@ pub const Icon = enum {
             .moon => &moon_shapes,
             .sun => &sun_shapes,
             .system_theme => &system_theme_shapes,
+            .squares => &squares_shapes,
+            .circles => &circles_shapes,
+            .spheres => &spheres_shapes,
         };
     }
 };
@@ -335,6 +341,32 @@ const system_theme_shapes = blk: {
         list[i] = line(0.5, top, 0.5, top + 0.08);
     }
     break :blk list;
+};
+
+// A small treemap: a box split into four rectangles of different sizes.
+const squares_shapes = [_]Shape{
+    line(0.10, 0.14, 0.90, 0.14),
+    line(0.90, 0.14, 0.90, 0.86),
+    line(0.90, 0.86, 0.10, 0.86),
+    line(0.10, 0.86, 0.10, 0.14),
+    line(0.56, 0.14, 0.56, 0.86),
+    line(0.56, 0.58, 0.90, 0.58),
+    line(0.74, 0.58, 0.74, 0.86),
+};
+
+// Three packed circles of different sizes, touching.
+const circles_shapes = [_]Shape{
+    arc(0.38, 0.56, 0.30, 0, 360),
+    arc(0.77, 0.29, 0.17, 0, 360),
+    arc(0.78, 0.74, 0.12, 0, 360),
+};
+
+// A ball: an outline, a shading arc along the lower right, and a light
+// spot at the upper left.
+const spheres_shapes = [_]Shape{
+    arc(0.5, 0.5, 0.40, 0, 360),
+    arc(0.5, 0.5, 0.28, 10, 80),
+    dot(0.37, 0.37, 0.08),
 };
 
 fn inUnitSquare(x: f32, y: f32) bool {

@@ -1,4 +1,4 @@
-//! User settings: theme, tile colors, font family, text size, the small-file filter, and
+//! User settings: theme, tile colors, treemap shape, font family, text size, the small-file filter, and
 //! what the toolbar buttons show.
 //!
 //! Pure data plus a tiny `key=value` text format, so it is unit-testable with
@@ -142,6 +142,22 @@ pub const ColorByChoice = enum {
     }
 };
 
+/// How the treemap draws each item: as rectangles that fill the panel, as
+/// circles whose area matches the size, or as shaded circles that look round.
+pub const ShapeChoice = enum {
+    squares,
+    circles,
+    spheres,
+
+    pub fn label(self: ShapeChoice) [:0]const u8 {
+        return switch (self) {
+            .squares => "Squares",
+            .circles => "Circles",
+            .spheres => "Spheres",
+        };
+    }
+};
+
 /// The app's colors: always dark, always light, or following Windows'
 /// "default app mode" (dark on other systems).
 pub const ThemeChoice = enum {
@@ -162,6 +178,7 @@ pub const Settings = struct {
     theme: ThemeChoice = .dark,
     tiles: TileKey = .{},
     color_by: ColorByChoice = .name,
+    shape: ShapeChoice = .squares,
     font: FontChoice = .arial,
     size: SizeChoice = .normal,
     min_size: MinSizeChoice = .off,
@@ -191,6 +208,8 @@ pub fn parse(text: []const u8) Settings {
             if (TileKey.init(value)) |t| result.tiles = t;
         } else if (std.mem.eql(u8, key, "color_by")) {
             if (std.meta.stringToEnum(ColorByChoice, value)) |c| result.color_by = c;
+        } else if (std.mem.eql(u8, key, "shape")) {
+            if (std.meta.stringToEnum(ShapeChoice, value)) |v| result.shape = v;
         } else if (std.mem.eql(u8, key, "font")) {
             if (std.meta.stringToEnum(FontChoice, value)) |f| result.font = f;
         } else if (std.mem.eql(u8, key, "size")) {
@@ -208,8 +227,8 @@ pub fn parse(text: []const u8) Settings {
 pub fn format(buf: []u8, settings: Settings) ?[:0]u8 {
     const written = std.fmt.bufPrint(
         buf[0 .. buf.len - 1],
-        "# DiskMosaic settings\ntheme={s}\ntiles={s}\ncolor_by={s}\nfont={s}\nsize={s}\nmin_size={s}\nbuttons={s}\n",
-        .{ @tagName(settings.theme), settings.tiles.slice(), @tagName(settings.color_by), @tagName(settings.font), @tagName(settings.size), @tagName(settings.min_size), @tagName(settings.buttons) },
+        "# DiskMosaic settings\ntheme={s}\ntiles={s}\ncolor_by={s}\nshape={s}\nfont={s}\nsize={s}\nmin_size={s}\nbuttons={s}\n",
+        .{ @tagName(settings.theme), settings.tiles.slice(), @tagName(settings.color_by), @tagName(settings.shape), @tagName(settings.font), @tagName(settings.size), @tagName(settings.min_size), @tagName(settings.buttons) },
     ) catch return null;
     buf[written.len] = 0;
     return buf[0..written.len :0];
@@ -217,7 +236,7 @@ pub fn format(buf: []u8, settings: Settings) ?[:0]u8 {
 
 test "parse round-trips format" {
     var buf: [256]u8 = undefined;
-    const original = Settings{ .theme = .system, .tiles = TileKey.init("custom:My palette").?, .color_by = .type, .font = .courier, .size = .larger, .min_size = .mb100, .buttons = .both };
+    const original = Settings{ .theme = .system, .tiles = TileKey.init("custom:My palette").?, .color_by = .type, .shape = .spheres, .font = .courier, .size = .larger, .min_size = .mb100, .buttons = .both };
     const text = format(&buf, original).?;
     const parsed = parse(text);
     try std.testing.expectEqual(original, parsed);
@@ -242,6 +261,9 @@ test "parse tolerates junk and keeps defaults" {
     // A file written before "Color tiles by" existed colors by name.
     try std.testing.expectEqual(ColorByChoice.name, parse("font=times\n").color_by);
     try std.testing.expectEqual(ColorByChoice.type, parse("color_by=type\n").color_by);
+    // A file written before the Visualization setting existed draws squares.
+    try std.testing.expectEqual(ShapeChoice.squares, parse("font=times\nshape=hexagons\n").shape);
+    try std.testing.expectEqual(ShapeChoice.circles, parse("shape=circles\n").shape);
     try std.testing.expectEqual(Settings{}, parse(""));
 }
 

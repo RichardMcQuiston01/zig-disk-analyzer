@@ -14,6 +14,7 @@ const Io = std.Io;
 const rl = @import("raylib.zig");
 const model = @import("model.zig");
 const treemap = @import("treemap.zig");
+const circle_pack = @import("circle_pack.zig");
 const scanner = @import("scanner.zig");
 const drives = @import("drives.zig");
 const format = @import("format.zig");
@@ -35,6 +36,7 @@ const ChildSnapshot = scanner.ChildSnapshot;
 const Settings = settings_mod.Settings;
 const ThemeChoice = settings_mod.ThemeChoice;
 const ColorByChoice = settings_mod.ColorByChoice;
+const ShapeChoice = settings_mod.ShapeChoice;
 const palette_store = @import("palette_store.zig");
 const file_dialog = @import("file_dialog.zig");
 const file_types = @import("file_types.zig");
@@ -479,6 +481,11 @@ pub const App = struct {
     tm_entries: std.ArrayList(ChildSnapshot) = .empty,
     tm_sizes: std.ArrayList(u64) = .empty,
     tm_rects: std.ArrayList(Rect) = .empty,
+    tm_circles: std.ArrayList(circle_pack.Circle) = .empty,
+    tm_work: std.ArrayList(circle_pack.Work) = .empty,
+    /// What `tm_circles` was packed from, so a frame with the same sizes
+    /// and panel reuses it.
+    tm_circles_key: u64 = 0,
 
     list_scroll: f32 = 0,
 
@@ -576,6 +583,8 @@ pub const App = struct {
         self.tm_entries.deinit(self.gpa);
         self.tm_sizes.deinit(self.gpa);
         self.tm_rects.deinit(self.gpa);
+        self.tm_circles.deinit(self.gpa);
+        self.tm_work.deinit(self.gpa);
         self.roots_arena.deinit();
     }
 
@@ -1447,7 +1456,11 @@ pub const App = struct {
             self.tm_entries.append(self.gpa, entry) catch break;
             self.tm_sizes.append(self.gpa, entry.size) catch break;
         }
-        self.tm_rects.resize(self.gpa, self.tm_sizes.items.len) catch return;
+        const shape = self.settings.shape;
+        const round = shape != .squares;
+        // Packing circles slows down with thousands of them, so only the
+        // largest are drawn. The rest would be specks.
+        const count = if (round) @min(self.tm_sizes.items.len, max_circles) else self.tm_sizes.items.len;
 
         if (self.tm_sizes.items.len == 0) {
             const scanning = if (self.scan) |active| active.isScanning() else false;
@@ -1456,15 +1469,23 @@ pub const App = struct {
             return;
         }
 
-        treemap.squarify(
-            self.tm_sizes.items,
-            .{ .x = inner.x, .y = inner.y, .w = inner.width, .h = inner.height },
-            self.tm_rects.items,
-        );
+        const inner_area = Rect{ .x = inner.x, .y = inner.y, .w = inner.width, .h = inner.height };
+        if (round) {
+            self.tm_circles.resize(self.gpa, count) catch return;
+            self.tm_work.resize(self.gpa, count) catch return;
+            const key = circlesKey(self.tm_sizes.items[0..count], inner_area);
+            if (key != self.tm_circles_key) {
+                circle_pack.pack(self.tm_sizes.items[0..count], inner_area, self.tm_circles.items, self.tm_work.items);
+                self.tm_circles_key = key;
+            }
+        } else {
+            self.tm_rects.resize(self.gpa, count) catch return;
+            treemap.squarify(self.tm_sizes.items, inner_area, self.tm_rects.items);
+        }
 
         const mouse = rl.mousePosition();
         var hovered: ?ChildSnapshot = null;
-        var hovered_rect: rl.Rectangle = undefined;
+        var hovered_shape: TileShape = undefined;
 
         // A tile shows a label only if both lines fit.
         const label_pad = self.s(6);
@@ -1476,11 +1497,8 @@ pub const App = struct {
         // High contrast widens the gap between tiles, so neighbors never blend.
         const border: f32 = if (tiles.high_contrast) 2 else 1;
 
-        for (self.tm_entries.items, self.tm_rects.items) |entry, cell| {
-            const r = rl.Rectangle{ .x = cell.x, .y = cell.y, .width = cell.w, .height = cell.h };
-            if (r.width < 1 or r.height < 1) continue;
+        for (self.tm_entries.items[0..count], 0..) |entry, i| {
             const node = entry.node;
-
             const fill = if (by_type)
                 kindColor(tiles, entry.kind)
             else if (node.is_dir)
@@ -1488,24 +1506,57 @@ pub const App = struct {
             else
                 tiles.file orelse toRgb(theme.tile_file);
             const label = toColor(palette_mod.labelColor(fill));
-            rl.drawRectangleRec(r, toColor(fill));
-            if (tiles.high_contrast and !node.is_dir) drawHatch(r, self.s(8), rl.fade(label, 0.35));
-            rl.drawRectangleLines(r, border, theme.bg);
+            const hatch = tiles.high_contrast and !node.is_dir;
 
-            if (r.width > min_label_w and r.height > min_label_h) {
+            // Draw the tile, and find the box its label may use.
+            var tile: TileShape = undefined;
+            var label_box: rl.Rectangle = undefined;
+            if (round) {
+                const packed_circle = self.tm_circles.items[i];
+                // Packed circles touch, so shrinking each leaves a gap.
+                const radius = packed_circle.r - border / 2;
+                if (radius < 0.75) continue;
+                const center = rl.Vector2{ .x = packed_circle.x, .y = packed_circle.y };
+                tile = .{ .circle = .{ .center = center, .radius = radius } };
+                // High contrast draws flat circles, so labels keep their contrast.
+                if (shape == .spheres and !tiles.high_contrast)
+                    drawSphere(center, radius, toColor(fill))
+                else
+                    rl.drawCircle(center, radius, toColor(fill));
+                if (hatch) drawHatchCircle(center, radius, self.s(8), rl.fade(label, 0.35));
+                // The widest box of the label's height that fits in the circle.
+                const half_h = (min_label_h - label_pad) / 2;
+                const half_w = if (radius > half_h) @sqrt(radius * radius - half_h * half_h) * 0.9 else 0;
+                label_box = .{ .x = center.x - half_w, .y = center.y - half_h, .width = half_w * 2, .height = half_h * 2 };
+            } else {
+                const cell = self.tm_rects.items[i];
+                const r = rl.Rectangle{ .x = cell.x, .y = cell.y, .width = cell.w, .height = cell.h };
+                if (r.width < 1 or r.height < 1) continue;
+                tile = .{ .rect = r };
+                rl.drawRectangleRec(r, toColor(fill));
+                if (hatch) drawHatch(r, self.s(8), rl.fade(label, 0.35));
+                rl.drawRectangleLines(r, border, theme.bg);
+                label_box = .{ .x = r.x + label_pad, .y = r.y + label_pad, .width = r.width - label_pad * 2, .height = r.height - label_pad };
+            }
+
+            if (label_box.width + label_pad * 2 > min_label_w and label_box.height + label_pad >= min_label_h) {
                 var name_buf: [512]u8 = undefined;
-                const name = self.typo.fit(&name_buf, node.name, r.width - label_pad * 2, text_tile);
-                self.typo.draw(name, r.x + label_pad, r.y + label_pad, text_tile, label);
+                const name = self.typo.fit(&name_buf, node.name, label_box.width, text_tile);
                 var size_buf: [32]u8 = undefined;
                 const size_str = format.bytesZ(&size_buf, entry.size);
                 // High contrast keeps the size at full strength, for WCAG.
                 const size_color = if (tiles.high_contrast) label else rl.fade(label, 0.75);
-                self.typo.draw(size_str, r.x + label_pad, r.y + label_pad + name_h + self.s(3), text_small, size_color);
+                // Circles center their label; rectangles put it top left.
+                const name_x = if (round) @round(label_box.x + (label_box.width - self.typo.measure(name, text_tile)) / 2) else label_box.x;
+                const size_x = if (round) @round(label_box.x + (label_box.width - self.typo.measure(size_str, text_small)) / 2) else label_box.x;
+                const top = if (round) @round(label_box.y) else label_box.y;
+                self.typo.draw(name, name_x, top, text_tile, label);
+                self.typo.draw(size_str, size_x, top + name_h + self.s(3), text_small, size_color);
             }
 
-            if (hovering(r)) {
+            if (input_enabled and tile.contains(mouse)) {
                 hovered = entry;
-                hovered_rect = r;
+                hovered_shape = tile;
             }
         }
 
@@ -1516,7 +1567,10 @@ pub const App = struct {
         }
 
         if (hovered) |entry| {
-            rl.drawRectangleLines(hovered_rect, 2, theme.text);
+            switch (hovered_shape) {
+                .rect => |r| rl.drawRectangleLines(r, 2, theme.text),
+                .circle => |c| rl.drawArc(c.center, c.radius, 0, 360, 2, theme.text),
+            }
             if (rightClicked()) {
                 self.openMenu(entry);
             } else {
@@ -2377,14 +2431,14 @@ pub const App = struct {
         const panel_w = @min(sw - self.s(40), self.s(560));
         // In a short window, squeeze the gaps between sections so the Done
         // button stays on screen.
-        const section_gaps = 10;
+        const section_gaps = 11;
         const fixed_h = pad * 2 + self.typo.pxF(text_heading) +
-            (self.typo.pxF(text_status) + label_gap + seg_h) * 7 +
+            (self.typo.pxF(text_status) + label_gap + seg_h) * 8 +
             self.typo.pxF(text_status) + label_gap + preview_h +
             self.typo.pxF(text_status) + label_gap + about_h + done_h;
         section_gap = @max(self.s(6), @min(section_gap, (sh - self.s(20) - fixed_h) / section_gaps));
         const panel_h = pad + self.typo.pxF(text_heading) + section_gap +
-            (self.typo.pxF(text_status) + label_gap + seg_h + section_gap) * 7 +
+            (self.typo.pxF(text_status) + label_gap + seg_h + section_gap) * 8 +
             self.typo.pxF(text_status) + label_gap + preview_h + section_gap +
             self.typo.pxF(text_status) + label_gap + about_h + section_gap + done_h + pad;
         const panel = rl.Rectangle{
@@ -2462,6 +2516,18 @@ pub const App = struct {
         if (self.segmented(x, y, content_w, seg_h, &color_by_labels, @intFromEnum(self.settings.color_by))) |index| {
             var next = self.settings;
             next.color_by = @enumFromInt(index);
+            self.applySettings(next);
+        }
+        y += seg_h + section_gap;
+
+        // How the treemap draws: rectangles, circles, or shaded circles.
+        self.typo.draw("Visualization", x, y, text_status, theme.text_dim);
+        y += self.typo.pxF(text_status) + label_gap;
+        const shape_labels = [_][:0]const u8{ ShapeChoice.squares.label(), ShapeChoice.circles.label(), ShapeChoice.spheres.label() };
+        const shape_icons = [_]Icon{ .squares, .circles, .spheres };
+        if (self.segmentedIcons(x, y, content_w, seg_h, &shape_labels, &shape_icons, @intFromEnum(self.settings.shape))) |index| {
+            var next = self.settings;
+            next.shape = @enumFromInt(index);
             self.applySettings(next);
         }
         y += seg_h + section_gap;
@@ -3753,6 +3819,84 @@ fn toColor(c: palette_mod.Rgb) rl.Color {
 
 fn toRgb(c: rl.Color) palette_mod.Rgb {
     return .{ .r = c.r, .g = c.g, .b = c.b };
+}
+
+/// The most items the Circles and Spheres views draw: the largest ones.
+const max_circles = 1500;
+
+/// One treemap tile on screen, for hovering and its outline.
+const TileShape = union(enum) {
+    rect: rl.Rectangle,
+    circle: struct { center: rl.Vector2, radius: f32 },
+
+    fn contains(self: TileShape, point: rl.Vector2) bool {
+        return switch (self) {
+            .rect => |r| rl.pointInRect(point, r),
+            .circle => |c| blk: {
+                const dx = point.x - c.center.x;
+                const dy = point.y - c.center.y;
+                break :blk dx * dx + dy * dy <= c.radius * c.radius;
+            },
+        };
+    }
+};
+
+/// Identifies a circle layout by its sizes and panel.
+fn circlesKey(sizes: []const u64, area: Rect) u64 {
+    var hasher = std.hash.Wyhash.init(0);
+    hasher.update(std.mem.sliceAsBytes(sizes));
+    hasher.update(std.mem.asBytes(&area));
+    // Never 0, which means "nothing packed yet".
+    return hasher.final() | 1;
+}
+
+/// A shaded ball: circles that shrink toward a light spot at the upper
+/// left, going from a dark rim through `color` to a light center.
+fn drawSphere(center: rl.Vector2, radius: f32, color: rl.Color) void {
+    const dark = mixColor(color, rl.rgb(0, 0, 0), 0.45);
+    const light = mixColor(color, rl.rgb(255, 255, 255), 0.5);
+    // Small circles get fewer steps; they would only blur together.
+    const steps: usize = @intFromFloat(std.math.clamp(radius / 1.5, 1, 64));
+    if (steps < 3) {
+        rl.drawCircle(center, radius, color);
+        return;
+    }
+    // Each step's circle stays inside the last: its center moves toward the
+    // light spot by less than the radius shrinks.
+    const spot = rl.Vector2{ .x = -0.38 * radius, .y = -0.38 * radius };
+    for (0..steps) |i| {
+        const t = @as(f32, @floatFromInt(i)) / @as(f32, @floatFromInt(steps - 1));
+        const step_color = if (t < 0.55) mixColor(dark, color, t / 0.55) else mixColor(color, light, (t - 0.55) / 0.45);
+        const step_center = rl.Vector2{ .x = center.x + spot.x * t, .y = center.y + spot.y * t };
+        rl.drawCircle(step_center, radius * (1 - 0.82 * t), step_color);
+    }
+}
+
+/// `a` moved `t` of the way toward `b`.
+fn mixColor(a: rl.Color, b: rl.Color, t: f32) rl.Color {
+    const k = std.math.clamp(t, 0, 1);
+    const mix = struct {
+        fn channel(x: u8, y: u8, f: f32) u8 {
+            const fx: f32 = @floatFromInt(x);
+            const fy: f32 = @floatFromInt(y);
+            return @intFromFloat(@round(fx + (fy - fx) * f));
+        }
+    };
+    return .{ .r = mix.channel(a.r, b.r, k), .g = mix.channel(a.g, b.g, k), .b = mix.channel(a.b, b.b, k), .a = a.a };
+}
+
+/// `drawHatch` for a circle: the same diagonal lines, clipped to it.
+fn drawHatchCircle(center: rl.Vector2, radius: f32, spacing: f32, color: rl.Color) void {
+    const half_sqrt2: f32 = std.math.sqrt1_2;
+    // Each line is x + y = k; its distance from the center is d.
+    var d = -radius + @mod(radius, spacing * half_sqrt2);
+    while (d < radius) : (d += spacing * half_sqrt2) {
+        const half_chord = @sqrt(radius * radius - d * d);
+        if (half_chord < 1) continue;
+        const foot = rl.Vector2{ .x = center.x + d * half_sqrt2, .y = center.y + d * half_sqrt2 };
+        const along = half_chord * half_sqrt2;
+        rl.drawLine(.{ .x = foot.x - along, .y = foot.y + along }, .{ .x = foot.x + along, .y = foot.y - along }, 1, color);
+    }
 }
 
 /// Diagonal lines across `r`, `spacing` apart, clipped to it. High contrast
