@@ -340,6 +340,8 @@ const PaletteEditor = struct {
     /// mouse has gone a few pixels, so a click just selects.
     drag_start: rl.Vector2 = .{ .x = 0, .y = 0 },
     drag_moving: bool = false,
+    /// The day to check which palette Seasonal picks; null means today.
+    check_date: ?calendar.Date = null,
     /// The edited color as hue, saturation and value, kept separately so the
     /// hue isn't lost while the color is gray or black.
     hsv: palette_mod.Hsv = .{ .h = 0, .s = 0, .v = 0 },
@@ -3689,9 +3691,44 @@ pub const App = struct {
 
         if (ed.rule < p.rule_count) y = self.drawRuleEditor(ed, &p.rule_buf[ed.rule], x, y, w);
 
-        // Which palette Seasonal picks today, to check the rules.
-        const today_y = @max(y + self.s(8), bottom - self.typo.pxF(text_status));
-        self.typo.draw(printZ(&buf, "Seasonal uses today: {s}", .{self.palettes.seasonalFor(self.today).name()}), x, today_y, text_status, theme.text_dim);
+        // Which palette Seasonal picks on a day, to check the rules.
+        const check_h = self.typo.pxF(text_status) + label_gap + row_h + label_gap + self.typo.pxF(text_status);
+        self.drawDateCheck(ed, x, @max(y + self.s(8), bottom - check_h), w);
+    }
+
+    /// A date, today unless changed, and the palette Seasonal uses on it.
+    fn drawDateCheck(self: *App, ed: *PaletteEditor, x: f32, y_in: f32, w: f32) void {
+        var y = y_in;
+        const label_gap = self.s(6);
+        const row_h = self.typo.pxF(text_status) + self.s(14);
+        const gap = self.s(8);
+        const date = ed.check_date orelse self.today;
+        const is_today = std.meta.eql(date, self.today);
+        var buf: [96]u8 = undefined;
+
+        self.typo.draw("Check a date", x, y, text_status, theme.text_dim);
+        y += self.typo.pxF(text_status) + label_gap;
+
+        // Month, day and year, each with arrows, then a way back to today.
+        const today_w = self.s(70);
+        const field_w = (w - today_w - gap * 3) / 3;
+        const dm = self.stepper(.{ .x = x, .y = y, .width = field_w, .height = row_h }, month_names[date.month - 1]);
+        const dd = self.stepper(.{ .x = x + field_w + gap, .y = y, .width = field_w, .height = row_h }, printZ(&buf, "{d}", .{date.day}));
+        const dy = self.stepper(.{ .x = x + (field_w + gap) * 2, .y = y, .width = field_w, .height = row_h }, printZ(&buf, "{d}", .{date.year}));
+        var next = date;
+        if (dm != 0) next = calendar.addMonths(next, dm);
+        if (dd != 0) next = calendar.addDays(next, dd);
+        if (dy != 0) next = calendar.addMonths(next, @as(i64, dy) * 12);
+        if (self.boxButton(.{ .x = x + w - today_w, .y = y, .width = today_w, .height = row_h }, "Today", !is_today)) next = self.today;
+        if (!std.meta.eql(next, date)) ed.check_date = if (std.meta.eql(next, self.today)) null else next;
+        y += row_h + label_gap;
+
+        const shown = ed.check_date orelse self.today;
+        const pick = self.palettes.seasonalFor(shown);
+        const when: []const u8 = if (ed.check_date == null) "today" else "on that day";
+        const text = printZ(&buf, "Seasonal uses {s}: {s}", .{ when, pick.name() });
+        var fit_buf: [128]u8 = undefined;
+        self.typo.draw(self.typo.fit(&fit_buf, text, w, text_status), x, y, text_status, theme.text_dim);
     }
 
     /// The fields for one date rule. Returns the y below them.
