@@ -94,6 +94,7 @@ Click **Edit palettes...** (the pencil) next to the **Tile colors** heading in S
   - **Dates**: a range like Dec 1 to Dec 25. It may wrap past the new year, like Dec 26 to Mar 19.
   - **Easter**: some days before to some days after Easter Sunday, which moves every year.
   - **Weekday**: the nth (or last) weekday of a month, for some days, like the 4th Thursday of November for 1 day.
+- **Check a date**: under the dates, pick a month, day and year to see which palette **Seasonal** uses that day, so you can test your rules without waiting. It starts on today; **Today** goes back to it.
 - **Priority**: when more than one palette's dates match a day, the highest priority wins. The built-in holidays are 20 and the seasons are 10. On a tie, the palette higher in the list wins.
 - **Use Palette** (the check mark) makes the selected palette the **Tile colors** choice, which is the only way to pick a palette outside the Settings row, such as one of your own or a single seasonal palette.
 

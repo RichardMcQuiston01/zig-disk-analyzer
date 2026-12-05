@@ -176,7 +176,7 @@ They check:
 - the settings file and the Last scanned dates
 - the tile palettes' WCAG contrast ratios
 - reading Windows' contrast theme colors
-- the Easter date and which palette **Seasonal** picks on each day
+- the Easter date, which palette **Seasonal** picks on each day, and stepping dates by days and months
 - sorting files into kinds by extension, and each folder's bytes per kind as the scanner adds, deletes and rescans
 - reading and writing `palettes.json`, including the messages for a damaged file
 - importing palettes (new, replaced, kept both, skipped) and the names of exported files
