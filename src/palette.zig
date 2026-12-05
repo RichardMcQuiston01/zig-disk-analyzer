@@ -134,11 +134,18 @@ pub const Palette = struct {
         return true;
     }
 
-    /// Swap a color with its neighbor; `by` is -1 or 1.
-    pub fn moveColor(self: *Palette, index: usize, by: i2) bool {
-        const target = @as(isize, @intCast(index)) + by;
-        if (index >= self.color_count or target < 0 or target >= self.color_count) return false;
-        std.mem.swap(Rgb, &self.color_buf[index], &self.color_buf[@intCast(target)]);
+    /// Move the color at `from` to `to`, shifting the ones between. False
+    /// if either is out of range or they are the same.
+    pub fn moveColorTo(self: *Palette, from: usize, to: usize) bool {
+        if (from >= self.color_count or to >= self.color_count or from == to) return false;
+        const moved = self.color_buf[from];
+        if (from < to) {
+            for (from..to) |i| self.color_buf[i] = self.color_buf[i + 1];
+        } else {
+            var i = from;
+            while (i > to) : (i -= 1) self.color_buf[i] = self.color_buf[i - 1];
+        }
+        self.color_buf[to] = moved;
         return true;
     }
 
@@ -622,10 +629,19 @@ test "editing colors keeps 2 to 16" {
     try std.testing.expect(!p.removeColor(0));
     while (p.color_count < max_colors) try std.testing.expect(p.insertColor(p.color_count, hex(0x123456)));
     try std.testing.expect(!p.insertColor(0, hex(0x123456)));
-    p = builtin(.colorblind);
-    try std.testing.expect(p.moveColor(0, 1));
-    try std.testing.expectEqual(hex(0x56B4E9), p.colors()[0]);
-    try std.testing.expect(!p.moveColor(0, -1));
+}
+
+test "moving a color shifts the ones between" {
+    var p: Palette = .{};
+    p.color_count = 0;
+    for ([_]u24{ 0x000001, 0x000002, 0x000003, 0x000004 }) |c| try std.testing.expect(p.insertColor(p.color_count, hex(c)));
+    try std.testing.expect(p.moveColorTo(0, 2));
+    try std.testing.expectEqualSlices(Rgb, &.{ hex(0x000002), hex(0x000003), hex(0x000001), hex(0x000004) }, p.colors());
+    try std.testing.expect(p.moveColorTo(3, 0));
+    try std.testing.expectEqualSlices(Rgb, &.{ hex(0x000004), hex(0x000002), hex(0x000003), hex(0x000001) }, p.colors());
+    try std.testing.expect(!p.moveColorTo(1, 1));
+    try std.testing.expect(!p.moveColorTo(0, 4));
+    try std.testing.expect(!p.moveColorTo(4, 0));
 }
 
 test "names are trimmed and cut on a character boundary" {

@@ -2,6 +2,29 @@
 
 const std = @import("std");
 
+/// The slot nearest a point in a grid of `count` same-size items with
+/// `per_row` to a row, `step` apart (size plus gap). `x` and `y` are
+/// measured from the grid's top left. Points outside clamp to the nearest
+/// row and column, and anything past the last item gives the last.
+pub fn swatchSlot(x: f32, y: f32, per_row: usize, step: f32, count: usize) usize {
+    if (count == 0 or per_row == 0 or step <= 0) return 0;
+    const rows = (count + per_row - 1) / per_row;
+    const col = std.math.clamp(@floor(x / step), 0, @as(f32, @floatFromInt(per_row - 1)));
+    const row = std.math.clamp(@floor(y / step), 0, @as(f32, @floatFromInt(rows - 1)));
+    const slot = @as(usize, @intFromFloat(row)) * per_row + @as(usize, @intFromFloat(col));
+    return @min(slot, count - 1);
+}
+
+test "a dragged swatch lands in the slot under the mouse" {
+    // 10 swatches, 6 to a row, 30 apart.
+    try std.testing.expectEqual(@as(usize, 0), swatchSlot(-50, -50, 6, 30, 10));
+    try std.testing.expectEqual(@as(usize, 2), swatchSlot(65, 5, 6, 30, 10));
+    try std.testing.expectEqual(@as(usize, 7), swatchSlot(35, 35, 6, 30, 10));
+    // Past the last swatch, it goes last.
+    try std.testing.expectEqual(@as(usize, 9), swatchSlot(300, 300, 6, 30, 10));
+    try std.testing.expectEqual(@as(usize, 0), swatchSlot(10, 10, 6, 30, 0));
+}
+
 pub const CardGrid = struct {
     /// Cards per row (at least 1).
     cols: usize,

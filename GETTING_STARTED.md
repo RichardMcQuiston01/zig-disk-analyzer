@@ -170,7 +170,7 @@ zig build test
 They check:
 
 - the byte size labels, like `1.4 GB`
-- the treemap and screen layouts
+- the treemap and screen layouts, including where a dragged swatch lands
 - packing circles: sizes keep their proportions, circles never overlap, and all fit the panel
 - the scanner and the folder tree, using small folders it creates and then deletes, including deleting folders while a scan runs
 - the settings file and the Last scanned dates
