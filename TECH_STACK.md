@@ -46,6 +46,7 @@ The raylib copy in `vendor/raylib` uses the zlib license. Its terms are in `vend
 | `src/advice.zig` | The rules behind **Analyze**'s cleanup suggestions |
 | `src/apps.zig` | Lists the installed apps (registry, dpkg or `/Applications`) and finds each one's folder in the scan |
 | `src/largest.zig` | Finds the largest files in the scan, overall and by kind, for **Files** |
+| `src/relocate.zig` | Moves a folder to another drive and leaves a directory junction in its place (Windows) |
 | `src/leftovers.zig` | Finds folders that match no installed app, for **Apps > Leftovers** |
 | `src/icons.zig` | The button icons, drawn as lines and circles |
 | `src/shell.zig` | Opens folders, shows files, and moves items to the Recycle Bin |

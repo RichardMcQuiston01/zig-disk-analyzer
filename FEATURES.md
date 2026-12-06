@@ -2,7 +2,7 @@
 
 [Back to README](./README.md)
 
-| [Two Views](#two-views) | [Live Scanning](#live-scanning) | [Moving Around](#moving-around) | [Right-Click Menu](#right-click-menu) | [Deleting Items](#deleting-items) | [Cleanup Suggestions](#cleanup-suggestions) | [Installed Apps](#installed-apps) | [Largest Files](#largest-files) | [Exporting for an AI Assistant](#exporting-for-an-ai-assistant) | [How Sizes Are Counted](#how-sizes-are-counted) | [Drives](#drives) |
+| [Two Views](#two-views) | [Live Scanning](#live-scanning) | [Moving Around](#moving-around) | [Right-Click Menu](#right-click-menu) | [Deleting Items](#deleting-items) | [Cleanup Suggestions](#cleanup-suggestions) | [Installed Apps](#installed-apps) | [Moving Apps to Another Drive](#moving-apps-to-another-drive) | [Largest Files](#largest-files) | [Exporting for an AI Assistant](#exporting-for-an-ai-assistant) | [How Sizes Are Counted](#how-sizes-are-counted) | [Drives](#drives) |
 
 ## Two Views
 
@@ -66,6 +66,7 @@ The menu shows the item's name at the top, then these choices:
 | **Open Folder** | Folders | Opens the folder in File Explorer. |
 | **Open Containing Folder** | Files | Opens the file's folder in File Explorer, with the file selected. |
 | **Copy Path** | Both | Copies the item's full path, such as `C:\Program Files\Windows Kits`, so you can paste it elsewhere. |
+| **Move to Another Drive...** | Folders, on Windows | Moves the folder to another drive and leaves a link in its place. See [Moving Apps to Another Drive](#moving-apps-to-another-drive). |
 | **Delete (to Recycle Bin)** | Both | Asks you to confirm, then moves the item to the Recycle Bin. On Linux and macOS it reads **Delete (to Trash)** and moves the item to the Trash. |
 
 Delete works while a scan is still running. If the scan is inside the folder you delete, it stops there first, so Windows can move the folder. If you then cancel, or the folder can't be moved, that folder is scanned again once the scan finishes, so its size is right.
@@ -150,6 +151,7 @@ The bar under each row shows its size next to the largest app.
 
 - **Show** closes the list and opens the app's folder in the main view.
 - **Open Folder** opens the folder in File Explorer.
+- **Move** (Windows) moves the app's folder to another drive; see [Moving Apps to Another Drive](#moving-apps-to-another-drive).
 - **Uninstall Apps** (Windows) opens **Installed apps** in Settings. Uninstall an app there instead of deleting its folder; deleting the folder leaves the app listed and can leave other files behind.
 
 ### Possible Leftovers
@@ -180,6 +182,40 @@ Every row is marked **Review first**: this is a guess from the names, and portab
 
 The scan must include these folders, so scan the whole drive (for example `C:\`), not one folder.
 If the installed apps can't be read, nothing is listed, since nothing can be told apart.
+
+[Back to Top](#features)
+
+## Moving Apps to Another Drive
+
+On Windows, a folder you rarely use, such as a game or a large app, can move to another drive to free space, and keep working from its old path.
+Right-click the folder and pick **Move to Another Drive...**, or click **Move** on an app in the **Apps** list.
+
+The dialog lists your drives with their free space. Pick one; the folder goes to `<drive>\Moved Apps\<folder name>` there.
+A drive can't be picked if it's the same drive, removable or a network drive, not NTFS (or ReFS), or doesn't have room for the folder plus 1 GB.
+
+DiskMosaic then:
+
+1. Renames the folder to `<name>.dm-moving`. If an app has the folder open, or Windows needs administrator rights, this fails before anything is copied, and nothing changes.
+2. Copies it to the other drive, showing progress. **Cancel** stops the copy.
+3. Checks the copy has the same number of files and bytes as the original.
+4. Leaves a link (a *directory junction*) at the old path that points to the copy, so apps, shortcuts and Windows still find it there.
+5. Deletes the original, freeing its space.
+
+If the copy fails or is cancelled, the check finds a difference, or the link can't be made, the copy is deleted and the folder is renamed back, so nothing changes.
+If even that rename fails, the message gives the folder's name so you can rename it back yourself.
+
+Before moving:
+
+- **Close the app or game** first.
+- **Run DiskMosaic as administrator** to move folders in `Program Files`, since Windows protects them. Right-click DiskMosaic and pick **Run as administrator**.
+- **Keep the other drive connected.** The app won't start while its drive is missing.
+- For Steam games, Steam's own **Move install folder** (in a game's **Properties > Installed Files**) keeps Steam's records right, and is better.
+- Microsoft Store apps move in **Settings > Apps > Installed apps** instead.
+
+These can't be moved: whole drives, `Windows`, `WindowsApps`, `Program Files`, `Program Files (x86)`, `ProgramData` and `Users` themselves (folders inside them can), user profiles, and folders with a link inside them.
+
+After a move, the old path shows as an empty item until you rescan, since DiskMosaic doesn't follow links. The files are counted on the other drive.
+To move a folder back, move `<drive>\Moved Apps\<name>` back yourself: delete the link at the old path (deleting a link doesn't delete the files it points to), then move the folder there in File Explorer.
 
 [Back to Top](#features)
 

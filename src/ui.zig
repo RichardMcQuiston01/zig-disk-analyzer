@@ -30,6 +30,7 @@ const advice = @import("advice.zig");
 const apps = @import("apps.zig");
 const leftovers = @import("leftovers.zig");
 const largest_mod = @import("largest.zig");
+const relocate = @import("relocate.zig");
 const palette_mod = @import("palette.zig");
 const calendar = @import("calendar.zig");
 
@@ -389,7 +390,7 @@ const weekday_names = [_][:0]const u8{ "Sunday", "Monday", "Tuesday", "Wednesday
 const nth_names = [_][:0]const u8{ "1st", "2nd", "3rd", "4th", "5th" };
 
 /// Which (if any) layer is on top of the main screen and owns input.
-const Overlay = enum { none, menu, confirm, deleting, palettes, settings, analysis, apps, files };
+const Overlay = enum { none, menu, confirm, deleting, palettes, settings, analysis, apps, files, move, moving };
 
 /// The right-click menu: what was clicked and where to draw the menu.
 const MenuState = struct {
@@ -533,6 +534,8 @@ pub const App = struct {
     largest_files: ?FilesState = null,
     confirm: ?ConfirmState = null,
     delete_job: ?*DeleteJob = null,
+    move_dialog: ?MoveDialog = null,
+    move_job: ?*MoveJob = null,
     notice: ?Notice = null,
 
     /// Call after the window exists (fonts need a GL context).
@@ -612,6 +615,14 @@ pub const App = struct {
             self.gpa.destroy(job);
             self.delete_job = null;
         }
+        // A move can't be stopped halfway safely; let it finish or undo.
+        if (self.move_job) |move| {
+            move.job.requestCancel();
+            move.thread.join();
+            self.freeMoveJob(move);
+            self.move_job = null;
+        }
+        self.closeMoveDialog();
         self.closeConfirm();
         self.closeAnalysis();
         self.closeApps();
@@ -891,6 +902,7 @@ pub const App = struct {
         rl.clearBackground(theme.bg);
 
         self.pollDeleteJob();
+        self.pollMoveJob();
         self.recordFinishedScan();
         self.runPendingRescan();
 
@@ -923,6 +935,8 @@ pub const App = struct {
             .analysis => self.drawAnalysis(),
             .apps => self.drawApps(),
             .files => self.drawFiles(),
+            .move => self.drawMoveDialog(),
+            .moving => self.drawMoving(),
         }
         input_enabled = true;
 
@@ -986,8 +1000,10 @@ pub const App = struct {
     }
 
     fn overlay(self: *const App) Overlay {
+        if (self.move_job != null) return .moving;
         if (self.delete_job != null) return .deleting;
         if (self.confirm != null) return .confirm;
+        if (self.move_dialog != null) return .move;
         if (self.editor != null) return .palettes;
         if (self.settings_open) return .settings;
         if (self.analysis != null) return .analysis;
@@ -1712,7 +1728,7 @@ pub const App = struct {
         self.menu = .{ .target = target, .x = mouse.x, .y = mouse.y };
     }
 
-    const MenuAction = enum { open, copy_path, delete };
+    const MenuAction = enum { open, copy_path, move, delete };
 
     fn drawMenu(self: *App) void {
         const m = self.menu orelse return;
@@ -1728,11 +1744,19 @@ pub const App = struct {
             "Delete (to " ++ shell.bin_name ++ ")";
 
         const Item = struct { label: [:0]const u8, enabled: bool, action: MenuAction };
-        const items = [_]Item{
-            .{ .label = open_label, .enabled = true, .action = .open },
-            .{ .label = "Copy Path", .enabled = true, .action = .copy_path },
-            .{ .label = delete_label, .enabled = can_delete, .action = .delete },
-        };
+        var item_buf: [4]Item = undefined;
+        var item_count: usize = 0;
+        item_buf[item_count] = .{ .label = open_label, .enabled = true, .action = .open };
+        item_count += 1;
+        item_buf[item_count] = .{ .label = "Copy Path", .enabled = true, .action = .copy_path };
+        item_count += 1;
+        if (builtin.os.tag == .windows and node.is_dir) {
+            item_buf[item_count] = .{ .label = "Move to Another Drive...", .enabled = true, .action = .move };
+            item_count += 1;
+        }
+        item_buf[item_count] = .{ .label = delete_label, .enabled = can_delete, .action = .delete };
+        item_count += 1;
+        const items = item_buf[0..item_count];
 
         const pad_x = self.s(12);
         const item_h = self.typo.pxF(text_body) + self.s(12);
@@ -1774,6 +1798,7 @@ pub const App = struct {
             switch (action) {
                 .open => self.runOpen(m.target),
                 .copy_path => self.copyPath(m.target),
+                .move => self.askMove(m.target),
                 .delete => self.askDelete(m.target),
             }
             return;
@@ -2027,6 +2052,315 @@ pub const App = struct {
         else
             "Nothing is deleted permanently.";
         self.typo.draw(progress_note, panel.x + pad, y, text_small, theme.text_dim);
+    }
+
+    // --- move to another drive ---------------------------------------------------
+
+    /// The "Move to Another Drive" dialog. Owns `path`.
+    const MoveDialog = struct {
+        target: ChildSnapshot,
+        path: []u8,
+        refusal: ?relocate.Refusal,
+        drives: [26]relocate.Target = undefined,
+        drive_count: usize = 0,
+        selected: ?usize = null,
+    };
+
+    /// A move running on its own thread. Owns `source` and `destination`.
+    const MoveJob = struct {
+        job: relocate.Job,
+        node: *Node,
+        thread: std.Thread = undefined,
+    };
+
+    fn askMove(self: *App, target: ChildSnapshot) void {
+        if (self.scan) |active| {
+            if (active.isScanning()) {
+                self.notify(.info, "A scan is still running", .{}, "Move folders once it finishes.", .{});
+                return;
+            }
+        }
+        const path = scanner.buildPathAlloc(self.gpa, target.node) catch {
+            self.notify(.failure, "Couldn't prepare the move", .{}, "Out of memory.", .{});
+            return;
+        };
+        self.closeMoveDialog();
+        var dialog: MoveDialog = .{
+            .target = target,
+            .path = path,
+            .refusal = if (builtin.os.tag != .windows) .not_windows else relocate.checkSource(path),
+        };
+        if (dialog.refusal == null) {
+            dialog.drive_count = relocate.listTargets(&dialog.drives, path, target.size).len;
+            // Pick the usable drive with the most room.
+            for (dialog.drives[0..dialog.drive_count], 0..) |drive, i| {
+                if (drive.problem != null) continue;
+                if (dialog.selected == null or drive.free > dialog.drives[dialog.selected.?].free) dialog.selected = i;
+            }
+        }
+        self.move_dialog = dialog;
+    }
+
+    fn closeMoveDialog(self: *App) void {
+        if (self.move_dialog) |d| self.gpa.free(d.path);
+        self.move_dialog = null;
+    }
+
+    fn drawMoveDialog(self: *App) void {
+        const d = &(self.move_dialog orelse return);
+        const sw: f32 = @floatFromInt(rl.screenWidth());
+        const sh: f32 = @floatFromInt(rl.screenHeight());
+        rl.drawRectangle(0, 0, @intFromFloat(sw), @intFromFloat(sh), theme.overlay);
+
+        const pad = self.s(20);
+        const gap = self.s(6);
+        const btn_h = self.typo.pxF(text_body) + self.s(16);
+        const row_h = self.typo.pxF(text_body) + self.s(14);
+        const line_h = self.typo.pxF(text_small) + self.s(4);
+        const panel_w = @min(sw - self.s(40), self.s(600));
+        const content_w = panel_w - pad * 2;
+        const notes = [_][:0]const u8{
+            "The folder is copied to the drive you pick, then a link is left in its place,",
+            "so apps and Windows still find it. The original is deleted once the copy is checked.",
+            "Close the app first. Folders in Program Files need DiskMosaic run as administrator.",
+        };
+        const body_h: f32 = if (d.refusal != null)
+            line_h * 2
+        else
+            line_h * notes.len + self.s(14) + row_h * @as(f32, @floatFromInt(@max(1, d.drive_count))) + self.s(12) + line_h;
+        const panel_h = pad + self.typo.pxF(text_heading) + self.s(14) + self.typo.pxF(text_body) + gap + self.typo.pxF(text_status) + gap +
+            self.typo.pxF(text_small) + self.s(16) + body_h + self.s(18) + btn_h + pad;
+        const panel = rl.Rectangle{
+            .x = @round((sw - panel_w) / 2),
+            .y = @round(@max(self.s(10), (sh - panel_h) / 2)),
+            .width = panel_w,
+            .height = panel_h,
+        };
+        rl.drawRectangleRounded(panel, 0.04, 8, theme.panel);
+        rl.drawRectangleLines(panel, 1, theme.border);
+
+        const x = panel.x + pad;
+        var y = panel.y + pad;
+        var buf: [512]u8 = undefined;
+        var buf2: [512]u8 = undefined;
+        self.typo.draw("Move to Another Drive", x, y, text_heading, theme.text);
+        y += self.typo.pxF(text_heading) + self.s(14);
+        self.typo.draw(self.typo.fit(&buf, d.target.node.name, content_w, text_body), x, y, text_body, theme.text);
+        y += self.typo.pxF(text_body) + gap;
+        var size_buf: [32]u8 = undefined;
+        self.typo.draw(printZ(&buf, "Folder  |  {s}", .{format.bytes(&size_buf, d.target.size)}), x, y, text_status, theme.text_dim);
+        y += self.typo.pxF(text_status) + gap;
+        self.typo.draw(self.typo.fit(&buf, d.path, content_w, text_small), x, y, text_small, theme.text_dim);
+        y += self.typo.pxF(text_small) + self.s(16);
+
+        var start = false;
+        if (d.refusal) |refusal| {
+            self.typo.draw(self.typo.fit(&buf, refusal.describe(), content_w, text_small), x, y, text_small, theme.warning_text);
+            y += line_h * 2;
+        } else {
+            for (notes) |note| {
+                self.typo.draw(self.typo.fit(&buf, note, content_w, text_small), x, y, text_small, theme.text_dim);
+                y += line_h;
+            }
+            y += self.s(14);
+
+            // One row per drive; the usable ones can be picked.
+            if (d.drive_count == 0) {
+                self.typo.drawCentered("No other drives were found.", x, y, row_h, text_body, theme.text_dim);
+                y += row_h;
+            }
+            for (d.drives[0..d.drive_count], 0..) |drive, i| {
+                const r = rl.Rectangle{ .x = x, .y = y, .width = content_w, .height = row_h - self.s(4) };
+                const usable = drive.problem == null;
+                const is_selected = d.selected == i;
+                const hovered = usable and hovering(r);
+                if (is_selected) {
+                    rl.drawRectangleRounded(r, 0.2, 6, rl.fade(theme.accent, 0.25));
+                    rl.drawRectangleLines(r, 1, theme.accent);
+                } else if (hovered) {
+                    rl.drawRectangleRounded(r, 0.2, 6, theme.panel_alt);
+                }
+                const color = if (usable) theme.text else theme.text_dim;
+                self.typo.drawCentered(printZ(&buf, "{c}:\\", .{drive.letter}), x + self.s(12), r.y, r.height, text_body, color);
+                const status = if (drive.problem == .not_fixed)
+                    printZ(&buf2, "{s}", .{relocate.Target.Problem.not_fixed.describe()})
+                else if (drive.problem) |problem|
+                    printZ(&buf2, "{s} free  ·  {s}", .{ format.bytes(&size_buf, drive.free), problem.describe() })
+                else
+                    printZ(&buf2, "{s} free", .{format.bytes(&size_buf, drive.free)});
+                const status_w = self.typo.measure(status, text_small);
+                self.typo.drawCentered(status, x + content_w - self.s(12) - status_w, r.y, r.height, text_small, if (usable) theme.text_dim else rl.fade(theme.text_dim, 0.7));
+                if (hovered and clicked()) d.selected = i;
+                y += row_h;
+            }
+            y += self.s(12);
+            var dest_buf: [512]u8 = undefined;
+            const dest_line = if (d.selected) |i|
+                printZ(&buf, "Moves to {s}", .{relocate.destinationFor(&dest_buf, d.drives[i].letter, d.path) orelse "?"})
+            else
+                printZ(&buf, "No drive can hold it.", .{});
+            self.typo.draw(self.typo.fit(&buf2, dest_line, content_w, text_small), x, y, text_small, if (d.selected != null) theme.accent else theme.warning_text);
+            y += line_h;
+        }
+        y += self.s(18);
+
+        var right = panel.x + panel.width - pad;
+        if (d.refusal == null and d.selected != null) start = self.styledButton(&right, y, "Move", .normal);
+        const cancelled = self.button(&right, y, if (d.refusal != null) "Close" else "Cancel");
+        const outside_click = clicked() and !rl.pointInRect(rl.mousePosition(), panel);
+        const escape = input_enabled and rl.keyPressed(rl.key_escape);
+
+        if (start) {
+            self.startMove();
+        } else if (cancelled or outside_click or escape) {
+            self.closeMoveDialog();
+        }
+    }
+
+    fn startMove(self: *App) void {
+        const d = self.move_dialog orelse return;
+        self.move_dialog = null;
+        defer self.gpa.free(d.path);
+        const fail = struct {
+            fn out(app: *App) void {
+                app.notify(.failure, "Couldn't start the move", .{}, "Out of memory.", .{});
+            }
+        }.out;
+
+        var dest_buf: [512]u8 = undefined;
+        const dest = relocate.destinationFor(&dest_buf, d.drives[d.selected.?].letter, d.path) orelse return fail(self);
+        const move = self.gpa.create(MoveJob) catch return fail(self);
+        const source = self.gpa.dupe(u8, d.path) catch {
+            self.gpa.destroy(move);
+            return fail(self);
+        };
+        const destination = self.gpa.dupe(u8, dest) catch {
+            self.gpa.free(source);
+            self.gpa.destroy(move);
+            return fail(self);
+        };
+        move.* = .{
+            .job = .{ .gpa = self.gpa, .source = source, .destination = destination, .expected_bytes = d.target.size },
+            .node = d.target.node,
+        };
+        move.thread = std.Thread.spawn(.{}, relocate.Job.run, .{&move.job}) catch {
+            self.freeMoveJob(move);
+            self.notify(.failure, "Couldn't start the move", .{}, "The system refused to start a worker thread.", .{});
+            return;
+        };
+        self.move_job = move;
+    }
+
+    fn freeMoveJob(self: *App, move: *MoveJob) void {
+        self.gpa.free(move.job.source);
+        self.gpa.free(move.job.destination);
+        self.gpa.destroy(move);
+    }
+
+    /// Finish a move once its thread is done, and say what happened.
+    fn pollMoveJob(self: *App) void {
+        const move = self.move_job orelse return;
+        if (!move.job.done.load(.acquire)) return;
+        move.thread.join();
+        self.move_job = null;
+        defer self.freeMoveJob(move);
+
+        const name = move.node.name;
+        var size_buf: [32]u8 = undefined;
+        switch (move.job.outcome) {
+            .moved => |m| {
+                // The folder is now a link, which the scan shows as empty.
+                if (self.scan) |active| _ = active.removeNode(move.node);
+                self.invalidateCache();
+                if (m.leftover_files > 0) {
+                    self.notify(.info, "Moved \"{s}\" to {s}", .{ name, move.job.destination }, "{d} old files couldn't be deleted; they are in \"{s}{s}\".", .{ m.leftover_files, move.job.source, relocate.moving_suffix });
+                } else {
+                    self.notify(.success, "Moved \"{s}\" to {s}", .{ name, move.job.destination }, "{s} freed here. A link was left in its place.", .{format.bytes(&size_buf, move.job.bytes_done.load(.acquire))});
+                }
+            },
+            .cancelled => |c| if (c.restored)
+                self.notify(.info, "Move cancelled", .{}, "\"{s}\" was left where it was.", .{name})
+            else
+                self.notify(.failure, "Move cancelled, but the folder couldn't be renamed back", .{}, "Your files are in \"{s}{s}\". Rename it back to \"{s}\".", .{ move.job.source, relocate.moving_suffix, name }),
+            .failed => |f| {
+                const step: []const u8 = switch (f.step) {
+                    .release => "Windows wouldn't let go of the folder",
+                    .destination_exists => "Something is already there",
+                    .create => "Couldn't make the folder on the other drive",
+                    .copy => "Copying failed",
+                    .contains_link => "The folder has a link inside it",
+                    .verify => "The copy didn't match the original",
+                    .link => "Couldn't leave a link in its place",
+                };
+                if (!f.restored) {
+                    self.notify(.failure, "{s}, and the folder couldn't be renamed back", .{step}, "Your files are in \"{s}{s}\". Rename it back to \"{s}\".", .{ move.job.source, relocate.moving_suffix, name });
+                } else if (f.step == .contains_link) {
+                    self.notify(.failure, "Couldn't move \"{s}\"", .{name}, "It has a link or junction inside, which can't be copied safely. Nothing changed.", .{});
+                } else if (f.step == .verify and f.code == 0) {
+                    self.notify(.failure, "Couldn't move \"{s}\": {s}", .{ name, step }, "The copy was deleted. Nothing changed.", .{});
+                } else {
+                    self.notify(.failure, "Couldn't move \"{s}\": {s}", .{ name, step }, "Reason: {s} (code {d}). Nothing changed.", .{ relocate.describeError(f.code), f.code });
+                }
+            },
+        }
+    }
+
+    fn drawMoving(self: *App) void {
+        const move = self.move_job orelse return;
+        const job = &move.job;
+        const sw: f32 = @floatFromInt(rl.screenWidth());
+        const sh: f32 = @floatFromInt(rl.screenHeight());
+        rl.drawRectangle(0, 0, @intFromFloat(sw), @intFromFloat(sh), theme.overlay);
+
+        const pad = self.s(20);
+        const btn_h = self.typo.pxF(text_body) + self.s(16);
+        const bar_h = self.s(8);
+        const panel_w = @min(sw - self.s(40), self.s(520));
+        const content_w = panel_w - pad * 2;
+        const panel_h = pad * 2 + self.typo.pxF(text_subtitle) + self.s(10) + self.typo.pxF(text_body) + self.s(12) + bar_h + self.s(10) + self.typo.pxF(text_small) + self.s(16) + btn_h;
+        const panel = rl.Rectangle{ .x = @round((sw - panel_w) / 2), .y = @round((sh - panel_h) / 2), .width = panel_w, .height = panel_h };
+        rl.drawRectangleRounded(panel, 0.05, 8, theme.panel);
+        rl.drawRectangleLines(panel, 1, theme.border);
+
+        const phase = job.currentPhase();
+        const dots: usize = @intFromFloat(@mod(rl.time() * 2.5, 4.0));
+        const title: []const u8 = switch (phase) {
+            .starting => "Getting ready",
+            .copying => "Copying",
+            .checking => "Checking the copy",
+            .linking => "Leaving a link",
+            .cleaning => "Deleting the original",
+            .undoing => "Undoing",
+        };
+        var buf: [512]u8 = undefined;
+        var y = panel.y + pad;
+        const x = panel.x + pad;
+        self.typo.draw(printZ(&buf, "{s}{s}", .{ title, "..."[0..dots] }), x, y, text_subtitle, theme.text);
+        y += self.typo.pxF(text_subtitle) + self.s(10);
+        self.typo.draw(self.typo.fit(&buf, job.destination, content_w, text_body), x, y, text_body, theme.text_dim);
+        y += self.typo.pxF(text_body) + self.s(12);
+
+        const done = job.progressBytes();
+        const fraction: f32 = if (job.expected_bytes == 0) 0 else @floatCast(@min(1.0, model.fractionOf(done, job.expected_bytes)));
+        rl.drawRectangleRounded(.{ .x = x, .y = y, .width = content_w, .height = bar_h }, 1, 6, theme.bar);
+        if (fraction > 0) rl.drawRectangleRounded(.{ .x = x, .y = y, .width = @max(bar_h, content_w * fraction), .height = bar_h }, 1, 6, theme.accent);
+        y += bar_h + self.s(10);
+        var done_buf: [32]u8 = undefined;
+        var total_buf: [32]u8 = undefined;
+        self.typo.draw(printZ(&buf, "{s} of about {s}  ·  {d} files", .{
+            format.bytes(&done_buf, done),
+            format.bytes(&total_buf, job.expected_bytes),
+            job.files_done.load(.acquire),
+        }), x, y, text_small, theme.text_dim);
+        y += self.typo.pxF(text_small) + self.s(16);
+
+        // Only the copy can be stopped; the other steps are quick.
+        if (phase == .copying and !job.cancelled()) {
+            var right = panel.x + panel.width - pad;
+            if (self.button(&right, y, "Cancel")) job.requestCancel();
+        } else if (job.cancelled()) {
+            self.typo.drawCentered("Cancelling...", x, y, btn_h, text_small, theme.text_dim);
+        }
     }
 
     // --- notices -------------------------------------------------------------
@@ -2364,7 +2698,7 @@ pub const App = struct {
         };
     }
 
-    const RowAction = enum { show, open, delete };
+    const RowAction = enum { show, open, delete, move };
 
     fn drawApps(self: *App) void {
         const state = &(self.installed orelse return);
@@ -2500,6 +2834,11 @@ pub const App = struct {
                     self.askDelete(.{ .node = n, .size = n.size });
                     return;
                 },
+                .move => if (node) |n| {
+                    self.closeApps();
+                    self.askMove(.{ .node = n, .size = n.size });
+                    return;
+                },
             }
         }
         if (uninstall) self.launchTool("ms-settings:appsfeatures", "Installed apps");
@@ -2539,6 +2878,7 @@ pub const App = struct {
         var right = row.x + row.width;
         const btn_y = @round(row.y + (row.height - btn_h) / 2);
         var result: ?RowAction = null;
+        if (builtin.os.tag == .windows and app.node != null and self.toolButton(&right, btn_y, .move_drive, "Move", "Move to Another Drive")) result = .move;
         if (app.location.len > 0 and self.toolButton(&right, btn_y, .open_folder, "Open Folder", "Open Folder")) result = .open;
         if (app.node != null and self.toolButton(&right, btn_y, .show, "Show", "Show in DiskMosaic")) result = .show;
 
@@ -2728,6 +3068,8 @@ pub const App = struct {
                     self.closeFiles();
                     self.askDelete(.{ .node = a.node, .size = a.node.size });
                 },
+                // Files rows have no Move button; folders move.
+                .move => {},
             }
             return;
         }
