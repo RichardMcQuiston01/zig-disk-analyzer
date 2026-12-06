@@ -214,7 +214,8 @@ fn openWithRaylib(gpa: std.mem.Allocator, path: []const u8) OpenError!void {
     // raylib passes the path to the shell inside single quotes and refuses
     // any path containing one.
     if (std.mem.indexOfScalar(u8, path, '\'') != null) return error.UnsupportedPath;
-    const z = gpa.dupeZ(u8, path) catch return error.OutOfMemory;
+    const z = gpa.allocSentinel(u8, path.len, 0) catch return error.OutOfMemory;
+    @memcpy(z, path);
     defer gpa.free(z);
     rl.openUrl(z.ptr);
 }
