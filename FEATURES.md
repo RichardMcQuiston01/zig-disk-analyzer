@@ -61,7 +61,7 @@ The menu bar along the top of the window holds what isn't needed all the time:
 |---|---|
 | **File** | **Export Folder...** (while a folder is open), **Quit** |
 | **Edit** | **Settings...** |
-| **Tools** | **Installed Apps**, **Largest Files** (after a scan), **Duplicate Finder** |
+| **Tools** | **Analyze Drive** and **Largest Files** (after a scan), **Installed Apps**, **Duplicate Finder** |
 | **Help** | **About DiskMosaic**: the version, and a **GitHub** link that opens this project's page in your browser |
 
 Click a menu's name to open it, then move along the bar to open the others. An item that can't be used yet is grayed out and says why. Esc or a click elsewhere closes the menu.
@@ -122,7 +122,7 @@ The app does not guess the new sizes.
 
 ## Cleanup Suggestions
 
-Click **Analyze** in the top bar after a scan finishes.
+Pick **Tools > Analyze Drive** after a scan finishes, or click **Analyze Drive** under **Tools** on the drive list.
 DiskMosaic checks the whole scan against a list of folders it knows about, with no AI and nothing sent anywhere, and lists what it finds, largest first within each group:
 
 | Label | Meaning | Examples |

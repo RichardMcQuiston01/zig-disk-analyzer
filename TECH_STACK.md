@@ -43,7 +43,7 @@ The raylib copy in `vendor/raylib` uses the zlib license. Its terms are in `vend
 | `src/typography.zig` | Loads fonts, scales text, and cuts long names short |
 | `src/layout.zig` | The math that sizes the drive buttons to fit the window |
 | `src/export.zig` | Builds the JSON summary that **File > Export Folder...** saves |
-| `src/advice.zig` | The rules behind **Analyze**'s cleanup suggestions |
+| `src/advice.zig` | The rules behind **Analyze Drive**'s cleanup suggestions |
 | `src/apps.zig` | Lists the installed apps (registry, dpkg or `/Applications`) and finds each one's folder in the scan |
 | `src/largest.zig` | Finds the largest files in the scan, overall and by kind, for **Largest Files** |
 | `src/duplicates.zig` | Finds files with the same contents in a folder, by size, then a hash of the first 64 KB, then a hash of the whole file (BLAKE3), for **Duplicate Finder** |

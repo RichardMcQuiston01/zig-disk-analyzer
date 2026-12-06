@@ -131,7 +131,7 @@ The buttons along the top show icons. Rest the mouse on one to see its name.
 | Change the font or text size | Pick **Edit > Settings...** |
 | Hide small files | Pick **Edit > Settings...**, then a size under **Hide files smaller than** |
 | Show names on the buttons | Pick **Edit > Settings...**, then **Text Only** or **Both** under **Button type** |
-| See what is safe to clean up | Click **Analyze** |
+| See what is safe to clean up | Pick **Tools > Analyze Drive** after a scan |
 | See which apps take the most space | Pick **Tools > Installed Apps**, or click it under **Tools** on the drive list |
 | Find the largest files on the drive | Pick **Tools > Largest Files** after a scan |
 | Find photos, videos and other files saved twice | Pick **Tools > Duplicate Finder**, or click it under **Tools** on the drive list |
