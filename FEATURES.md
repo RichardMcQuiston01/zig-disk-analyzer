@@ -152,6 +152,7 @@ The bar under each row shows its size next to the largest app.
 - **Show** closes the list and opens the app's folder in the main view.
 - **Open Folder** opens the folder in File Explorer.
 - **Move** (Windows) moves the app's folder to another drive; see [Moving Apps to Another Drive](#moving-apps-to-another-drive).
+  For an app that was moved, it reads **Move Back**; see [Moving a Folder Back](#moving-a-folder-back).
 - **Uninstall Apps** (Windows) opens **Installed apps** in Settings. Uninstall an app there instead of deleting its folder; deleting the folder leaves the app listed and can leave other files behind.
 
 ### Possible Leftovers
@@ -215,7 +216,28 @@ Before moving:
 These can't be moved: whole drives, `Windows`, `WindowsApps`, `Program Files`, `Program Files (x86)`, `ProgramData` and `Users` themselves (folders inside them can), user profiles, and folders with a link inside them.
 
 After a move, the old path shows as an empty item until you rescan, since DiskMosaic doesn't follow links. The files are counted on the other drive.
-To move a folder back, move `<drive>\Moved Apps\<name>` back yourself: delete the link at the old path (deleting a link doesn't delete the files it points to), then move the folder there in File Explorer.
+Each move is noted in `<drive>\Moved Apps\moved-from.txt`, so DiskMosaic can move the folder back later.
+
+### Moving a Folder Back
+
+Click **Apps**, then **Moved** at the top, to list the folders moved with DiskMosaic, on every drive. Each row shows where the folder was and where it is now:
+
+- **link in place**: the link at the old path leads to it.
+- **the link is gone**: nothing is at the old path. It can still move back.
+- **something else is at the old path**: a folder that isn't the link is there now. Move or rename it first.
+- **the folder is gone**: it is no longer in `Moved Apps`.
+
+Click **Move Back** on a row, or on the app in the **Installed** list (it replaces **Move** for moved apps), then **Move Back** in the dialog. DiskMosaic then:
+
+1. Counts the folder and checks the old path's drive has room for it plus 1 GB.
+2. Renames the folder to `<name>.dm-moving`, so it fails at once if an app has it open.
+3. Copies it to `<old path>.dm-returning`, showing progress. **Cancel** stops the copy.
+4. Checks the copy has the same number of files and bytes.
+5. Deletes the link and renames the copy into its place.
+6. Deletes the folder on the other drive, and its line in `moved-from.txt`. When nothing is left there, `Moved Apps` goes too.
+
+As with a move, any failure deletes the copy and puts everything back as it was. Rescan to see the folder at its old path.
+Folders moved before DiskMosaic kept this list aren't shown. To move one back yourself, delete the link at the old path (deleting a link doesn't delete the files it points to), then move the folder there in File Explorer.
 
 [Back to Top](#features)
 

@@ -12,6 +12,11 @@
 //! If step 2, 3 or 4 fails or is cancelled, the copy is deleted and the
 //! folder is renamed back, so nothing changes.
 //!
+//! Each move is noted in `<drive>\Moved Apps\moved-from.txt`, so Move Back
+//! can find it. Move Back takes the same steps the other way: rename the
+//! moved folder, copy it to `<old path>.dm-returning`, check it, replace the
+//! junction with it, then delete the moved folder.
+//!
 //! The rules for which folders and drives can be used, the paths, and the
 //! junction's data are pure functions with tests. The rest calls Win32.
 
@@ -87,6 +92,159 @@ pub fn destinationFor(buf: []u8, letter: u8, source: []const u8) ?[]const u8 {
     const name = trimmed[slash + 1 ..];
     if (name.len == 0) return null;
     return std.fmt.bufPrint(buf, "{c}:\\{s}\\{s}", .{ std.ascii.toUpper(letter), moved_folder_name, name }) catch null;
+}
+
+// --- the list of moved folders ----------------------------------------------------
+
+/// Kept in each drive's `Moved Apps`, so Move Back knows where each folder
+/// came from. Each line is a folder's name there, a tab, and its old path.
+pub const records_file_name = "moved-from.txt";
+const records_header = "# DiskMosaic keeps this list to move folders back. Each line: a folder here, a tab, where it was.\r\n";
+
+pub const Record = struct {
+    /// The folder's name in `Moved Apps`.
+    name: []const u8,
+    /// Where it was, e.g. `C:\Games\Old`.
+    original: []const u8,
+};
+
+pub const RecordIterator = struct {
+    lines: std.mem.SplitIterator(u8, .scalar),
+
+    pub fn next(self: *RecordIterator) ?Record {
+        while (self.lines.next()) |raw| {
+            const line = std.mem.trimEnd(u8, raw, "\r");
+            if (line.len == 0 or line[0] == '#') continue;
+            const tab = std.mem.indexOfScalar(u8, line, '\t') orelse continue;
+            const record: Record = .{ .name = line[0..tab], .original = line[tab + 1 ..] };
+            if (record.name.len == 0 or record.original.len < 3) continue;
+            return record;
+        }
+        return null;
+    }
+};
+
+/// The records in the text of a `moved-from.txt`. Lines that aren't
+/// records are skipped.
+pub fn readRecords(text: []const u8) RecordIterator {
+    return .{ .lines = std.mem.splitScalar(u8, text, '\n') };
+}
+
+/// The text of a `moved-from.txt` without the record for `name`, and with
+/// `add` at the end. Empty when no records are left. Caller owns it.
+pub fn updateRecords(gpa: std.mem.Allocator, text: []const u8, name: []const u8, add: ?Record) ![]u8 {
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(gpa);
+    var it = readRecords(text);
+    while (it.next()) |record| {
+        if (!std.ascii.eqlIgnoreCase(record.name, name)) try appendRecord(gpa, &out, record);
+    }
+    if (add) |record| try appendRecord(gpa, &out, record);
+    if (out.items.len > 0) try out.insertSlice(gpa, 0, records_header);
+    return out.toOwnedSlice(gpa);
+}
+
+fn appendRecord(gpa: std.mem.Allocator, out: *std.ArrayList(u8), record: Record) !void {
+    try out.appendSlice(gpa, record.name);
+    try out.append(gpa, '\t');
+    try out.appendSlice(gpa, record.original);
+    try out.appendSlice(gpa, "\r\n");
+}
+
+/// A folder in some drive's `Moved Apps`, as its `moved-from.txt` lists it.
+pub const Moved = struct {
+    /// Where it is, e.g. `D:\Moved Apps\Old`.
+    path: []const u8,
+    /// The last part of `path`.
+    name: []const u8,
+    /// Where it was, e.g. `C:\Games\Old`.
+    original: []const u8,
+    state: State,
+
+    pub const State = enum {
+        /// A link at the old path leads to it.
+        linked,
+        /// Nothing is at the old path any more.
+        link_missing,
+        /// Something other than the link is at the old path.
+        in_the_way,
+        /// The folder isn't in `Moved Apps` any more.
+        folder_missing,
+
+        pub fn canMoveBack(self: State) bool {
+            return self == .linked or self == .link_missing;
+        }
+
+        pub fn describe(self: State) [:0]const u8 {
+            return switch (self) {
+                .linked => "link in place",
+                .link_missing => "the link is gone",
+                .in_the_way => "something else is at the old path",
+                .folder_missing => "the folder is gone",
+            };
+        }
+    };
+};
+
+pub const MovedList = struct {
+    arena: std.heap.ArenaAllocator,
+    items: std.ArrayList(Moved) = .empty,
+
+    pub fn deinit(self: *MovedList) void {
+        self.arena.deinit();
+    }
+
+    /// The moved folder that was at `location`, if any.
+    pub fn find(self: *const MovedList, location: []const u8) ?*const Moved {
+        const wanted = std.mem.trimEnd(u8, location, "\\/");
+        if (wanted.len == 0) return null;
+        for (self.items.items) |*item| {
+            if (std.ascii.eqlIgnoreCase(std.mem.trimEnd(u8, item.original, "\\/"), wanted)) return item;
+        }
+        return null;
+    }
+};
+
+/// Every folder listed in a `Moved Apps` on a fixed drive, with what is at
+/// its old path now. Empty on other systems.
+pub fn listMoved(gpa: std.mem.Allocator) !MovedList {
+    var list: MovedList = .{ .arena = std.heap.ArenaAllocator.init(gpa) };
+    errdefer list.deinit();
+    if (!is_windows) return list;
+    const a = list.arena.allocator();
+    const store = try gpa.alloc(u16, (max_path_units + 1) * 2);
+    defer gpa.free(store);
+    var moved: PathBuf = .{ .units = store[0 .. max_path_units + 1] };
+    var original: PathBuf = .{ .units = store[max_path_units + 1 ..] };
+
+    const mask = win32.GetLogicalDrives();
+    for (0..26) |i| {
+        if (mask & (@as(u32, 1) << @intCast(i)) == 0) continue;
+        const letter: u8 = 'A' + @as(u8, @intCast(i));
+        const root = [_:0]u16{ letter, ':', '\\' };
+        if (win32.GetDriveTypeW(&root) != win32.drive_fixed) continue;
+        var file_units: [64]u16 = undefined;
+        var file: PathBuf = .{ .units = &file_units };
+        var name_buf: [48]u8 = undefined;
+        const file_path = std.fmt.bufPrint(&name_buf, "{c}:\\{s}\\{s}", .{ letter, moved_folder_name, records_file_name }) catch unreachable;
+        if (!file.set(file_path)) continue;
+        const text = readSmallFile(a, &file) catch continue;
+        var it = readRecords(text);
+        while (it.next()) |record| {
+            const path = try std.fmt.allocPrint(a, "{c}:\\{s}\\{s}", .{ letter, moved_folder_name, record.name });
+            if (!moved.set(path) or !original.set(record.original)) continue;
+            const attributes = win32.GetFileAttributesW(moved.z());
+            const state: Moved.State = if (attributes == win32.invalid_attributes or attributes & win32.attr_directory == 0)
+                .folder_missing
+            else switch (linkState(&original, &moved)) {
+                .linked => .linked,
+                .missing => .link_missing,
+                .other => .in_the_way,
+            };
+            try list.items.append(a, .{ .path = path, .name = path[path.len - record.name.len ..], .original = record.original, .state = state });
+        }
+    }
+    return list;
 }
 
 // --- which drives it can go to ---------------------------------------------------
@@ -187,6 +345,20 @@ pub fn mountPointData(out: []u8, target: []const u16) ?usize {
     return at;
 }
 
+/// The folder a junction leads to, from its REPARSE_DATA_BUFFER, without
+/// the `\??\` prefix. Null if `data` isn't a junction or `out` is too small.
+pub fn mountPointTarget(data: []const u8, out: []u16) ?[]const u16 {
+    if (data.len < 16 or std.mem.readInt(u32, data[0..4], .little) != reparse_tag_mount_point) return null;
+    const offset: usize = std.mem.readInt(u16, data[8..10], .little);
+    const bytes: usize = std.mem.readInt(u16, data[10..12], .little);
+    const start = 16 + offset;
+    if (bytes % 2 != 0 or start + bytes > data.len or bytes / 2 > out.len) return null;
+    const units = out[0 .. bytes / 2];
+    for (units, 0..) |*unit, i| unit.* = std.mem.readInt(u16, data[start + i * 2 ..][0..2], .little);
+    const prefix = [_]u16{ '\\', '?', '?', '\\' };
+    return if (std.mem.startsWith(u16, units, &prefix)) units[prefix.len..] else units;
+}
+
 fn putUnit(out: []u8, at: usize, unit: u16) usize {
     std.mem.writeInt(u16, out[at..][0..2], unit, .little);
     return at + 2;
@@ -196,11 +368,16 @@ fn putUnit(out: []u8, at: usize, unit: u16) usize {
 
 pub const Phase = enum(u8) { starting, copying, checking, linking, cleaning, undoing };
 
+pub const Kind = enum { move, move_back };
+
 pub const Step = enum {
     /// Renaming the folder: an app has it open, or it needs administrator rights.
     release,
-    /// The destination already exists.
+    /// The destination already exists. For Move Back: something other than
+    /// the link is at the old path.
     destination_exists,
+    /// Move Back: the old path's drive hasn't room for it.
+    low_space,
     /// Making `Moved Apps` or a folder in the copy.
     create,
     copy,
@@ -215,6 +392,8 @@ pub const Outcome = union(enum) {
     moved: struct {
         /// Files of the original that couldn't be deleted.
         leftover_files: u64,
+        /// Whether the list of moved folders was updated.
+        recorded: bool,
     },
     cancelled: struct { restored: bool },
     failed: struct {
@@ -226,16 +405,18 @@ pub const Outcome = union(enum) {
     },
 };
 
-/// A move, run on its own thread with `run`. The UI reads the progress
-/// fields while it runs, and `outcome` once `done` is set.
+/// A move or Move Back, run on its own thread with `run`. The UI reads the
+/// progress fields while it runs, and `outcome` once `done` is set.
 pub const Job = struct {
     gpa: std.mem.Allocator,
-    /// The folder, e.g. `C:\Games\Old`.
+    kind: Kind = .move,
+    /// The folder, e.g. `C:\Games\Old`, or `D:\Moved Apps\Old` to move back.
     source: []const u8,
-    /// Where it goes, e.g. `D:\Moved Apps\Old`.
+    /// Where it goes, e.g. `D:\Moved Apps\Old`, or `C:\Games\Old` to move back.
     destination: []const u8,
-    /// The folder's size from the scan, for the progress bar.
-    expected_bytes: u64,
+    /// The folder's size, for the progress bar: from the scan for a move,
+    /// counted first for Move Back.
+    expected_bytes: std.atomic.Value(u64) = .init(0),
 
     phase: std.atomic.Value(u8) = .init(@intFromEnum(Phase.starting)),
     /// Bytes of finished files.
@@ -265,7 +446,10 @@ pub const Job = struct {
     }
 
     pub fn run(self: *Job) void {
-        self.outcome = if (is_windows) windowsMove(self) else .{ .failed = .{ .step = .release, .code = 50, .restored = true } };
+        self.outcome = if (!is_windows) .{ .failed = .{ .step = .release, .code = 50, .restored = true } } else switch (self.kind) {
+            .move => windowsMove(self),
+            .move_back => windowsMoveBack(self),
+        };
         self.done.store(true, .release);
     }
 
@@ -343,21 +527,21 @@ const max_path_units = 32767;
 
 const Failure = struct { step: Step, code: u32 };
 
-/// The steps of a move and how each failure is undone, over a file system
-/// `fs` with these methods (each returns a Win32 error code on failure):
-///   destinationExists() bool
-///   makeMovedFolder() ?u32       `<drive>\Moved Apps`, if missing
-///   release() ?u32               rename the folder to `<name>.dm-moving`
-///   copy(job) ?Failure           copy it to the destination
-///   verify() ?Failure            compare the copy's files and bytes
-///   link() ?u32                  make the junction at the old path
-///   removeCopy() void            delete the destination
-///   restore() bool               rename the folder back
-///   removeOriginal() u64         delete `<name>.dm-moving`; returns failures
+/// The steps of a move or Move Back and how each failure is undone, over a
+/// file system `fs` with these methods (each returns a Win32 error code on
+/// failure):
+///   prepare(job) ?Failure     check where it goes is free and has room
+///   release() ?u32            rename the folder to `<name>.dm-moving`
+///   copy(job) ?Failure        copy it to where it goes
+///   verify() ?Failure         compare the copy's files and bytes
+///   finish() ?u32             leave the junction (Move Back: replace it)
+///   removeCopy() void         delete the copy
+///   restore() bool            rename the folder back
+///   record() bool             update the list of moved folders
+///   removeOriginal() u64      delete `<name>.dm-moving`; returns failures
 /// Kept apart from Win32 so the order and the undoing can be tested.
-fn moveSteps(fs: anytype, job: *Job) Outcome {
-    if (fs.destinationExists()) return .{ .failed = .{ .step = .destination_exists, .code = 183, .restored = true } };
-    if (fs.makeMovedFolder()) |code| return .{ .failed = .{ .step = .create, .code = code, .restored = true } };
+fn runSteps(fs: anytype, job: *Job) Outcome {
+    if (fs.prepare(job)) |f| return .{ .failed = .{ .step = f.step, .code = f.code, .restored = true } };
 
     // 1. Let go of the folder.
     if (fs.release()) |code| return .{ .failed = .{ .step = .release, .code = code, .restored = true } };
@@ -370,7 +554,7 @@ fn moveSteps(fs: anytype, job: *Job) Outcome {
         job.setPhase(.checking);
         if (fs.verify()) |f| break :blk f;
         job.setPhase(.linking);
-        if (fs.link()) |code| break :blk .{ .step = .link, .code = code };
+        if (fs.finish()) |code| break :blk .{ .step = .link, .code = code };
         break :blk null;
     };
     if (failure) |f| {
@@ -381,9 +565,10 @@ fn moveSteps(fs: anytype, job: *Job) Outcome {
         return .{ .failed = .{ .step = f.step, .code = f.code, .restored = restored } };
     }
 
-    // 5. Free the space.
+    // 5. Note it, and free the space.
     job.setPhase(.cleaning);
-    return .{ .moved = .{ .leftover_files = fs.removeOriginal() } };
+    const recorded = fs.record();
+    return .{ .moved = .{ .leftover_files = fs.removeOriginal(), .recorded = recorded } };
 }
 
 const cancelled_code: u32 = 1223;
@@ -393,6 +578,7 @@ fn windowsMove(job: *Job) Outcome {
     const store = gpa.alloc(u16, (max_path_units + 1) * 3) catch return .{ .failed = .{ .step = .release, .code = 8, .restored = true } };
     defer gpa.free(store);
     var fs: WindowsFs = .{
+        .job = job,
         .source = .{ .units = store[0 .. max_path_units + 1] },
         .moving = .{ .units = store[max_path_units + 1 ..][0 .. max_path_units + 1] },
         .dest = .{ .units = store[(max_path_units + 1) * 2 ..][0 .. max_path_units + 1] },
@@ -400,10 +586,34 @@ fn windowsMove(job: *Job) Outcome {
     if (!fs.source.set(job.source) or !fs.moving.set(job.source) or !fs.moving.append(moving_suffix) or !fs.dest.set(job.destination)) {
         return .{ .failed = .{ .step = .release, .code = 206, .restored = true } };
     }
-    return moveSteps(&fs, job);
+    return runSteps(&fs, job);
 }
 
+fn windowsMoveBack(job: *Job) Outcome {
+    const gpa = job.gpa;
+    const store = gpa.alloc(u16, (max_path_units + 1) * 4) catch return .{ .failed = .{ .step = .release, .code = 8, .restored = true } };
+    defer gpa.free(store);
+    const size = max_path_units + 1;
+    var fs: WindowsBackFs = .{
+        .job = job,
+        .moved = .{ .units = store[0..size] },
+        .moving = .{ .units = store[size..][0..size] },
+        .original = .{ .units = store[size * 2 ..][0..size] },
+        .returning = .{ .units = store[size * 3 ..][0..size] },
+    };
+    if (!fs.moved.set(job.source) or !fs.moving.set(job.source) or !fs.moving.append(moving_suffix) or
+        !fs.original.set(job.destination) or !fs.returning.set(job.destination) or !fs.returning.append(returning_suffix))
+    {
+        return .{ .failed = .{ .step = .release, .code = 206, .restored = true } };
+    }
+    return runSteps(&fs, job);
+}
+
+/// Added to a folder's old path while Move Back copies it there.
+pub const returning_suffix = ".dm-returning";
+
 const WindowsFs = struct {
+    job: *Job,
     source: PathBuf,
     moving: PathBuf,
     dest: PathBuf,
@@ -411,8 +621,10 @@ const WindowsFs = struct {
     /// deletes a folder it didn't make.
     made_dest: bool = false,
 
-    fn destinationExists(self: *WindowsFs) bool {
-        return win32.GetFileAttributesW(self.dest.z()) != win32.invalid_attributes;
+    fn prepare(self: *WindowsFs, _: *Job) ?Failure {
+        if (win32.GetFileAttributesW(self.dest.z()) != win32.invalid_attributes) return .{ .step = .destination_exists, .code = 183 };
+        if (self.makeMovedFolder()) |code| return .{ .step = .create, .code = code };
+        return null;
     }
 
     fn makeMovedFolder(self: *WindowsFs) ?u32 {
@@ -450,9 +662,14 @@ const WindowsFs = struct {
         return null;
     }
 
-    fn link(self: *WindowsFs) ?u32 {
+    fn finish(self: *WindowsFs) ?u32 {
         makeJunction(&self.source, &self.dest) catch return win32.GetLastError();
         return null;
+    }
+
+    fn record(self: *WindowsFs) bool {
+        const original = std.mem.trimEnd(u8, self.job.source, "\\/");
+        return updateRecordsFile(self.job.gpa, self.job.destination, original);
     }
 
     fn removeCopy(self: *WindowsFs) void {
@@ -471,6 +688,180 @@ const WindowsFs = struct {
         return remover.failures;
     }
 };
+
+/// Move Back: `moved` is the folder in `Moved Apps`, `original` its old
+/// path, where the junction is.
+const WindowsBackFs = struct {
+    job: *Job,
+    moved: PathBuf,
+    moving: PathBuf,
+    original: PathBuf,
+    returning: PathBuf,
+    /// Set while the copy at `returning` is one this made, so an undo never
+    /// deletes a folder it didn't make.
+    made_copy: bool = false,
+
+    fn prepare(self: *WindowsBackFs, job: *Job) ?Failure {
+        if (linkState(&self.original, &self.moved) == .other) return .{ .step = .destination_exists, .code = 183 };
+        var count: Count = .{};
+        count.walk(&self.moved) catch return .{ .step = .release, .code = count.code };
+        job.expected_bytes.store(count.bytes, .release);
+        const root = [_:0]u16{ self.original.units[4], ':', '\\' };
+        var free: u64 = 0;
+        if (win32.GetDiskFreeSpaceExW(&root, &free, null, null) != 0 and free < count.bytes +| spare_bytes) {
+            return .{ .step = .low_space, .code = 112 };
+        }
+        return null;
+    }
+
+    fn release(self: *WindowsBackFs) ?u32 {
+        return if (win32.MoveFileExW(self.moved.z(), self.moving.z(), 0) != 0) null else win32.GetLastError();
+    }
+
+    fn copy(self: *WindowsBackFs, job: *Job) ?Failure {
+        if (win32.CreateDirectoryW(self.returning.z(), null) == 0) return .{ .step = .create, .code = win32.GetLastError() };
+        self.made_copy = true;
+        var copier: Copier = .{ .job = job, .from = &self.moving, .to = &self.returning };
+        copier.copyFolder() catch return copier.failure;
+        return null;
+    }
+
+    fn verify(self: *WindowsBackFs) ?Failure {
+        var original: Count = .{};
+        var copied: Count = .{};
+        original.walk(&self.moving) catch return .{ .step = .verify, .code = original.code };
+        copied.walk(&self.returning) catch return .{ .step = .verify, .code = copied.code };
+        if (original.files != copied.files or original.bytes != copied.bytes) return .{ .step = .verify, .code = 0 };
+        return null;
+    }
+
+    /// Delete the junction (not what it leads to) and rename the copy into
+    /// its place. If the rename fails, the junction is made again.
+    fn finish(self: *WindowsBackFs) ?u32 {
+        const had_link = linkState(&self.original, &self.moved) == .linked;
+        if (had_link and win32.RemoveDirectoryW(self.original.z()) == 0) return win32.GetLastError();
+        if (win32.MoveFileExW(self.returning.z(), self.original.z(), 0) == 0) {
+            const code = win32.GetLastError();
+            if (had_link) makeJunction(&self.original, &self.moved) catch {};
+            return code;
+        }
+        self.made_copy = false;
+        return null;
+    }
+
+    fn removeCopy(self: *WindowsBackFs) void {
+        if (!self.made_copy) return;
+        var remover: Remover = .{};
+        remover.removeTree(&self.returning);
+    }
+
+    fn restore(self: *WindowsBackFs) bool {
+        return win32.MoveFileExW(self.moving.z(), self.moved.z(), 0) != 0;
+    }
+
+    fn record(self: *WindowsBackFs) bool {
+        return updateRecordsFile(self.job.gpa, self.job.source, null);
+    }
+
+    fn removeOriginal(self: *WindowsBackFs) u64 {
+        var remover: Remover = .{};
+        remover.removeTree(&self.moving);
+        return remover.failures;
+    }
+};
+
+const LinkState = enum { missing, linked, other };
+
+/// What is at `at`: nothing, a junction to `target`, or something else.
+fn linkState(at: *const PathBuf, target: *const PathBuf) LinkState {
+    const attributes = win32.GetFileAttributesW(at.z());
+    if (attributes == win32.invalid_attributes) return .missing;
+    if (attributes & win32.attr_reparse_point == 0) return .other;
+    const handle = win32.CreateFileW(at.z(), win32.file_read_attributes, win32.file_share_all, null, win32.open_existing, win32.flag_open_reparse_point | win32.flag_backup_semantics, null);
+    if (handle == win32.invalid_handle) return .other;
+    defer _ = win32.CloseHandle(handle);
+    var data: [16 * 1024]u8 = undefined;
+    var returned: u32 = 0;
+    if (win32.DeviceIoControl(handle, win32.fsctl_get_reparse_point, null, 0, &data, data.len, &returned, null) == 0) return .other;
+    var units: [8 * 1024]u16 = undefined;
+    const leads_to = mountPointTarget(data[0..returned], &units) orelse return .other;
+    return if (sameWidePath(leads_to, target.plain())) .linked else .other;
+}
+
+/// Equal paths, ignoring the case of ASCII letters and a trailing `\`.
+fn sameWidePath(a: []const u16, b: []const u16) bool {
+    const x = std.mem.trimEnd(u16, a, &[_]u16{'\\'});
+    const y = std.mem.trimEnd(u16, b, &[_]u16{'\\'});
+    if (x.len != y.len) return false;
+    for (x, y) |p, q| {
+        const lp = if (p < 128) std.ascii.toLower(@intCast(p)) else p;
+        const lq = if (q < 128) std.ascii.toLower(@intCast(q)) else q;
+        if (lp != lq) return false;
+    }
+    return true;
+}
+
+/// Add the record of `moved` (a folder in `Moved Apps`) that came from
+/// `original`, or remove it when `original` is null. When no records are
+/// left, the file goes, and `Moved Apps` too if it is empty.
+fn updateRecordsFile(gpa: std.mem.Allocator, moved: []const u8, original: ?[]const u8) bool {
+    const slash = std.mem.lastIndexOfScalar(u8, moved, '\\') orelse return false;
+    const folder = moved[0..slash];
+    const name = moved[slash + 1 ..];
+    var file_units: [600]u16 = undefined;
+    var temp_units: [600]u16 = undefined;
+    var folder_units: [600]u16 = undefined;
+    var file: PathBuf = .{ .units = &file_units };
+    var temp: PathBuf = .{ .units = &temp_units };
+    var folder_path: PathBuf = .{ .units = &folder_units };
+    if (!folder_path.set(folder) or !file.set(folder) or !file.append("\\" ++ records_file_name)) return false;
+    if (!temp.set(folder) or !temp.append("\\" ++ records_file_name ++ ".new")) return false;
+
+    const old = readSmallFile(gpa, &file) catch |err| switch (err) {
+        error.Missing => &.{},
+        error.Failed => return false,
+    };
+    defer gpa.free(old);
+    const add: ?Record = if (original) |o| .{ .name = name, .original = o } else null;
+    const text = updateRecords(gpa, old, name, add) catch return false;
+    defer gpa.free(text);
+    if (text.len == 0) {
+        _ = win32.DeleteFileW(file.z());
+        _ = win32.RemoveDirectoryW(folder_path.z());
+        return true;
+    }
+    return writeSmallFile(&file, &temp, text);
+}
+
+/// A whole small file. `error.Missing` if there is none.
+fn readSmallFile(gpa: std.mem.Allocator, path: *const PathBuf) error{ Missing, Failed }![]u8 {
+    const handle = win32.CreateFileW(path.z(), win32.generic_read, win32.file_share_all, null, win32.open_existing, 0, null);
+    if (handle == win32.invalid_handle) {
+        const code = win32.GetLastError();
+        return if (code == 2 or code == 3) error.Missing else error.Failed;
+    }
+    defer _ = win32.CloseHandle(handle);
+    var size: i64 = 0;
+    if (win32.GetFileSizeEx(handle, &size) == 0 or size < 0 or size > 4 << 20) return error.Failed;
+    const text = gpa.alloc(u8, @intCast(size)) catch return error.Failed;
+    errdefer gpa.free(text);
+    var got: u32 = 0;
+    if (size > 0 and (win32.ReadFile(handle, text.ptr, @intCast(size), &got, null) == 0 or got != size)) return error.Failed;
+    return text;
+}
+
+/// Write `text` to `temp`, then swap it in for `path`, so a failed write
+/// never loses what was there.
+fn writeSmallFile(path: *const PathBuf, temp: *const PathBuf, text: []const u8) bool {
+    const handle = win32.CreateFileW(temp.z(), win32.generic_write, 0, null, win32.create_always, 0, null);
+    if (handle == win32.invalid_handle) return false;
+    var written: u32 = 0;
+    const ok = win32.WriteFile(handle, text.ptr, @intCast(text.len), &written, null) != 0 and written == text.len;
+    _ = win32.CloseHandle(handle);
+    if (ok and win32.MoveFileExW(temp.z(), path.z(), win32.movefile_replace_existing | win32.movefile_write_through) != 0) return true;
+    _ = win32.DeleteFileW(temp.z());
+    return false;
+}
 
 /// Copy the folder at `from` into the existing folder at `to`.
 const Copier = struct {
@@ -686,8 +1077,15 @@ const win32 = struct {
     const error_no_more_files: u32 = 18;
     const error_already_exists: u32 = 183;
     const drive_fixed: u32 = 3;
+    const generic_read: u32 = 0x80000000;
     const generic_write: u32 = 0x40000000;
+    const file_read_attributes: u32 = 0x80;
+    const file_share_all: u32 = 0x7;
     const open_existing: u32 = 3;
+    const create_always: u32 = 2;
+    const movefile_replace_existing: u32 = 0x1;
+    const movefile_write_through: u32 = 0x8;
+    const fsctl_get_reparse_point: u32 = 0x000900A8;
     const flag_open_reparse_point: u32 = 0x00200000;
     const flag_backup_semantics: u32 = 0x02000000;
     const fsctl_set_reparse_point: u32 = 0x000900A4;
@@ -758,6 +1156,9 @@ const win32 = struct {
         flags: u32,
         template: ?*anyopaque,
     ) callconv(.winapi) ?*anyopaque;
+    extern "kernel32" fn GetFileSizeEx(handle: ?*anyopaque, size: *i64) callconv(.winapi) i32;
+    extern "kernel32" fn ReadFile(handle: ?*anyopaque, buffer: [*]u8, size: u32, read: ?*u32, overlapped: ?*anyopaque) callconv(.winapi) i32;
+    extern "kernel32" fn WriteFile(handle: ?*anyopaque, buffer: [*]const u8, size: u32, written: ?*u32, overlapped: ?*anyopaque) callconv(.winapi) i32;
     extern "kernel32" fn CloseHandle(handle: ?*anyopaque) callconv(.winapi) i32;
     extern "kernel32" fn DeviceIoControl(
         handle: ?*anyopaque,
@@ -837,6 +1238,8 @@ const FakeFs = struct {
     fail_verify: bool = false,
     fail_link: bool = false,
     fail_restore: bool = false,
+    low_space: bool = false,
+    fail_record: bool = false,
     leftovers: u64 = 0,
     // What state the folder ended in.
     released: bool = false,
@@ -844,10 +1247,9 @@ const FakeFs = struct {
     linked: bool = false,
     original_removed: bool = false,
 
-    fn destinationExists(self: *FakeFs) bool {
-        return self.exists;
-    }
-    fn makeMovedFolder(_: *FakeFs) ?u32 {
+    fn prepare(self: *FakeFs, _: *Job) ?Failure {
+        if (self.exists) return .{ .step = .destination_exists, .code = 183 };
+        if (self.low_space) return .{ .step = .low_space, .code = 112 };
         return null;
     }
     fn release(self: *FakeFs) ?u32 {
@@ -863,7 +1265,7 @@ const FakeFs = struct {
     fn verify(self: *FakeFs) ?Failure {
         return if (self.fail_verify) .{ .step = .verify, .code = 0 } else null;
     }
-    fn link(self: *FakeFs) ?u32 {
+    fn finish(self: *FakeFs) ?u32 {
         if (self.fail_link) return 4390;
         self.linked = true;
         return null;
@@ -876,6 +1278,9 @@ const FakeFs = struct {
         self.released = false;
         return true;
     }
+    fn record(self: *FakeFs) bool {
+        return !self.fail_record;
+    }
     fn removeOriginal(self: *FakeFs) u64 {
         self.original_removed = true;
         return self.leftovers;
@@ -883,14 +1288,15 @@ const FakeFs = struct {
 };
 
 fn testJob() Job {
-    return .{ .gpa = std.testing.allocator, .source = "C:\\Games\\Old", .destination = "D:\\Moved Apps\\Old", .expected_bytes = 0 };
+    return .{ .gpa = std.testing.allocator, .source = "C:\\Games\\Old", .destination = "D:\\Moved Apps\\Old" };
 }
 
 test "a move copies, links, then frees the original" {
     var fs: FakeFs = .{ .leftovers = 2 };
     var job = testJob();
-    const outcome = moveSteps(&fs, &job);
+    const outcome = runSteps(&fs, &job);
     try std.testing.expectEqual(@as(u64, 2), outcome.moved.leftover_files);
+    try std.testing.expect(outcome.moved.recorded);
     try std.testing.expect(fs.copied and fs.linked and fs.original_removed);
     try std.testing.expectEqual(Phase.cleaning, job.currentPhase());
 }
@@ -898,15 +1304,79 @@ test "a move copies, links, then frees the original" {
 test "nothing changes when the folder can't be let go of or the destination exists" {
     var busy: FakeFs = .{ .fail_release = true };
     var job = testJob();
-    var outcome = moveSteps(&busy, &job);
+    var outcome = runSteps(&busy, &job);
     try std.testing.expectEqual(Step.release, outcome.failed.step);
     try std.testing.expectEqual(@as(u32, 32), outcome.failed.code);
     try std.testing.expect(outcome.failed.restored and !busy.copied);
 
     var taken: FakeFs = .{ .exists = true };
-    outcome = moveSteps(&taken, &job);
+    outcome = runSteps(&taken, &job);
     try std.testing.expectEqual(Step.destination_exists, outcome.failed.step);
     try std.testing.expect(!taken.released and !taken.copied);
+
+    var full: FakeFs = .{ .low_space = true };
+    outcome = runSteps(&full, &job);
+    try std.testing.expectEqual(Step.low_space, outcome.failed.step);
+    try std.testing.expect(outcome.failed.restored and !full.released);
+}
+
+test "a move that can't be noted still finishes" {
+    var fs: FakeFs = .{ .fail_record = true };
+    var job = testJob();
+    const outcome = runSteps(&fs, &job);
+    try std.testing.expect(!outcome.moved.recorded);
+    try std.testing.expect(fs.linked and fs.original_removed);
+}
+
+test "records are added, replaced and removed by folder name" {
+    const gpa = std.testing.allocator;
+    const one = try updateRecords(gpa, "", "Game", .{ .name = "Game", .original = "C:\\Games\\Game" });
+    defer gpa.free(one);
+    try std.testing.expect(std.mem.startsWith(u8, one, "#"));
+    const two = try updateRecords(gpa, one, "Tool", .{ .name = "Tool", .original = "C:\\Tools\\Tool" });
+    defer gpa.free(two);
+    // Moving a folder of the same name again replaces its record.
+    const again = try updateRecords(gpa, two, "game", .{ .name = "Game", .original = "E:\\Game" });
+    defer gpa.free(again);
+
+    var it = readRecords(again);
+    const first = it.next().?;
+    try std.testing.expectEqualStrings("Tool", first.name);
+    try std.testing.expectEqualStrings("C:\\Tools\\Tool", first.original);
+    try std.testing.expectEqualStrings("E:\\Game", it.next().?.original);
+    try std.testing.expectEqual(@as(?Record, null), it.next());
+
+    const back = try updateRecords(gpa, again, "TOOL", null);
+    defer gpa.free(back);
+    const none = try updateRecords(gpa, back, "Game", null);
+    defer gpa.free(none);
+    try std.testing.expectEqual(@as(usize, 0), none.len);
+}
+
+test "lines that aren't records are skipped" {
+    var it = readRecords("# note\n\nno tab here\n\tC:\\x\nA\tC:\\A\r\nB\tC:\n");
+    try std.testing.expectEqualStrings("A", it.next().?.name);
+    try std.testing.expectEqual(@as(?Record, null), it.next());
+}
+
+test "a junction's target is read back from its data" {
+    const target = std.unicode.utf8ToUtf16LeStringLiteral("D:\\Moved Apps\\Game");
+    var data: [128]u8 = undefined;
+    const size = mountPointData(&data, target).?;
+    var out: [64]u16 = undefined;
+    try std.testing.expectEqualSlices(u16, target, mountPointTarget(data[0..size], &out).?);
+    try std.testing.expectEqual(@as(?[]const u16, null), mountPointTarget(data[0..20], &out));
+    std.mem.writeInt(u32, data[0..4], 0xA000000C, .little); // a symbolic link
+    try std.testing.expectEqual(@as(?[]const u16, null), mountPointTarget(data[0..size], &out));
+}
+
+test "the moved folder is found by its old path" {
+    var list: MovedList = .{ .arena = std.heap.ArenaAllocator.init(std.testing.allocator) };
+    defer list.deinit();
+    try list.items.append(list.arena.allocator(), .{ .path = "D:\\Moved Apps\\Old", .name = "Old", .original = "C:\\Games\\Old", .state = .linked });
+    try std.testing.expect(list.find("c:\\games\\old\\") != null);
+    try std.testing.expect(list.find("C:\\Games\\Older") == null);
+    try std.testing.expect(list.find("") == null);
 }
 
 test "a failure after the rename deletes the copy and puts the folder back" {
@@ -918,7 +1388,7 @@ test "a failure after the rename deletes the copy and puts the folder back" {
     for (cases) |case| {
         var fs = case.fs;
         var job = testJob();
-        const outcome = moveSteps(&fs, &job);
+        const outcome = runSteps(&fs, &job);
         try std.testing.expectEqual(case.step, outcome.failed.step);
         try std.testing.expect(outcome.failed.restored);
         try std.testing.expect(!fs.copied and !fs.released and !fs.linked and !fs.original_removed);
@@ -929,13 +1399,13 @@ test "a failure after the rename deletes the copy and puts the folder back" {
 test "cancelling undoes the move, and a failed undo is reported" {
     var fs: FakeFs = .{ .cancel_during_copy = true };
     var job = testJob();
-    var outcome = moveSteps(&fs, &job);
+    var outcome = runSteps(&fs, &job);
     try std.testing.expect(outcome.cancelled.restored);
     try std.testing.expect(!fs.copied and !fs.released and !fs.linked);
 
     var stuck: FakeFs = .{ .fail_link = true, .fail_restore = true };
     job = testJob();
-    outcome = moveSteps(&stuck, &job);
+    outcome = runSteps(&stuck, &job);
     try std.testing.expect(!outcome.failed.restored);
     try std.testing.expect(!stuck.original_removed);
 }

@@ -390,7 +390,7 @@ const weekday_names = [_][:0]const u8{ "Sunday", "Monday", "Tuesday", "Wednesday
 const nth_names = [_][:0]const u8{ "1st", "2nd", "3rd", "4th", "5th" };
 
 /// Which (if any) layer is on top of the main screen and owns input.
-const Overlay = enum { none, menu, confirm, deleting, palettes, settings, analysis, apps, files, move, moving };
+const Overlay = enum { none, menu, confirm, deleting, palettes, settings, analysis, apps, files, move, move_back, moving };
 
 /// The right-click menu: what was clicked and where to draw the menu.
 const MenuState = struct {
@@ -535,6 +535,7 @@ pub const App = struct {
     confirm: ?ConfirmState = null,
     delete_job: ?*DeleteJob = null,
     move_dialog: ?MoveDialog = null,
+    move_back_dialog: ?MoveBackDialog = null,
     move_job: ?*MoveJob = null,
     notice: ?Notice = null,
 
@@ -623,6 +624,7 @@ pub const App = struct {
             self.move_job = null;
         }
         self.closeMoveDialog();
+        self.closeMoveBackDialog();
         self.closeConfirm();
         self.closeAnalysis();
         self.closeApps();
@@ -936,6 +938,7 @@ pub const App = struct {
             .apps => self.drawApps(),
             .files => self.drawFiles(),
             .move => self.drawMoveDialog(),
+            .move_back => self.drawMoveBackDialog(),
             .moving => self.drawMoving(),
         }
         input_enabled = true;
@@ -1004,6 +1007,7 @@ pub const App = struct {
         if (self.delete_job != null) return .deleting;
         if (self.confirm != null) return .confirm;
         if (self.move_dialog != null) return .move;
+        if (self.move_back_dialog != null) return .move_back;
         if (self.editor != null) return .palettes;
         if (self.settings_open) return .settings;
         if (self.analysis != null) return .analysis;
@@ -2066,10 +2070,12 @@ pub const App = struct {
         selected: ?usize = null,
     };
 
-    /// A move running on its own thread. Owns `source` and `destination`.
+    /// A move or Move Back running on its own thread. Owns `source` and
+    /// `destination`.
     const MoveJob = struct {
         job: relocate.Job,
-        node: *Node,
+        /// The folder in the scan, for a move.
+        node: ?*Node,
         thread: std.Thread = undefined,
     };
 
@@ -2240,7 +2246,7 @@ pub const App = struct {
             return fail(self);
         };
         move.* = .{
-            .job = .{ .gpa = self.gpa, .source = source, .destination = destination, .expected_bytes = d.target.size },
+            .job = .{ .gpa = self.gpa, .source = source, .destination = destination, .expected_bytes = .init(d.target.size) },
             .node = d.target.node,
         };
         move.thread = std.Thread.spawn(.{}, relocate.Job.run, .{&move.job}) catch {
@@ -2264,16 +2270,21 @@ pub const App = struct {
         move.thread.join();
         self.move_job = null;
         defer self.freeMoveJob(move);
+        if (move.job.kind == .move_back) return self.reportMoveBack(&move.job);
 
-        const name = move.node.name;
+        const name = if (move.node) |n| n.name else baseName(move.job.source);
         var size_buf: [32]u8 = undefined;
         switch (move.job.outcome) {
             .moved => |m| {
                 // The folder is now a link, which the scan shows as empty.
-                if (self.scan) |active| _ = active.removeNode(move.node);
+                if (move.node) |n| if (self.scan) |active| {
+                    _ = active.removeNode(n);
+                };
                 self.invalidateCache();
                 if (m.leftover_files > 0) {
                     self.notify(.info, "Moved \"{s}\" to {s}", .{ name, move.job.destination }, "{d} old files couldn't be deleted; they are in \"{s}{s}\".", .{ m.leftover_files, move.job.source, relocate.moving_suffix });
+                } else if (!m.recorded) {
+                    self.notify(.info, "Moved \"{s}\" to {s}", .{ name, move.job.destination }, "A link was left in its place, but it couldn't be added to the Moved list, so Move Back won't find it.", .{});
                 } else {
                     self.notify(.success, "Moved \"{s}\" to {s}", .{ name, move.job.destination }, "{s} freed here. A link was left in its place.", .{format.bytes(&size_buf, move.job.bytes_done.load(.acquire))});
                 }
@@ -2282,27 +2293,175 @@ pub const App = struct {
                 self.notify(.info, "Move cancelled", .{}, "\"{s}\" was left where it was.", .{name})
             else
                 self.notify(.failure, "Move cancelled, but the folder couldn't be renamed back", .{}, "Your files are in \"{s}{s}\". Rename it back to \"{s}\".", .{ move.job.source, relocate.moving_suffix, name }),
-            .failed => |f| {
-                const step: []const u8 = switch (f.step) {
-                    .release => "Windows wouldn't let go of the folder",
-                    .destination_exists => "Something is already there",
-                    .create => "Couldn't make the folder on the other drive",
-                    .copy => "Copying failed",
-                    .contains_link => "The folder has a link inside it",
-                    .verify => "The copy didn't match the original",
-                    .link => "Couldn't leave a link in its place",
-                };
-                if (!f.restored) {
-                    self.notify(.failure, "{s}, and the folder couldn't be renamed back", .{step}, "Your files are in \"{s}{s}\". Rename it back to \"{s}\".", .{ move.job.source, relocate.moving_suffix, name });
-                } else if (f.step == .contains_link) {
-                    self.notify(.failure, "Couldn't move \"{s}\"", .{name}, "It has a link or junction inside, which can't be copied safely. Nothing changed.", .{});
-                } else if (f.step == .verify and f.code == 0) {
-                    self.notify(.failure, "Couldn't move \"{s}\": {s}", .{ name, step }, "The copy was deleted. Nothing changed.", .{});
+            .failed => |f| self.reportMoveFailure(&move.job, f, name, "move"),
+        }
+    }
+
+    fn reportMoveBack(self: *App, job: *const relocate.Job) void {
+        const name = baseName(job.source);
+        var size_buf: [32]u8 = undefined;
+        switch (job.outcome) {
+            .moved => |m| {
+                if (m.leftover_files > 0) {
+                    self.notify(.info, "Moved \"{s}\" back to {s}", .{ name, job.destination }, "{d} files on the other drive couldn't be deleted; they are in \"{s}{s}\".", .{ m.leftover_files, job.source, relocate.moving_suffix });
                 } else {
-                    self.notify(.failure, "Couldn't move \"{s}\": {s}", .{ name, step }, "Reason: {s} (code {d}). Nothing changed.", .{ relocate.describeError(f.code), f.code });
+                    self.notify(.success, "Moved \"{s}\" back to {s}", .{ name, job.destination }, "{s} freed on {c}:. Rescan to see it here.", .{ format.bytes(&size_buf, job.bytes_done.load(.acquire)), job.source[0] });
                 }
             },
+            .cancelled => |c| if (c.restored)
+                self.notify(.info, "Move Back cancelled", .{}, "\"{s}\" was left on the other drive.", .{name})
+            else
+                self.notify(.failure, "Move Back cancelled, but the folder couldn't be renamed back", .{}, "Your files are in \"{s}{s}\". Rename it back to \"{s}\".", .{ job.source, relocate.moving_suffix, name }),
+            .failed => |f| self.reportMoveFailure(job, f, name, "move back"),
         }
+    }
+
+    fn reportMoveFailure(self: *App, job: *const relocate.Job, f: anytype, name: []const u8, comptime verb: []const u8) void {
+        const back = job.kind == .move_back;
+        const step: []const u8 = switch (f.step) {
+            .release => "Windows wouldn't let go of the folder",
+            .destination_exists => if (back) "Something other than the link is at the old path" else "Something is already there",
+            .low_space => "There isn't enough free space for it",
+            .create => if (back) "Couldn't make the folder at the old path" else "Couldn't make the folder on the other drive",
+            .copy => "Copying failed",
+            .contains_link => "The folder has a link inside it",
+            .verify => "The copy didn't match the original",
+            .link => if (back) "Couldn't put the folder in place of the link" else "Couldn't leave a link in its place",
+        };
+        if (!f.restored) {
+            self.notify(.failure, "{s}, and the folder couldn't be renamed back", .{step}, "Your files are in \"{s}{s}\". Rename it back to \"{s}\".", .{ job.source, relocate.moving_suffix, name });
+        } else if (f.step == .contains_link) {
+            self.notify(.failure, "Couldn't " ++ verb ++ " \"{s}\"", .{name}, "It has a link or junction inside, which can't be copied safely. Nothing changed.", .{});
+        } else if (f.step == .destination_exists or f.step == .low_space or (f.step == .verify and f.code == 0)) {
+            self.notify(.failure, "Couldn't " ++ verb ++ " \"{s}\": {s}", .{ name, step }, "Nothing changed.", .{});
+        } else {
+            self.notify(.failure, "Couldn't " ++ verb ++ " \"{s}\": {s}", .{ name, step }, "Reason: {s} (code {d}). Nothing changed.", .{ relocate.describeError(f.code), f.code });
+        }
+    }
+
+    // --- move back ------------------------------------------------------------------
+
+    /// The "Move Back" confirmation. Owns its strings.
+    const MoveBackDialog = struct {
+        /// Where the folder is, e.g. `D:\Moved Apps\Old`.
+        path: []u8,
+        /// Where it goes back to.
+        original: []u8,
+        state: relocate.Moved.State,
+    };
+
+    fn askMoveBack(self: *App, item: relocate.Moved) void {
+        if (self.scan) |active| {
+            if (active.isScanning()) {
+                self.notify(.info, "A scan is still running", .{}, "Move folders back once it finishes.", .{});
+                return;
+            }
+        }
+        const path = self.gpa.dupe(u8, item.path) catch return self.notify(.failure, "Couldn't prepare Move Back", .{}, "Out of memory.", .{});
+        const original = self.gpa.dupe(u8, item.original) catch {
+            self.gpa.free(path);
+            return self.notify(.failure, "Couldn't prepare Move Back", .{}, "Out of memory.", .{});
+        };
+        self.closeMoveBackDialog();
+        self.move_back_dialog = .{ .path = path, .original = original, .state = item.state };
+    }
+
+    fn closeMoveBackDialog(self: *App) void {
+        if (self.move_back_dialog) |d| {
+            self.gpa.free(d.path);
+            self.gpa.free(d.original);
+        }
+        self.move_back_dialog = null;
+    }
+
+    fn drawMoveBackDialog(self: *App) void {
+        const d = &(self.move_back_dialog orelse return);
+        const sw: f32 = @floatFromInt(rl.screenWidth());
+        const sh: f32 = @floatFromInt(rl.screenHeight());
+        rl.drawRectangle(0, 0, @intFromFloat(sw), @intFromFloat(sh), theme.overlay);
+
+        const pad = self.s(20);
+        const gap = self.s(6);
+        const btn_h = self.typo.pxF(text_body) + self.s(16);
+        const line_h = self.typo.pxF(text_small) + self.s(4);
+        const panel_w = @min(sw - self.s(40), self.s(600));
+        const content_w = panel_w - pad * 2;
+        const notes = [_][:0]const u8{
+            "The folder is copied back to where it was, then the link there is replaced with it.",
+            "The copy on the other drive is deleted once the files are checked.",
+            "Close the app first. Folders in Program Files need DiskMosaic run as administrator.",
+        };
+        const warning: ?[:0]const u8 = if (d.state == .link_missing)
+            "The link at the old path is gone; the folder will be put there anyway."
+        else
+            null;
+        const panel_h = pad + self.typo.pxF(text_heading) + self.s(14) + self.typo.pxF(text_body) + gap + line_h * 2 + self.s(12) +
+            line_h * @as(f32, @floatFromInt(notes.len + @intFromBool(warning != null))) + self.s(18) + btn_h + pad;
+        const panel = rl.Rectangle{
+            .x = @round((sw - panel_w) / 2),
+            .y = @round(@max(self.s(10), (sh - panel_h) / 2)),
+            .width = panel_w,
+            .height = panel_h,
+        };
+        rl.drawRectangleRounded(panel, 0.04, 8, theme.panel);
+        rl.drawRectangleLines(panel, 1, theme.border);
+
+        const x = panel.x + pad;
+        var y = panel.y + pad;
+        var buf: [512]u8 = undefined;
+        self.typo.draw("Move Back", x, y, text_heading, theme.text);
+        y += self.typo.pxF(text_heading) + self.s(14);
+        self.typo.draw(self.typo.fit(&buf, baseName(d.path), content_w, text_body), x, y, text_body, theme.text);
+        y += self.typo.pxF(text_body) + gap;
+        const label_w = self.typo.measure("From", text_small) + self.s(10);
+        self.typo.draw("From", x, y, text_small, theme.text_dim);
+        self.typo.draw(self.typo.fit(&buf, d.path, content_w - label_w, text_small), x + label_w, y, text_small, theme.text_dim);
+        y += line_h;
+        self.typo.draw("To", x, y, text_small, theme.text_dim);
+        self.typo.draw(self.typo.fit(&buf, d.original, content_w - label_w, text_small), x + label_w, y, text_small, theme.accent);
+        y += line_h + self.s(12);
+        for (notes) |note| {
+            self.typo.draw(self.typo.fit(&buf, note, content_w, text_small), x, y, text_small, theme.text_dim);
+            y += line_h;
+        }
+        if (warning) |w| {
+            self.typo.draw(self.typo.fit(&buf, w, content_w, text_small), x, y, text_small, theme.warning_text);
+            y += line_h;
+        }
+        y += self.s(18);
+
+        var right = panel.x + panel.width - pad;
+        const start = self.styledButton(&right, y, "Move Back", .normal);
+        const cancelled = self.button(&right, y, "Cancel");
+        const outside_click = clicked() and !rl.pointInRect(rl.mousePosition(), panel);
+        const escape = input_enabled and rl.keyPressed(rl.key_escape);
+
+        if (start) {
+            self.startMoveBack();
+        } else if (cancelled or outside_click or escape) {
+            self.closeMoveBackDialog();
+        }
+    }
+
+    fn startMoveBack(self: *App) void {
+        const d = self.move_back_dialog orelse return;
+        self.move_back_dialog = null;
+        const move = self.gpa.create(MoveJob) catch {
+            self.gpa.free(d.path);
+            self.gpa.free(d.original);
+            return self.notify(.failure, "Couldn't start Move Back", .{}, "Out of memory.", .{});
+        };
+        // The job owns the strings now; freeMoveJob frees them.
+        move.* = .{
+            .job = .{ .gpa = self.gpa, .kind = .move_back, .source = d.path, .destination = d.original },
+            .node = null,
+        };
+        move.thread = std.Thread.spawn(.{}, relocate.Job.run, .{&move.job}) catch {
+            self.freeMoveJob(move);
+            self.notify(.failure, "Couldn't start Move Back", .{}, "The system refused to start a worker thread.", .{});
+            return;
+        };
+        self.move_job = move;
     }
 
     fn drawMoving(self: *App) void {
@@ -2324,12 +2483,13 @@ pub const App = struct {
 
         const phase = job.currentPhase();
         const dots: usize = @intFromFloat(@mod(rl.time() * 2.5, 4.0));
+        const back = job.kind == .move_back;
         const title: []const u8 = switch (phase) {
-            .starting => "Getting ready",
-            .copying => "Copying",
+            .starting => if (back) "Measuring the folder" else "Getting ready",
+            .copying => if (back) "Copying back" else "Copying",
             .checking => "Checking the copy",
-            .linking => "Leaving a link",
-            .cleaning => "Deleting the original",
+            .linking => if (back) "Putting it in place" else "Leaving a link",
+            .cleaning => if (back) "Deleting the moved copy" else "Deleting the original",
             .undoing => "Undoing",
         };
         var buf: [512]u8 = undefined;
@@ -2341,7 +2501,8 @@ pub const App = struct {
         y += self.typo.pxF(text_body) + self.s(12);
 
         const done = job.progressBytes();
-        const fraction: f32 = if (job.expected_bytes == 0) 0 else @floatCast(@min(1.0, model.fractionOf(done, job.expected_bytes)));
+        const expected = job.expected_bytes.load(.acquire);
+        const fraction: f32 = if (expected == 0) 0 else @floatCast(@min(1.0, model.fractionOf(done, expected)));
         rl.drawRectangleRounded(.{ .x = x, .y = y, .width = content_w, .height = bar_h }, 1, 6, theme.bar);
         if (fraction > 0) rl.drawRectangleRounded(.{ .x = x, .y = y, .width = @max(bar_h, content_w * fraction), .height = bar_h }, 1, 6, theme.accent);
         y += bar_h + self.s(10);
@@ -2349,7 +2510,7 @@ pub const App = struct {
         var total_buf: [32]u8 = undefined;
         self.typo.draw(printZ(&buf, "{s} of about {s}  ·  {d} files", .{
             format.bytes(&done_buf, done),
-            format.bytes(&total_buf, job.expected_bytes),
+            format.bytes(&total_buf, expected),
             job.files_done.load(.acquire),
         }), x, y, text_small, theme.text_dim);
         y += self.typo.pxF(text_small) + self.s(16);
@@ -2625,13 +2786,15 @@ pub const App = struct {
 
     // --- installed apps and leftovers ------------------------------------------
 
-    const AppsView = enum { installed, leftovers };
+    const AppsView = enum { installed, leftovers, moved };
 
     const AppsState = struct {
         list: apps.List,
         view: AppsView = .installed,
         /// Found the first time the Leftovers view opens.
         found: ?leftovers.Result = null,
+        /// Folders moved to other drives (Windows), read when the list opens.
+        moved: ?relocate.MovedList = null,
         scroll: f32 = 0,
     };
 
@@ -2664,6 +2827,8 @@ pub const App = struct {
         list.measure(root);
         list.sortBySize();
         self.installed = .{ .list = list };
+        // Without the list, apps just show no Move Back button.
+        if (builtin.os.tag == .windows) self.installed.?.moved = relocate.listMoved(self.gpa) catch null;
     }
 
     fn loadApps(self: *App, list: *apps.List, root: *Node) !void {
@@ -2681,6 +2846,7 @@ pub const App = struct {
     fn closeApps(self: *App) void {
         if (self.installed) |*state| {
             if (state.found) |*found| found.deinit(self.gpa);
+            if (state.moved) |*moved| moved.deinit();
             state.list.deinit();
         }
         self.installed = null;
@@ -2698,7 +2864,7 @@ pub const App = struct {
         };
     }
 
-    const RowAction = enum { show, open, delete, move };
+    const RowAction = enum { show, open, delete, move, move_back };
 
     fn drawApps(self: *App) void {
         const state = &(self.installed orelse return);
@@ -2726,18 +2892,25 @@ pub const App = struct {
         const btn_h = self.typo.pxF(text_body) + self.s(16);
 
         // Title, with a switch between the two lists on the right.
-        const title: [:0]const u8 = if (state.view == .leftovers) "Possible Leftovers" else apps_title;
+        const title: [:0]const u8 = switch (state.view) {
+            .installed => apps_title,
+            .leftovers => "Possible Leftovers",
+            .moved => "Moved Folders",
+        };
         self.typo.draw(title, x, y, text_heading, theme.text);
-        const view_labels = [_][:0]const u8{ "Installed", "Leftovers" };
-        const switch_w = self.s(240);
+        // Moving folders is for Windows only.
+        const all_labels = [_][:0]const u8{ "Installed", "Leftovers", "Moved" };
+        const view_labels = if (builtin.os.tag == .windows) all_labels[0..] else all_labels[0..2];
+        const switch_w = self.s(if (builtin.os.tag == .windows) 330 else 240);
         const switch_y = y + (self.typo.pxF(text_heading) - btn_h) / 2;
-        if (self.segmented(x + content_w - switch_w, switch_y, switch_w, btn_h, &view_labels, @intFromEnum(state.view))) |index| {
+        if (self.segmented(x + content_w - switch_w, switch_y, switch_w, btn_h, view_labels, @intFromEnum(state.view))) |index| {
             self.showAppsView(state, @enumFromInt(index));
         }
         y += self.typo.pxF(text_heading) + self.s(8);
 
         const app_items = state.list.items.items;
         const found_items: []const leftovers.Leftover = if (state.found) |f| f.items.items else &.{};
+        const moved_items: []const relocate.Moved = if (state.moved) |m| m.items.items else &.{};
         var total_buf: [32]u8 = undefined;
         const summary = switch (state.view) {
             .installed => if (app_items.len == 0)
@@ -2755,6 +2928,12 @@ pub const App = struct {
                 printZ(&buf, "Every app folder of 1 MB or more matches an installed app.", .{})
             else
                 printZ(&buf, "{d} folders, {s} in all, match no installed app. Some may belong to portable apps.", .{ found_items.len, format.bytesZ(&total_buf, state.found.?.total()) }),
+            .moved => if (state.moved == null)
+                printZ(&buf, "The list of moved folders couldn't be read.", .{})
+            else if (moved_items.len == 0)
+                printZ(&buf, "No folders have been moved to another drive with DiskMosaic.", .{})
+            else
+                printZ(&buf, "{d} folders moved to other drives, each with a link at its old path.", .{moved_items.len}),
         };
         self.typo.draw(self.typo.fit(&fit_buf, summary, content_w, text_status), x, y, text_status, theme.text_dim);
         y += self.typo.pxF(text_status) + self.s(14);
@@ -2775,11 +2954,16 @@ pub const App = struct {
             else
                 "Remove an app with your package manager, not by deleting its files.",
             .leftovers => "A guess from the names. Open each folder and check it before deleting.",
+            .moved => "Move Back copies a folder home and replaces its link. Close the app first.",
         };
         self.typo.drawCentered(self.typo.fit(&fit_buf, hint, right - x - self.s(10), text_small), x, footer_y, btn_h, text_small, theme.text_dim);
 
         // Scrollable rows.
-        const count = if (state.view == .installed) app_items.len else found_items.len;
+        const count = switch (state.view) {
+            .installed => app_items.len,
+            .leftovers => found_items.len,
+            .moved => moved_items.len,
+        };
         const row_h = self.s(12) * 2 + @max(btn_h, self.typo.pxF(text_body) + self.s(4) + self.typo.pxF(text_small));
         const max_scroll = @max(0, @as(f32, @floatFromInt(count)) * row_h - list.height);
         if (hovering(list)) state.scroll -= wheel() * self.s(60);
@@ -2788,6 +2972,7 @@ pub const App = struct {
         const largest: f32 = if (count == 0) 1 else @floatFromInt(@max(1, switch (state.view) {
             .installed => app_items[0].size(),
             .leftovers => found_items[0].node.size,
+            .moved => 1,
         }));
         const saved_input = input_enabled;
         input_enabled = saved_input and rl.pointInRect(rl.mousePosition(), list);
@@ -2799,8 +2984,9 @@ pub const App = struct {
             if (ry > list.y + list.height) break;
             const row = rl.Rectangle{ .x = x, .y = ry, .width = content_w, .height = row_h };
             const picked = switch (state.view) {
-                .installed => self.drawAppRow(app_items[i], largest, row),
+                .installed => self.drawAppRow(app_items[i], if (state.moved) |*m| m.find(app_items[i].location) else null, largest, row),
                 .leftovers => self.drawLeftoverRow(found_items[i], largest, row),
+                .moved => self.drawMovedRow(moved_items[i], row),
             };
             if (picked) |kind| action = .{ .kind = kind, .index = i };
             if (i + 1 < count) rl.drawLine(.{ .x = x, .y = ry + row_h }, .{ .x = x + content_w, .y = ry + row_h }, 1, theme.border);
@@ -2812,6 +2998,7 @@ pub const App = struct {
             const node: ?*Node = switch (state.view) {
                 .installed => app_items[a.index].node,
                 .leftovers => found_items[a.index].node,
+                .moved => null,
             };
             switch (a.kind) {
                 .show => if (node) |n| {
@@ -2822,7 +3009,7 @@ pub const App = struct {
                 .open => if (node) |n| {
                     self.runOpen(.{ .node = n, .size = n.size });
                 } else {
-                    const location = app_items[a.index].location;
+                    const location = if (state.view == .moved) moved_items[a.index].path else app_items[a.index].location;
                     shell.openFolder(self.gpa, location) catch {
                         self.notify(.failure, "Couldn't open the folder", .{}, "{s}", .{location});
                     };
@@ -2837,6 +3024,16 @@ pub const App = struct {
                 .move => if (node) |n| {
                     self.closeApps();
                     self.askMove(.{ .node = n, .size = n.size });
+                    return;
+                },
+                .move_back => {
+                    const item = if (state.view == .moved)
+                        moved_items[a.index]
+                    else
+                        (state.moved.?.find(app_items[a.index].location) orelse return).*;
+                    // The dialog copies what it needs before the list goes.
+                    self.askMoveBack(item);
+                    self.closeApps();
                     return;
                 },
             }
@@ -2871,20 +3068,24 @@ pub const App = struct {
     }
 
     /// One app: name and version, publisher and folder, size and buttons.
-    fn drawAppRow(self: *App, app: apps.App, largest: f32, row: rl.Rectangle) ?RowAction {
+    /// `moved` is the folder the app's location was moved to, if it was.
+    fn drawAppRow(self: *App, app: apps.App, moved: ?*const relocate.Moved, largest: f32, row: rl.Rectangle) ?RowAction {
         self.drawSizeBar(row, app.size(), largest);
 
         const btn_h = self.typo.pxF(text_body) + self.s(16);
         var right = row.x + row.width;
         const btn_y = @round(row.y + (row.height - btn_h) / 2);
         var result: ?RowAction = null;
-        if (builtin.os.tag == .windows and app.node != null and self.toolButton(&right, btn_y, .move_drive, "Move", "Move to Another Drive")) result = .move;
+        if (moved) |m| {
+            if (m.state.canMoveBack() and self.toolButton(&right, btn_y, .move_drive, "Move Back", "Move Back from the other drive")) result = .move_back;
+        } else if (builtin.os.tag == .windows and app.node != null and self.toolButton(&right, btn_y, .move_drive, "Move", "Move to Another Drive")) result = .move;
         if (app.location.len > 0 and self.toolButton(&right, btn_y, .open_folder, "Open Folder", "Open Folder")) result = .open;
         if (app.node != null and self.toolButton(&right, btn_y, .show, "Show", "Show in DiskMosaic")) result = .show;
 
         var buf: [512]u8 = undefined;
         var buf2: [512]u8 = undefined;
         var size_buf: [32]u8 = undefined;
+        var note_buf: [32]u8 = undefined;
         const name = if (app.version.len > 0)
             printZ(&buf, "{s}  {s}", .{ app.name, app.version })
         else
@@ -2897,8 +3098,29 @@ pub const App = struct {
             printZ(&buf2, "{s}", .{app.location});
         const has_size = app.size() > 0;
         const size = if (has_size) format.bytesZ(&size_buf, app.size()) else "Unknown";
-        const note: [:0]const u8 = if (app.measured()) "measured" else if (app.reported > 0) "reported" else "no size given";
+        const note: [:0]const u8 = if (moved) |m|
+            printZ(&note_buf, "moved to {c}:", .{m.path[0]})
+        else if (app.measured()) "measured" else if (app.reported > 0) "reported" else "no size given";
         self.drawRowText(row, right, name, detail, theme.text_dim, size, if (has_size) theme.accent else theme.text_dim, note, theme.text_dim);
+        return result;
+    }
+
+    /// One moved folder: its name, where it was and is, and buttons.
+    fn drawMovedRow(self: *App, item: relocate.Moved, row: rl.Rectangle) ?RowAction {
+        const btn_h = self.typo.pxF(text_body) + self.s(16);
+        var right = row.x + row.width;
+        const btn_y = @round(row.y + (row.height - btn_h) / 2);
+        var result: ?RowAction = null;
+        if (item.state.canMoveBack() and self.toolButton(&right, btn_y, .move_drive, "Move Back", "Move Back to where it was")) result = .move_back;
+        if (item.state != .folder_missing and self.toolButton(&right, btn_y, .open_folder, "Open Folder", "Open Folder")) result = .open;
+
+        var buf: [512]u8 = undefined;
+        var buf2: [512]u8 = undefined;
+        var drive_buf: [16]u8 = undefined;
+        const line1 = printZ(&buf, "{s}", .{item.name});
+        const line2 = printZ(&buf2, "From {s}  ·  now {s}", .{ item.original, item.path });
+        const ok = item.state == .linked;
+        self.drawRowText(row, right, line1, line2, theme.text_dim, printZ(&drive_buf, "On {c}:", .{item.path[0]}), theme.accent, item.state.describe(), if (ok) theme.text_dim else theme.warning_text);
         return result;
     }
 
@@ -3069,7 +3291,7 @@ pub const App = struct {
                     self.askDelete(.{ .node = a.node, .size = a.node.size });
                 },
                 // Files rows have no Move button; folders move.
-                .move => {},
+                .move, .move_back => {},
             }
             return;
         }
@@ -5004,4 +5226,11 @@ fn printZ(buf: []u8, comptime fmt: []const u8, args: anytype) [:0]const u8 {
     const written = std.fmt.bufPrint(buf[0 .. buf.len - 1], fmt, args) catch buf[0..0];
     buf[written.len] = 0;
     return buf[0..written.len :0];
+}
+
+/// The last part of a path.
+fn baseName(path: []const u8) []const u8 {
+    const trimmed = std.mem.trimEnd(u8, path, "\\/");
+    const slash = std.mem.lastIndexOfAny(u8, trimmed, "\\/") orelse return trimmed;
+    return trimmed[slash + 1 ..];
 }
