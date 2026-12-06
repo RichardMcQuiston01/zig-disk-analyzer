@@ -149,6 +149,7 @@ extern fn GetWindowHandle() ?*anyopaque;
 extern fn OpenURL(url: [*:0]const u8) void;
 extern fn SetClipboardText(text: [*:0]const u8) void;
 extern fn FileExists(file_name: [*:0]const u8) bool;
+extern fn MakeDirectory(dir_path: [*:0]const u8) c_int;
 extern fn GetApplicationDirectory() [*:0]const u8;
 extern fn LoadFileText(file_name: [*:0]const u8) ?[*:0]u8;
 extern fn UnloadFileText(text: [*:0]u8) void;
@@ -317,6 +318,10 @@ pub fn openUrl(url: [*:0]const u8) void {
 
 pub fn fileExists(file_name: [*:0]const u8) bool {
     return FileExists(file_name);
+}
+/// Create a folder and any missing above it. True if it exists afterwards.
+pub fn makeDirectory(dir_path: [*:0]const u8) bool {
+    return MakeDirectory(dir_path) == 0;
 }
 /// Directory of the running executable, with a trailing path separator.
 pub fn applicationDirectory() [*:0]const u8 {

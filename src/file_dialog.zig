@@ -69,6 +69,23 @@ pub fn writeFile(path: []const u8, bytes: [:0]const u8) bool {
     return true;
 }
 
+/// Create the folder at `path` (UTF-8) if it isn't there. Returns false if
+/// it couldn't be made.
+pub fn makeFolder(path: []const u8) bool {
+    if (!is_windows) {
+        var z: [max_path * 3 + 1]u8 = undefined;
+        if (path.len >= z.len) return false;
+        @memcpy(z[0..path.len], path);
+        z[path.len] = 0;
+        return rl.makeDirectory(z[0..path.len :0].ptr);
+    }
+    var wide: [max_path]u16 = undefined;
+    const n = std.unicode.wtf8ToWtf16Le(wide[0 .. max_path - 1], path) catch return false;
+    wide[n] = 0;
+    if (win32.CreateDirectoryW(@ptrCast(&wide), null) != 0) return true;
+    return win32.GetLastError() == win32.error_already_exists;
+}
+
 /// Read the file at `path` (UTF-8), up to `max_size` bytes. Returns null if
 /// it can't be read or is larger. Free the result with `gpa`.
 pub fn readFile(gpa: std.mem.Allocator, path: []const u8, max_size: usize) ?[]u8 {
@@ -223,6 +240,9 @@ const win32 = struct {
     extern "kernel32" fn ReadFile(file: ?*anyopaque, buf: [*]u8, len: u32, read: *u32, overlapped: ?*anyopaque) callconv(.winapi) i32;
     extern "kernel32" fn GetFileSizeEx(file: ?*anyopaque, size: *i64) callconv(.winapi) i32;
     extern "kernel32" fn CloseHandle(handle: ?*anyopaque) callconv(.winapi) i32;
+    extern "kernel32" fn CreateDirectoryW(path: [*:0]const u16, security: ?*anyopaque) callconv(.winapi) i32;
+    extern "kernel32" fn GetLastError() callconv(.winapi) u32;
+    const error_already_exists: u32 = 183;
     extern "comdlg32" fn GetSaveFileNameW(ofn: *OPENFILENAMEW) callconv(.winapi) i32;
     extern "comdlg32" fn GetOpenFileNameW(ofn: *OPENFILENAMEW) callconv(.winapi) i32;
     extern "comdlg32" fn CommDlgExtendedError() callconv(.winapi) u32;

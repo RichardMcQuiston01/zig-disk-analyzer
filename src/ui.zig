@@ -31,6 +31,7 @@ const apps = @import("apps.zig");
 const leftovers = @import("leftovers.zig");
 const largest_mod = @import("largest.zig");
 const duplicates = @import("duplicates.zig");
+const changes_mod = @import("changes.zig");
 const build_options = @import("build_options");
 const relocate = @import("relocate.zig");
 const palette_mod = @import("palette.zig");
@@ -392,14 +393,14 @@ const weekday_names = [_][:0]const u8{ "Sunday", "Monday", "Tuesday", "Wednesday
 const nth_names = [_][:0]const u8{ "1st", "2nd", "3rd", "4th", "5th" };
 
 /// Which (if any) layer is on top of the main screen and owns input.
-const Overlay = enum { none, menu, bar_menu, about, confirm, deleting, palettes, settings, analysis, apps, files, dupes, move, move_back, moving };
+const Overlay = enum { none, menu, bar_menu, about, confirm, deleting, palettes, settings, analysis, apps, files, dupes, changes, move, move_back, moving };
 
 /// The menus along the top of the window.
 const BarMenu = enum { file, edit, tools, help };
 const bar_menu_titles = [_][:0]const u8{ "File", "Edit", "Tools", "Help" };
 
 /// What a menu bar item does.
-const BarAction = enum { export_folder, quit, settings, analyze, apps, files, dupes, about };
+const BarAction = enum { export_folder, quit, settings, analyze, changes, apps, files, dupes, about };
 
 /// The tabs of the Settings dialog.
 const SettingsTab = enum { general, visualization, theme };
@@ -551,6 +552,9 @@ pub const App = struct {
     installed: ?AppsState = null,
     /// The largest files, while their dialog is open.
     largest_files: ?FilesState = null,
+    /// How the last whole-drive scan compares with the one before it.
+    changes: ?ChangesState = null,
+    changes_open: bool = false,
     /// The duplicate file search, while its dialog is open.
     dupes: ?*DupesState = null,
     confirm: ?ConfirmState = null,
@@ -651,6 +655,7 @@ pub const App = struct {
         self.closeApps();
         self.closeFiles();
         self.closeDupes();
+        self.clearChanges();
         if (self.scan) |active| active.deinit();
         self.typo.deinit();
         self.nav.deinit(self.gpa);
@@ -687,6 +692,7 @@ pub const App = struct {
             self.scan = null;
         }
         self.pending_rescans.clearRetainingCapacity();
+        self.clearChanges();
         // Drop references into the now-freed arena before any draw can read them.
         self.menu = null;
         self.closeConfirm();
@@ -723,8 +729,10 @@ pub const App = struct {
             .idle, .scanning => return,
             .cancelled, .failed => {},
             .done => {
-                self.history.set(key, Io.Timestamp.now(self.io, .real).toSeconds());
+                const now = Io.Timestamp.now(self.io, .real).toSeconds();
+                self.history.set(key, now);
                 self.saveConfig();
+                self.takeSnapshot(key, now);
             },
         }
         self.pending_history_key = null;
@@ -963,6 +971,7 @@ pub const App = struct {
             .apps => self.drawApps(),
             .files => self.drawFiles(),
             .dupes => self.drawDupes(),
+            .changes => self.drawChanges(),
             .move => self.drawMoveDialog(),
             .move_back => self.drawMoveBackDialog(),
             .moving => self.drawMoving(),
@@ -1040,6 +1049,7 @@ pub const App = struct {
         if (self.installed != null) return .apps;
         if (self.largest_files != null) return .files;
         if (self.dupes != null) return .dupes;
+        if (self.changes_open) return .changes;
         if (self.about_open) return .about;
         if (self.bar_menu != null) return .bar_menu;
         if (self.menu != null) return .menu;
@@ -1166,6 +1176,7 @@ pub const App = struct {
         const scanned = self.hasFinishedScan();
         const tools = [tools_on_picker]struct { icon: Icon, title: []const u8, detail: []const u8, enabled: bool, action: BarAction }{
             .{ .icon = .analyze, .title = "Analyze Drive", .detail = if (scanned) "What is safe to clean up or move" else "Scan a drive first", .enabled = scanned, .action = .analyze },
+            .{ .icon = .changes, .title = "What Changed", .detail = if (self.hasComparison()) "What grew since the scan before" else self.changesHint(), .enabled = self.hasComparison(), .action = .changes },
             .{ .icon = .apps, .title = "Installed Apps", .detail = "Which apps take the most space", .enabled = true, .action = .apps },
             .{ .icon = .files, .title = "Largest Files", .detail = if (scanned) "The biggest files in the last scan" else "Scan a drive first", .enabled = scanned, .action = .files },
             .{ .icon = .duplicates, .title = "Duplicate Finder", .detail = "Photos, videos and files saved twice", .enabled = true, .action = .dupes },
@@ -1181,7 +1192,7 @@ pub const App = struct {
         }
     }
 
-    const tools_on_picker = 4;
+    const tools_on_picker = 5;
 
     /// A card on the drive list that opens a tool. Returns true when clicked.
     fn drawToolCard(self: *App, r: rl.Rectangle, icon: Icon, title: []const u8, detail: []const u8, enabled: bool) bool {
@@ -1245,7 +1256,7 @@ pub const App = struct {
         separator_before: bool = false,
     };
 
-    fn barItems(self: *const App, menu: BarMenu, buf: *[4]BarItem) []const BarItem {
+    fn barItems(self: *const App, menu: BarMenu, buf: *[6]BarItem) []const BarItem {
         const scanned = self.hasFinishedScan();
         const items: []const BarItem = switch (menu) {
             .file => &.{
@@ -1257,6 +1268,7 @@ pub const App = struct {
             },
             .tools => &.{
                 .{ .label = "Analyze Drive", .action = .analyze, .enabled = scanned, .hint = if (scanned) "" else "Scan a drive first" },
+                .{ .label = "What Changed", .action = .changes, .enabled = self.hasComparison(), .hint = self.changesHint() },
                 .{ .label = "Installed Apps", .action = .apps },
                 .{ .label = "Largest Files", .action = .files, .enabled = scanned, .hint = if (scanned) "" else "Scan a drive first" },
                 .{ .label = "Duplicate Finder", .action = .dupes },
@@ -1293,7 +1305,7 @@ pub const App = struct {
             }
         }
 
-        var buf: [4]BarItem = undefined;
+        var buf: [6]BarItem = undefined;
         const items = self.barItems(menu, &buf);
         const pad_x = self.s(14);
         const item_h = self.typo.pxF(text_body) + self.s(12);
@@ -1345,6 +1357,7 @@ pub const App = struct {
             .quit => self.quit = true,
             .settings => self.settings_open = true,
             .analyze => self.openAnalysis(),
+            .changes => self.changes_open = self.hasComparison(),
             .apps => self.openApps(),
             .files => self.openFiles(),
             .dupes => self.openDupes(),
@@ -3443,6 +3456,271 @@ pub const App = struct {
         for (std.enums.values(file_types.Kind), 1..) |kind, i| labels[i] = std.fmt.comptimePrint("{s}", .{kind.label()});
         break :blk labels;
     };
+
+    // --- what changed --------------------------------------------------------
+
+    /// The last whole-drive scan, compared with the one before it.
+    const ChangesState = struct {
+        /// Holds the snapshot text, which `items` and `root` point into.
+        arena: std.heap.ArenaAllocator,
+        root: []const u8 = "",
+        /// When the scan before finished; null if this was the first scan
+        /// of the drive, so there was nothing to compare with.
+        previous: ?i64 = null,
+        old_total: u64 = 0,
+        new_total: u64 = 0,
+        items: []const changes_mod.Change = &.{},
+        /// 0 all, 1 grew, 2 shrank.
+        filter: usize = 0,
+        scroll: f32 = 0,
+    };
+
+    const snapshot_folder = "snapshots";
+
+    fn hasComparison(self: *const App) bool {
+        const state = self.changes orelse return false;
+        return state.previous != null;
+    }
+
+    /// Why What Changed can't open yet.
+    fn changesHint(self: *const App) [:0]const u8 {
+        if (self.hasComparison()) return "";
+        if (self.changes != null) return "Scan this drive again later";
+        return "Scan a drive twice to compare";
+    }
+
+    fn clearChanges(self: *App) void {
+        if (self.changes) |*state| state.arena.deinit();
+        self.changes = null;
+        self.changes_open = false;
+    }
+
+    /// After a whole-drive scan: compare it with the sizes saved after the
+    /// scan before, then save its own for next time.
+    fn takeSnapshot(self: *App, key: []const u8, now: i64) void {
+        self.clearChanges();
+        if (self.nav.items.len == 0) return;
+        const root = self.nav.items[0];
+        var state: ChangesState = .{ .arena = std.heap.ArenaAllocator.init(self.gpa) };
+        const a = state.arena.allocator();
+        self.fillSnapshot(&state, a, root, key, now) catch {
+            state.arena.deinit();
+            self.notify(.failure, "Couldn't save the folder sizes", .{}, "Out of memory. What Changed won't have this scan to compare with.", .{});
+            return;
+        };
+        self.changes = state;
+
+        if (state.previous == null) return;
+        var size_buf: [32]u8 = undefined;
+        const grew = state.new_total >= state.old_total;
+        const amount = if (grew) state.new_total - state.old_total else state.old_total - state.new_total;
+        const detail = if (state.items.len > 0) "See Tools > What Changed for where." else "No folder changed by 50 MB or more.";
+        self.notify(.info, "{s} {s} {s} since the last scan", .{ state.root, if (grew) "grew by" else "shrank by", format.bytes(&size_buf, amount) }, "{s}", .{detail});
+    }
+
+    fn fillSnapshot(self: *App, state: *ChangesState, a: std.mem.Allocator, root: *Node, key: []const u8, now: i64) !void {
+        state.root = try a.dupe(u8, root.name);
+        const text = try changes_mod.format(a, root, now);
+
+        var dir_buf: [1024]u8 = undefined;
+        const dir = settingsPathNamed(&dir_buf, snapshot_folder) orelse return;
+        var name_buf: [64]u8 = undefined;
+        var path_buf: [1100]u8 = undefined;
+        const path = std.fmt.bufPrint(&path_buf, "{s}{c}{s}", .{ dir, std.fs.path.sep, changes_mod.fileName(&name_buf, key) }) catch return;
+
+        if (file_dialog.readFile(a, path, changes_mod.max_file_size)) |old_text| {
+            const old = try changes_mod.parse(a, old_text);
+            const new = try changes_mod.parse(a, text);
+            if (old.sizes.count() > 0) {
+                state.items = try changes_mod.compare(a, &old, &new);
+                state.previous = old.time;
+                state.old_total = old.total();
+                state.new_total = new.total();
+            }
+        }
+        if (!file_dialog.makeFolder(dir) or !file_dialog.writeFile(path, text)) {
+            self.notify(.failure, "Couldn't save the folder sizes", .{}, "What Changed needs to write to {s}.", .{dir});
+        }
+    }
+
+    /// A snapshot path as the drive shows it, e.g. `C:\Users\me`.
+    fn changePath(buf: []u8, root: []const u8, rel: []const u8) [:0]const u8 {
+        const sep: u8 = if (builtin.os.tag == .windows) '\\' else '/';
+        var w: usize = 0;
+        const room = buf.len - 1;
+        for (root) |c| {
+            if (w == room) break;
+            buf[w] = c;
+            w += 1;
+        }
+        if (rel.len > 0 and w > 0 and buf[w - 1] != '/' and buf[w - 1] != '\\' and w < room) {
+            buf[w] = sep;
+            w += 1;
+        }
+        for (rel) |c| {
+            if (w == room) break;
+            buf[w] = if (c == '/') sep else c;
+            w += 1;
+        }
+        buf[w] = 0;
+        return buf[0..w :0];
+    }
+
+    fn drawChanges(self: *App) void {
+        const state = if (self.changes) |*c| c else return;
+        const previous = state.previous orelse {
+            self.changes_open = false;
+            return;
+        };
+        const sw: f32 = @floatFromInt(rl.screenWidth());
+        const sh: f32 = @floatFromInt(rl.screenHeight());
+        rl.drawRectangle(0, 0, @intFromFloat(sw), @intFromFloat(sh), theme.overlay);
+
+        const pad = self.s(20);
+        const panel_w = @min(sw - self.s(40), self.s(820));
+        const panel_h = @min(sh - self.s(40), self.s(860));
+        const panel = rl.Rectangle{ .x = @round((sw - panel_w) / 2), .y = @round((sh - panel_h) / 2), .width = panel_w, .height = panel_h };
+        rl.drawRectangleRounded(panel, 0.02, 8, theme.panel);
+        rl.drawRectangleLines(panel, 1, theme.border);
+
+        const x = panel.x + pad;
+        const w = panel.width - pad * 2;
+        var y = panel.y + pad;
+        var buf: [600]u8 = undefined;
+        var fit_buf: [600]u8 = undefined;
+        self.typo.draw("What Changed", x, y, text_heading, theme.text);
+        y += self.typo.pxF(text_heading) + self.s(8);
+
+        // The drive as a whole.
+        var when_buf: [64]u8 = undefined;
+        const now = Io.Timestamp.now(self.io, .real).toSeconds();
+        const when = history_mod.describe(&when_buf, previous, now, self.utc_offset);
+        var a_buf: [32]u8 = undefined;
+        var b_buf: [32]u8 = undefined;
+        var c_buf: [32]u8 = undefined;
+        const grew = state.new_total >= state.old_total;
+        const amount = if (grew) state.new_total - state.old_total else state.old_total - state.new_total;
+        const summary = printZ(&buf, "{s} {s} {s} since the scan of {s}: {s} then, {s} now.", .{
+            state.root,
+            if (grew) "grew by" else "shrank by",
+            format.bytes(&a_buf, amount),
+            when,
+            format.bytes(&b_buf, state.old_total),
+            format.bytes(&c_buf, state.new_total),
+        });
+        self.typo.draw(self.typo.fit(&fit_buf, summary, w, text_status), x, y, text_status, theme.text_dim);
+        y += self.typo.pxF(text_status) + self.s(12);
+
+        const filter_labels = [_][:0]const u8{ "All", "Grew", "Shrank" };
+        const chips = self.drawChips(x, y, w, &filter_labels, state.filter);
+        if (chips.picked) |index| {
+            state.filter = index;
+            state.scroll = 0;
+        }
+        y += chips.height + self.s(10);
+
+        const btn_h = self.typo.pxF(text_body) + self.s(16);
+        const footer_y = panel.y + panel.height - pad - btn_h;
+        const list = rl.Rectangle{ .x = panel.x + 1, .y = y, .width = panel.width - 2, .height = footer_y - self.s(12) - y };
+        rl.drawLine(.{ .x = list.x, .y = list.y }, .{ .x = list.x + list.width, .y = list.y }, 1, theme.border);
+        rl.drawLine(.{ .x = list.x, .y = list.y + list.height }, .{ .x = list.x + list.width, .y = list.y + list.height }, 1, theme.border);
+
+        var right = panel.x + panel.width - pad;
+        const close = self.toolButton(&right, footer_y, .close, "Close", "Close");
+        self.typo.drawCentered(self.typo.fit(&fit_buf, "Changes of 50 MB or more, at the folder where they happened. Each full scan is compared with the one before.", right - x - self.s(10), text_small), x, footer_y, btn_h, text_small, theme.text_dim);
+
+        const Shown = struct {
+            fn matches(filter: usize, change: changes_mod.Change) bool {
+                return switch (filter) {
+                    1 => change.grew(),
+                    2 => !change.grew(),
+                    else => true,
+                };
+            }
+        };
+        var count: usize = 0;
+        var largest: u64 = 1;
+        for (state.items) |change| {
+            if (!Shown.matches(state.filter, change)) continue;
+            count += 1;
+            largest = @max(largest, change.amount());
+        }
+        if (count == 0) {
+            const empty = switch (state.filter) {
+                1 => "No folder grew by 50 MB or more.",
+                2 => "No folder shrank by 50 MB or more.",
+                else => "No folder grew or shrank by 50 MB or more.",
+            };
+            self.typo.draw(empty, x, list.y + self.s(14), text_body, theme.text_dim);
+        }
+
+        const row_h = self.s(12) * 2 + @max(btn_h, self.typo.pxF(text_body) + self.s(4) + self.typo.pxF(text_small));
+        const max_scroll = @max(0, @as(f32, @floatFromInt(count)) * row_h - list.height);
+        if (hovering(list)) state.scroll -= wheel() * self.s(60);
+        state.scroll = std.math.clamp(state.scroll, 0, max_scroll);
+
+        const saved_input = input_enabled;
+        input_enabled = saved_input and rl.pointInRect(rl.mousePosition(), list);
+        rl.beginScissor(@intFromFloat(list.x), @intFromFloat(list.y + 1), @intFromFloat(list.width), @intFromFloat(@max(0, list.height - 1)));
+        const Act = enum { show, open };
+        var action: ?struct { kind: Act, change: changes_mod.Change } = null;
+        var row_index: usize = 0;
+        const root_node: ?*Node = if (self.hasFinishedScan()) self.nav.items[0] else null;
+        for (state.items) |change| {
+            if (!Shown.matches(state.filter, change)) continue;
+            const ry = list.y + @as(f32, @floatFromInt(row_index)) * row_h - state.scroll;
+            row_index += 1;
+            if (ry + row_h < list.y or ry > list.y + list.height) continue;
+            const row = rl.Rectangle{ .x = x, .y = ry, .width = w, .height = row_h };
+            self.drawSizeBar(row, change.amount(), @floatFromInt(largest));
+
+            var bright = row.x + row.width;
+            const btn_y = @round(ry + (row_h - btn_h) / 2);
+            if (change.new > 0) {
+                if (self.toolButton(&bright, btn_y, .open_folder, "Open Folder", "Open Folder")) action = .{ .kind = .open, .change = change };
+                const node = if (root_node) |r| changes_mod.findNode(r, change.path) else null;
+                if (node != null and self.toolButton(&bright, btn_y, .show, "Show", "Show in DiskMosaic")) action = .{ .kind = .show, .change = change };
+            }
+
+            var path_buf: [600]u8 = undefined;
+            const line1 = changePath(&path_buf, state.root, change.path);
+            var old_buf: [32]u8 = undefined;
+            var new_buf: [32]u8 = undefined;
+            var line2_buf: [96]u8 = undefined;
+            const line2 = if (change.old == 0)
+                printZ(&line2_buf, "New, now {s}", .{format.bytes(&new_buf, change.new)})
+            else if (change.new == 0)
+                printZ(&line2_buf, "Gone or under 1 MB, was {s}", .{format.bytes(&old_buf, change.old)})
+            else
+                printZ(&line2_buf, "{s} then, {s} now", .{ format.bytes(&old_buf, change.old), format.bytes(&new_buf, change.new) });
+            var size_buf: [40]u8 = undefined;
+            var amount_buf: [32]u8 = undefined;
+            const size_text = printZ(&size_buf, "{s}{s}", .{ if (change.grew()) "+" else "-", format.bytes(&amount_buf, change.amount()) });
+            const color = if (change.grew()) theme.warning_text else theme.success_text;
+            self.drawRowText(row, bright, line1, line2, theme.text_dim, size_text, color, if (change.grew()) "grew" else "shrank", theme.text_dim);
+        }
+        rl.endScissor();
+        input_enabled = saved_input;
+
+        if (action) |act| {
+            switch (act.kind) {
+                .show => if (root_node) |r| if (changes_mod.findNode(r, act.change.path)) |node| {
+                    self.showNode(node);
+                    self.changes_open = false;
+                    return;
+                },
+                .open => {
+                    var path_buf: [600]u8 = undefined;
+                    const path = changePath(&path_buf, state.root, act.change.path);
+                    shell.openFolder(self.gpa, path) catch self.notify(.failure, "Couldn't open the folder", .{}, "{s}", .{path});
+                },
+            }
+        }
+
+        const escape = input_enabled and rl.keyPressed(rl.key_escape);
+        const clicked_outside = clicked() and !rl.pointInRect(rl.mousePosition(), panel);
+        if (close or escape or clicked_outside) self.changes_open = false;
+    }
 
     // --- duplicate files -------------------------------------------------------------
 
