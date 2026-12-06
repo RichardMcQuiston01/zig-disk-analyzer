@@ -152,6 +152,35 @@ The bar under each row shows its size next to the largest app.
 - **Open Folder** opens the folder in File Explorer.
 - **Uninstall Apps** (Windows) opens **Installed apps** in Settings. Uninstall an app there instead of deleting its folder; deleting the folder leaves the app listed and can leave other files behind.
 
+### Possible Leftovers
+
+Uninstallers often leave folders behind. Click **Leftovers** at the top of the **Apps** list to see folders that match no installed app.
+
+DiskMosaic looks one level down in the folders where apps keep their files:
+
+| System | Folders checked |
+|---|---|
+| Windows | `Program Files`, `Program Files (x86)`, `ProgramData`, and each user's `AppData\Local`, `AppData\Local\Programs`, `AppData\Roaming` and `AppData\LocalLow` |
+| Linux | `/opt` |
+| macOS | `/Library/Application Support` and each user's `Library/Application Support` |
+
+A folder is listed when no installed app's name, publisher or install folder matches it, comparing letters and digits only (so `Battle.net` matches `battlenet`).
+These are left out:
+
+- Folders smaller than 1 MB
+- Folders Windows or macOS uses, or that many apps share, such as `Microsoft`, `Windows`, `Common Files`, `Packages` and `Temp`
+- Package manager caches, such as `npm` and `pip`, which have no uninstaller
+
+Each row shows the folder's path, size, and when a file in it last changed. A folder no app has touched in a long time is more likely a leftover.
+Every row is marked **Review first**: this is a guess from the names, and portable apps or apps installed some other way look the same.
+
+- **Show** opens the folder in the main view.
+- **Open Folder** opens it in File Explorer, to see what is in it.
+- **Delete** moves it to the Recycle Bin (or Trash), after the usual confirmation.
+
+The scan must include these folders, so scan the whole drive (for example `C:\`), not one folder.
+If the installed apps can't be read, nothing is listed, since nothing can be told apart.
+
 [Back to Top](#features)
 
 ## Exporting for an AI Assistant

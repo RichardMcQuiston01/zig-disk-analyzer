@@ -28,6 +28,7 @@ const layout = @import("layout.zig");
 const icons = @import("icons.zig");
 const advice = @import("advice.zig");
 const apps = @import("apps.zig");
+const leftovers = @import("leftovers.zig");
 const palette_mod = @import("palette.zig");
 const calendar = @import("calendar.zig");
 
@@ -2279,16 +2280,27 @@ pub const App = struct {
         if (close or escape or clicked_outside) self.closeAnalysis();
     }
 
-    // --- installed apps --------------------------------------------------------
+    // --- installed apps and leftovers ------------------------------------------
+
+    const AppsView = enum { installed, leftovers };
 
     const AppsState = struct {
         list: apps.List,
+        view: AppsView = .installed,
+        /// Found the first time the Leftovers view opens.
+        found: ?leftovers.Result = null,
         scroll: f32 = 0,
     };
 
     const apps_title = switch (builtin.os.tag) {
         .windows, .macos => "Installed Apps",
         else => "Installed Packages",
+    };
+
+    const leftovers_platform: leftovers.Platform = switch (builtin.os.tag) {
+        .windows => .windows,
+        .macos => .macos,
+        else => .linux,
     };
 
     /// List the installed apps, largest first, measuring each from the scan.
@@ -2324,11 +2336,26 @@ pub const App = struct {
     }
 
     fn closeApps(self: *App) void {
-        if (self.installed) |*state| state.list.deinit();
+        if (self.installed) |*state| {
+            if (state.found) |*found| found.deinit(self.gpa);
+            state.list.deinit();
+        }
         self.installed = null;
     }
 
-    const AppAction = enum { show, open };
+    fn showAppsView(self: *App, state: *AppsState, view: AppsView) void {
+        state.view = view;
+        state.scroll = 0;
+        if (view != .leftovers or state.found != null) return;
+        if (self.nav.items.len == 0) return;
+        state.found = leftovers.find(self.gpa, self.nav.items[0], state.list.items.items, leftovers_platform) catch {
+            self.notify(.failure, "Couldn't look for leftovers", .{}, "Out of memory.", .{});
+            state.view = .installed;
+            return;
+        };
+    }
+
+    const RowAction = enum { show, open, delete };
 
     fn drawApps(self: *App) void {
         const state = &(self.installed orelse return);
@@ -2353,25 +2380,43 @@ pub const App = struct {
         var y = panel.y + pad;
         var buf: [512]u8 = undefined;
         var fit_buf: [512]u8 = undefined;
+        const btn_h = self.typo.pxF(text_body) + self.s(16);
 
-        self.typo.draw(apps_title, x, y, text_heading, theme.text);
+        // Title, with a switch between the two lists on the right.
+        const title: [:0]const u8 = if (state.view == .leftovers) "Possible Leftovers" else apps_title;
+        self.typo.draw(title, x, y, text_heading, theme.text);
+        const view_labels = [_][:0]const u8{ "Installed", "Leftovers" };
+        const switch_w = self.s(240);
+        const switch_y = y + (self.typo.pxF(text_heading) - btn_h) / 2;
+        if (self.segmented(x + content_w - switch_w, switch_y, switch_w, btn_h, &view_labels, @intFromEnum(state.view))) |index| {
+            self.showAppsView(state, @enumFromInt(index));
+        }
         y += self.typo.pxF(text_heading) + self.s(8);
 
-        const items = state.list.items.items;
+        const app_items = state.list.items.items;
+        const found_items: []const leftovers.Leftover = if (state.found) |f| f.items.items else &.{};
         var total_buf: [32]u8 = undefined;
-        const total = format.bytesZ(&total_buf, state.list.total());
-        const summary = if (items.len == 0)
-            printZ(&buf, "No installed apps were found.", .{})
-        else switch (builtin.os.tag) {
-            .windows => printZ(&buf, "{d} apps, {s} in all. Measured sizes come from this scan; the rest are what the installer reported.", .{ items.len, total }),
-            .macos => printZ(&buf, "{d} apps in /Applications, {s} in all.", .{ items.len, total }),
-            else => printZ(&buf, "{d} packages, {s} in all, as dpkg reports them.", .{ items.len, total }),
+        const summary = switch (state.view) {
+            .installed => if (app_items.len == 0)
+                printZ(&buf, "No installed apps were found.", .{})
+            else switch (builtin.os.tag) {
+                .windows => printZ(&buf, "{d} apps, {s} in all. Measured sizes come from this scan; the rest are what the installer reported.", .{ app_items.len, format.bytesZ(&total_buf, state.list.total()) }),
+                .macos => printZ(&buf, "{d} apps in /Applications, {s} in all.", .{ app_items.len, format.bytesZ(&total_buf, state.list.total()) }),
+                else => printZ(&buf, "{d} packages, {s} in all, as dpkg reports them.", .{ app_items.len, format.bytesZ(&total_buf, state.list.total()) }),
+            },
+            .leftovers => if (app_items.len == 0)
+                printZ(&buf, "The installed apps couldn't be read, so leftovers can't be told apart.", .{})
+            else if (state.found == null or state.found.?.places_checked == 0)
+                printZ(&buf, "The folders where apps keep files weren't in this scan. Scan the whole drive to check them.", .{})
+            else if (found_items.len == 0)
+                printZ(&buf, "Every app folder of 1 MB or more matches an installed app.", .{})
+            else
+                printZ(&buf, "{d} folders, {s} in all, match no installed app. Some may belong to portable apps.", .{ found_items.len, format.bytesZ(&total_buf, state.found.?.total()) }),
         };
         self.typo.draw(self.typo.fit(&fit_buf, summary, content_w, text_status), x, y, text_status, theme.text_dim);
         y += self.typo.pxF(text_status) + self.s(14);
 
         // Footer first, so the list knows how much room it has.
-        const btn_h = self.typo.pxF(text_body) + self.s(16);
         const footer_y = panel.y + panel.height - pad - btn_h;
         const list = rl.Rectangle{ .x = panel.x + 1, .y = y, .width = panel.width - 2, .height = footer_y - self.s(12) - y };
         rl.drawLine(.{ .x = panel.x + 1, .y = list.y }, .{ .x = panel.x + panel.width - 1, .y = list.y }, 1, theme.border);
@@ -2379,47 +2424,75 @@ pub const App = struct {
 
         var right = panel.x + panel.width - pad;
         const close = self.toolButton(&right, footer_y, .close, "Close", "Close");
-        const uninstall = builtin.os.tag == .windows and self.toolButton(&right, footer_y, .apps, "Uninstall Apps", "Open Installed apps in Settings");
-        const hint = if (builtin.os.tag == .windows)
-            "Uninstall an app instead of deleting its folder."
-        else
-            "Remove an app with your package manager, not by deleting its files.";
+        const uninstall = builtin.os.tag == .windows and state.view == .installed and
+            self.toolButton(&right, footer_y, .apps, "Uninstall Apps", "Open Installed apps in Settings");
+        const hint = switch (state.view) {
+            .installed => if (builtin.os.tag == .windows)
+                "Uninstall an app instead of deleting its folder."
+            else
+                "Remove an app with your package manager, not by deleting its files.",
+            .leftovers => "A guess from the names. Open each folder and check it before deleting.",
+        };
         self.typo.drawCentered(self.typo.fit(&fit_buf, hint, right - x - self.s(10), text_small), x, footer_y, btn_h, text_small, theme.text_dim);
 
-        // Scrollable rows, one per app.
+        // Scrollable rows.
+        const count = if (state.view == .installed) app_items.len else found_items.len;
         const row_h = self.s(12) * 2 + @max(btn_h, self.typo.pxF(text_body) + self.s(4) + self.typo.pxF(text_small));
-        const max_scroll = @max(0, @as(f32, @floatFromInt(items.len)) * row_h - list.height);
+        const max_scroll = @max(0, @as(f32, @floatFromInt(count)) * row_h - list.height);
         if (hovering(list)) state.scroll -= wheel() * self.s(60);
         state.scroll = std.math.clamp(state.scroll, 0, max_scroll);
 
-        const largest: f32 = if (items.len > 0) @floatFromInt(@max(1, items[0].size())) else 1;
+        const largest: f32 = if (count == 0) 1 else @floatFromInt(@max(1, switch (state.view) {
+            .installed => app_items[0].size(),
+            .leftovers => found_items[0].node.size,
+        }));
         const saved_input = input_enabled;
         input_enabled = saved_input and rl.pointInRect(rl.mousePosition(), list);
         rl.beginScissor(@intFromFloat(list.x), @intFromFloat(list.y + 1), @intFromFloat(list.width), @intFromFloat(@max(0, list.height - 1)));
-        var action: ?struct { kind: AppAction, app: apps.App } = null;
-        const first: usize = @intFromFloat(@floor(state.scroll / row_h));
-        var i = first;
-        while (i < items.len) : (i += 1) {
+        var action: ?struct { kind: RowAction, index: usize } = null;
+        var i: usize = @intFromFloat(@floor(state.scroll / row_h));
+        while (i < count) : (i += 1) {
             const ry = list.y + @as(f32, @floatFromInt(i)) * row_h - state.scroll;
             if (ry > list.y + list.height) break;
-            const app = items[i];
-            const fraction = @as(f32, @floatFromInt(app.size())) / largest;
-            if (self.drawAppRow(app, fraction, x, ry, content_w, row_h)) |kind| action = .{ .kind = kind, .app = app };
-            if (i + 1 < items.len) rl.drawLine(.{ .x = x, .y = ry + row_h }, .{ .x = x + content_w, .y = ry + row_h }, 1, theme.border);
+            const row = rl.Rectangle{ .x = x, .y = ry, .width = content_w, .height = row_h };
+            const picked = switch (state.view) {
+                .installed => self.drawAppRow(app_items[i], largest, row),
+                .leftovers => self.drawLeftoverRow(found_items[i], largest, row),
+            };
+            if (picked) |kind| action = .{ .kind = kind, .index = i };
+            if (i + 1 < count) rl.drawLine(.{ .x = x, .y = ry + row_h }, .{ .x = x + content_w, .y = ry + row_h }, 1, theme.border);
         }
         rl.endScissor();
         input_enabled = saved_input;
 
-        if (action) |a| switch (a.kind) {
-            .show => if (a.app.node) |node| {
-                self.showNode(node);
-                self.closeApps();
-                return;
-            },
-            .open => shell.openFolder(self.gpa, a.app.location) catch {
-                self.notify(.failure, "Couldn't open the folder", .{}, "{s}", .{a.app.location});
-            },
-        };
+        if (action) |a| {
+            const node: ?*Node = switch (state.view) {
+                .installed => app_items[a.index].node,
+                .leftovers => found_items[a.index].node,
+            };
+            switch (a.kind) {
+                .show => if (node) |n| {
+                    self.showNode(n);
+                    self.closeApps();
+                    return;
+                },
+                .open => if (node) |n| {
+                    self.runOpen(.{ .node = n, .size = n.size });
+                } else {
+                    const location = app_items[a.index].location;
+                    shell.openFolder(self.gpa, location) catch {
+                        self.notify(.failure, "Couldn't open the folder", .{}, "{s}", .{location});
+                    };
+                },
+                // The list holds folders from the scan, which a delete
+                // changes, so close it first.
+                .delete => if (node) |n| {
+                    self.closeApps();
+                    self.askDelete(.{ .node = n, .size = n.size });
+                    return;
+                },
+            }
+        }
         if (uninstall) self.launchTool("ms-settings:appsfeatures", "Installed apps");
 
         const escape = input_enabled and rl.keyPressed(rl.key_escape);
@@ -2427,48 +2500,83 @@ pub const App = struct {
         if (close or escape or clicked_outside) self.closeApps();
     }
 
-    /// One app: name and version, publisher and folder, size and buttons.
-    fn drawAppRow(self: *App, app: apps.App, fraction: f32, x: f32, y: f32, w: f32, h: f32) ?AppAction {
-        var buf: [512]u8 = undefined;
+    /// A bar along the bottom of a row, as long as `size` is next to `largest`.
+    fn drawSizeBar(self: *App, row: rl.Rectangle, size: u64, largest: f32) void {
+        const fraction = std.math.clamp(@as(f32, @floatFromInt(size)) / largest, 0, 1);
+        rl.drawRectangleRec(.{ .x = row.x, .y = row.y + row.height - self.s(4), .width = @max(1, row.width * fraction), .height = self.s(2) }, rl.fade(theme.accent, 0.6));
+    }
+
+    /// Two lines of text on the left of a row, and the size with a note
+    /// under it, ending at `right` (left of the row's buttons).
+    fn drawRowText(self: *App, row: rl.Rectangle, right: f32, line1: [:0]const u8, line2: [:0]const u8, line2_color: rl.Color, size: [:0]const u8, size_color: rl.Color, note: [:0]const u8, note_color: rl.Color) void {
         var fit_buf: [512]u8 = undefined;
+        const size_right = right - self.s(4);
+        const text_h = self.typo.pxF(text_body) + self.s(4) + self.typo.pxF(text_small);
+        const ty = @round(row.y + (row.height - text_h) / 2);
+        const sub_y = ty + self.typo.pxF(text_body) + self.s(4);
+        self.typo.draw(size, size_right - self.typo.measure(size, text_body), ty, text_body, size_color);
+        self.typo.draw(note, size_right - self.typo.measure(note, text_small), sub_y, text_small, note_color);
 
-        // A bar along the bottom, as long as the app is large next to the largest.
-        rl.drawRectangleRec(.{ .x = x, .y = y + h - self.s(4), .width = @max(1, w * std.math.clamp(fraction, 0, 1)), .height = self.s(2) }, rl.fade(theme.accent, 0.6));
+        const text_w = size_right - self.s(110) - self.s(12) - row.x;
+        self.typo.draw(self.typo.fit(&fit_buf, line1, text_w, text_body), row.x, ty, text_body, theme.text);
+        self.typo.draw(self.typo.fit(&fit_buf, line2, text_w, text_small), row.x, sub_y, text_small, line2_color);
+    }
 
-        // Buttons on the right, centered.
+    /// One app: name and version, publisher and folder, size and buttons.
+    fn drawAppRow(self: *App, app: apps.App, largest: f32, row: rl.Rectangle) ?RowAction {
+        self.drawSizeBar(row, app.size(), largest);
+
         const btn_h = self.typo.pxF(text_body) + self.s(16);
-        var right = x + w;
-        const btn_y = @round(y + (h - btn_h) / 2);
-        var result: ?AppAction = null;
+        var right = row.x + row.width;
+        const btn_y = @round(row.y + (row.height - btn_h) / 2);
+        var result: ?RowAction = null;
         if (app.location.len > 0 and self.toolButton(&right, btn_y, .open_folder, "Open Folder", "Open Folder")) result = .open;
         if (app.node != null and self.toolButton(&right, btn_y, .show, "Show", "Show in DiskMosaic")) result = .show;
 
-        // Size, with where it came from underneath.
+        var buf: [512]u8 = undefined;
+        var buf2: [512]u8 = undefined;
         var size_buf: [32]u8 = undefined;
-        const size = if (app.size() > 0) format.bytesZ(&size_buf, app.size()) else "Unknown";
-        const source: [:0]const u8 = if (app.measured()) "measured" else if (app.reported > 0) "reported" else "no size given";
-        const size_col = self.s(110);
-        const size_right = right - self.s(4);
-        const text_h = self.typo.pxF(text_body) + self.s(4) + self.typo.pxF(text_small);
-        const ty = @round(y + (h - text_h) / 2);
-        self.typo.draw(size, size_right - self.typo.measure(size, text_body), ty, text_body, if (app.size() > 0) theme.accent else theme.text_dim);
-        const sub_y = ty + self.typo.pxF(text_body) + self.s(4);
-        self.typo.draw(source, size_right - self.typo.measure(source, text_small), sub_y, text_small, theme.text_dim);
-
-        // Name and version, then publisher and folder.
-        const text_w = size_right - size_col - self.s(12) - x;
         const name = if (app.version.len > 0)
             printZ(&buf, "{s}  {s}", .{ app.name, app.version })
         else
             printZ(&buf, "{s}", .{app.name});
-        self.typo.draw(self.typo.fit(&fit_buf, name, text_w, text_body), x, ty, text_body, theme.text);
         const detail = if (app.publisher.len > 0 and app.location.len > 0)
-            printZ(&buf, "{s}  ·  {s}", .{ app.publisher, app.location })
+            printZ(&buf2, "{s}  ·  {s}", .{ app.publisher, app.location })
         else if (app.publisher.len > 0)
-            printZ(&buf, "{s}", .{app.publisher})
+            printZ(&buf2, "{s}", .{app.publisher})
         else
-            printZ(&buf, "{s}", .{app.location});
-        self.typo.draw(self.typo.fit(&fit_buf, detail, text_w, text_small), x, sub_y, text_small, theme.text_dim);
+            printZ(&buf2, "{s}", .{app.location});
+        const has_size = app.size() > 0;
+        const size = if (has_size) format.bytesZ(&size_buf, app.size()) else "Unknown";
+        const note: [:0]const u8 = if (app.measured()) "measured" else if (app.reported > 0) "reported" else "no size given";
+        self.drawRowText(row, right, name, detail, theme.text_dim, size, if (has_size) theme.accent else theme.text_dim, note, theme.text_dim);
+        return result;
+    }
+
+    /// One possible leftover: its path, when it last changed, and buttons.
+    fn drawLeftoverRow(self: *App, item: leftovers.Leftover, largest: f32, row: rl.Rectangle) ?RowAction {
+        self.drawSizeBar(row, item.node.size, largest);
+
+        const btn_h = self.typo.pxF(text_body) + self.s(16);
+        var right = row.x + row.width;
+        const btn_y = @round(row.y + (row.height - btn_h) / 2);
+        var result: ?RowAction = null;
+        if (self.toolButton(&right, btn_y, .trash, "Delete", "Move to " ++ shell.bin_name)) result = .delete;
+        if (self.toolButton(&right, btn_y, .open_folder, "Open Folder", "Open Folder")) result = .open;
+        if (self.toolButton(&right, btn_y, .show, "Show", "Show in DiskMosaic")) result = .show;
+
+        var buf: [512]u8 = undefined;
+        var buf2: [512]u8 = undefined;
+        var date_buf: [64]u8 = undefined;
+        var size_buf: [32]u8 = undefined;
+        const path = scanner.buildPathAlloc(self.gpa, item.node) catch null;
+        defer if (path) |p| self.gpa.free(p);
+        const line1 = printZ(&buf, "{s}", .{path orelse item.node.name});
+        const line2 = if (item.newest > 0) blk: {
+            const now = Io.Timestamp.now(self.io, .real).toSeconds();
+            break :blk printZ(&buf2, "Last changed {s}", .{history_mod.describe(&date_buf, item.newest, now, self.utc_offset)});
+        } else printZ(&buf2, "Last changed: unknown", .{});
+        self.drawRowText(row, right, line1, line2, theme.text_dim, format.bytesZ(&size_buf, item.node.size), theme.accent, "Review first", theme.warning_text);
         return result;
     }
 
