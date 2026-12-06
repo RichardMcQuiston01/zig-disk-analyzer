@@ -30,6 +30,7 @@ const advice = @import("advice.zig");
 const apps = @import("apps.zig");
 const leftovers = @import("leftovers.zig");
 const largest_mod = @import("largest.zig");
+const duplicates = @import("duplicates.zig");
 const relocate = @import("relocate.zig");
 const palette_mod = @import("palette.zig");
 const calendar = @import("calendar.zig");
@@ -390,7 +391,7 @@ const weekday_names = [_][:0]const u8{ "Sunday", "Monday", "Tuesday", "Wednesday
 const nth_names = [_][:0]const u8{ "1st", "2nd", "3rd", "4th", "5th" };
 
 /// Which (if any) layer is on top of the main screen and owns input.
-const Overlay = enum { none, menu, confirm, deleting, palettes, settings, analysis, apps, files, move, move_back, moving };
+const Overlay = enum { none, menu, confirm, deleting, palettes, settings, analysis, apps, files, dupes, move, move_back, moving };
 
 /// The right-click menu: what was clicked and where to draw the menu.
 const MenuState = struct {
@@ -532,6 +533,8 @@ pub const App = struct {
     installed: ?AppsState = null,
     /// The largest files, while their dialog is open.
     largest_files: ?FilesState = null,
+    /// The duplicate file search, while its dialog is open.
+    dupes: ?*DupesState = null,
     confirm: ?ConfirmState = null,
     delete_job: ?*DeleteJob = null,
     move_dialog: ?MoveDialog = null,
@@ -629,6 +632,7 @@ pub const App = struct {
         self.closeAnalysis();
         self.closeApps();
         self.closeFiles();
+        self.closeDupes();
         if (self.scan) |active| active.deinit();
         self.typo.deinit();
         self.nav.deinit(self.gpa);
@@ -937,6 +941,7 @@ pub const App = struct {
             .analysis => self.drawAnalysis(),
             .apps => self.drawApps(),
             .files => self.drawFiles(),
+            .dupes => self.drawDupes(),
             .move => self.drawMoveDialog(),
             .move_back => self.drawMoveBackDialog(),
             .moving => self.drawMoving(),
@@ -1013,6 +1018,7 @@ pub const App = struct {
         if (self.analysis != null) return .analysis;
         if (self.installed != null) return .apps;
         if (self.largest_files != null) return .files;
+        if (self.dupes != null) return .dupes;
         if (self.menu != null) return .menu;
         return .none;
     }
@@ -1094,6 +1100,7 @@ pub const App = struct {
 
         var right = sw - margin;
         if (self.toolButton(&right, self.s(36), .settings, "Settings", "Settings")) self.settings_open = true;
+        if (self.toolButton(&right, self.s(36), .duplicates, "Duplicates", "Duplicate Files")) self.openDupes();
 
         // Cards grow when there are only a few drives and shrink when there
         // are many, so they use the window instead of sitting in a corner.
@@ -1210,6 +1217,7 @@ pub const App = struct {
         const analyze_clicked = self.toolButton(&x, btn_y, .analyze, "Analyze", "Analyze Drive");
         const apps_clicked = self.toolButton(&x, btn_y, .apps, "Apps", "Installed Apps");
         const files_clicked = self.toolButton(&x, btn_y, .files, "Files", "Largest Files");
+        const dupes_clicked = self.toolButton(&x, btn_y, .duplicates, "Duplicates", "Duplicate Files");
         const export_clicked = self.toolButton(&x, btn_y, .export_file, "Export", "Export Folder");
         const up = self.toolButton(&x, btn_y, .up, "Up", "Go Up");
         const open_settings = self.toolButton(&x, btn_y, .settings, "Settings", "Settings");
@@ -1234,6 +1242,8 @@ pub const App = struct {
             self.openApps();
         } else if (files_clicked) {
             self.openFiles();
+        } else if (dupes_clicked) {
+            self.openDupes();
         } else if (export_clicked) {
             self.exportFolder();
         } else if (up) {
@@ -3172,6 +3182,367 @@ pub const App = struct {
         for (std.enums.values(file_types.Kind), 1..) |kind, i| labels[i] = std.fmt.comptimePrint("{s}", .{kind.label()});
         break :blk labels;
     };
+
+    // --- duplicate files -------------------------------------------------------------
+
+    /// The duplicate file search: where to look, then progress, then results.
+    const DupesState = struct {
+        /// Holds `places`.
+        arena: std.heap.ArenaAllocator,
+        places: []duplicates.Place = &.{},
+        job: ?*duplicates.Job = null,
+        thread: ?std.Thread = null,
+        filter: ?file_types.Kind = null,
+        scroll: f32 = 0,
+        /// A copy whose Delete was clicked, waiting for the second click.
+        pending: ?struct { group: usize, file: usize } = null,
+        deleted: usize = 0,
+        deleted_bytes: u64 = 0,
+    };
+
+    fn openDupes(self: *App) void {
+        const state = self.gpa.create(DupesState) catch return self.notify(.failure, "Couldn't open Duplicate Files", .{}, "Out of memory.", .{});
+        state.* = .{ .arena = std.heap.ArenaAllocator.init(self.gpa) };
+        state.places = duplicates.places(state.arena.allocator(), self.io) catch &.{};
+        self.dupes = state;
+    }
+
+    fn closeDupes(self: *App) void {
+        const state = self.dupes orelse return;
+        self.stopDupesJob(state);
+        if (state.deleted > 0 and self.scan != null) {
+            var size_buf: [32]u8 = undefined;
+            self.notify(.info, "Deleted {d} duplicate files, {s}", .{ state.deleted, format.bytes(&size_buf, state.deleted_bytes) }, "Rescan to update the sizes here.", .{});
+        }
+        state.arena.deinit();
+        self.gpa.destroy(state);
+        self.dupes = null;
+    }
+
+    /// Cancel and free any search, back to the choice of folder.
+    fn stopDupesJob(self: *App, state: *DupesState) void {
+        _ = self;
+        const job = state.job orelse return;
+        job.progress.cancel.store(true, .release);
+        if (state.thread) |t| t.join();
+        job.deinit();
+        state.job = null;
+        state.thread = null;
+        state.pending = null;
+        state.scroll = 0;
+    }
+
+    fn startDupes(self: *App, state: *DupesState, folder: []const u8) void {
+        const job = duplicates.Job.init(self.gpa, folder) catch return self.notify(.failure, "Couldn't start the search", .{}, "Out of memory.", .{});
+        state.thread = std.Thread.spawn(.{}, duplicates.Job.run, .{job}) catch {
+            job.deinit();
+            return self.notify(.failure, "Couldn't start the search", .{}, "The system refused to start a worker thread.", .{});
+        };
+        state.job = job;
+        state.filter = null;
+        state.scroll = 0;
+    }
+
+    fn drawDupes(self: *App) void {
+        const state = self.dupes orelse return;
+        const sw: f32 = @floatFromInt(rl.screenWidth());
+        const sh: f32 = @floatFromInt(rl.screenHeight());
+        rl.drawRectangle(0, 0, @intFromFloat(sw), @intFromFloat(sh), theme.overlay);
+
+        const pad = self.s(20);
+        const panel_w = @min(sw - self.s(40), self.s(820));
+        const panel_h = @min(sh - self.s(40), self.s(860));
+        const panel = rl.Rectangle{ .x = @round((sw - panel_w) / 2), .y = @round((sh - panel_h) / 2), .width = panel_w, .height = panel_h };
+        rl.drawRectangleRounded(panel, 0.02, 8, theme.panel);
+        rl.drawRectangleLines(panel, 1, theme.border);
+
+        const x = panel.x + pad;
+        const content_w = panel.width - pad * 2;
+        const btn_h = self.typo.pxF(text_body) + self.s(16);
+        const footer_y = panel.y + panel.height - pad - btn_h;
+        var y = panel.y + pad;
+        self.typo.draw("Duplicate Files", x, y, text_heading, theme.text);
+        y += self.typo.pxF(text_heading) + self.s(10);
+
+        var right = panel.x + panel.width - pad;
+        const close = self.toolButton(&right, footer_y, .close, "Close", "Close");
+        const body = rl.Rectangle{ .x = panel.x + 1, .y = y, .width = panel.width - 2, .height = footer_y - self.s(12) - y };
+
+        const job = state.job;
+        var back = false;
+        if (job == null) {
+            self.drawDupesChoice(state, x, y, content_w, footer_y, right);
+        } else if (!job.?.done.load(.acquire)) {
+            if (self.drawDupesProgress(job.?, x, y, content_w, footer_y, right)) back = true;
+        } else {
+            if (self.drawDupesResults(state, job.?, x, y, content_w, body, footer_y, &right)) back = true;
+        }
+        if (back) self.stopDupesJob(state);
+
+        const escape = input_enabled and rl.keyPressed(rl.key_escape);
+        const clicked_outside = clicked() and !rl.pointInRect(rl.mousePosition(), panel);
+        if (close or escape or clicked_outside) self.closeDupes();
+    }
+
+    /// Where to look: the user's media folders, the folder in view, or one
+    /// chosen in a dialog (Windows).
+    fn drawDupesChoice(self: *App, state: *DupesState, x: f32, top: f32, w: f32, footer_y: f32, footer_right: f32) void {
+        var y = top;
+        var buf: [512]u8 = undefined;
+        var fit_buf: [512]u8 = undefined;
+        self.typo.draw(self.typo.fit(&fit_buf, "Find files with the same contents, such as photos and videos copied twice. Pick where to look:", w, text_status), x, y, text_status, theme.text_dim);
+        y += self.typo.pxF(text_status) + self.s(16);
+
+        const btn_h = self.typo.pxF(text_body) + self.s(16);
+        const row_h = self.s(12) * 2 + @max(btn_h, self.typo.pxF(text_body) + self.s(4) + self.typo.pxF(text_small));
+        var picked: ?[]const u8 = null;
+        var choose = false;
+
+        const open_folder: ?[]const u8 = if (self.nav.items.len > 0) scanner.buildPathAlloc(self.gpa, self.nav.items[self.nav.items.len - 1]) catch null else null;
+        defer if (open_folder) |c| self.gpa.free(c);
+
+        const Row = struct { label: []const u8, path: []const u8, kind: enum { place, current, choose } };
+        var rows: [8]Row = undefined;
+        var n: usize = 0;
+        for (state.places) |p| {
+            if (n == 5) break;
+            rows[n] = .{ .label = p.label, .path = p.path, .kind = .place };
+            n += 1;
+        }
+        if (open_folder) |c| {
+            rows[n] = .{ .label = "The folder open in DiskMosaic", .path = c, .kind = .current };
+            n += 1;
+        }
+        if (file_dialog.supported()) {
+            rows[n] = .{ .label = "Another folder", .path = "Pick any folder, on any drive.", .kind = .choose };
+            n += 1;
+        }
+        if (n == 0) self.typo.draw("No folders to suggest. Scan a drive and open a folder to search it.", x, y, text_small, theme.text_dim);
+
+        for (rows[0..n], 0..) |row, i| {
+            const ry = y + @as(f32, @floatFromInt(i)) * row_h;
+            const r = rl.Rectangle{ .x = x, .y = ry, .width = w, .height = row_h };
+            var right = x + w;
+            const btn_y = @round(ry + (row_h - btn_h) / 2);
+            const pressed = if (row.kind == .choose) self.button(&right, btn_y, "Choose Folder...") else self.button(&right, btn_y, "Search");
+            const text_h = self.typo.pxF(text_body) + self.s(4) + self.typo.pxF(text_small);
+            const ty = @round(ry + (row_h - text_h) / 2);
+            self.typo.draw(printZ(&buf, "{s}", .{row.label}), x, ty, text_body, theme.text);
+            self.typo.draw(self.typo.fit(&fit_buf, row.path, right - x - self.s(12), text_small), x, ty + self.typo.pxF(text_body) + self.s(4), text_small, theme.text_dim);
+            if (i + 1 < n) rl.drawLine(.{ .x = x, .y = ry + row_h }, .{ .x = x + w, .y = ry + row_h }, 1, theme.border);
+            _ = r;
+            if (pressed) {
+                if (row.kind == .choose) choose = true else picked = row.path;
+            }
+        }
+
+        self.typo.drawCentered(
+            self.typo.fit(&fit_buf, "Files of 64 KB or more are compared by their contents, not their names. Nothing is changed.", footer_right - x - self.s(10), text_small),
+            x,
+            footer_y,
+            btn_h,
+            text_small,
+            theme.text_dim,
+        );
+
+        if (picked) |path| return self.startDupes(state, path);
+        if (choose) {
+            var path_buf: [4096]u8 = undefined;
+            switch (file_dialog.pickFolder(rl.windowHandle(), "Look for duplicate files in", &path_buf)) {
+                .picked => |path| self.startDupes(state, path),
+                .cancelled => {},
+                .failed => self.notify(.failure, "Couldn't open the folder picker", .{}, "Open the folder in DiskMosaic instead, then search it.", .{}),
+            }
+        }
+    }
+
+    /// Returns true when Cancel is clicked.
+    fn drawDupesProgress(self: *App, job: *duplicates.Job, x: f32, top: f32, w: f32, footer_y: f32, footer_right: f32) bool {
+        var y = top;
+        var buf: [512]u8 = undefined;
+        var fit_buf: [512]u8 = undefined;
+        self.typo.draw(self.typo.fit(&fit_buf, job.folder, w, text_status), x, y, text_status, theme.text_dim);
+        y += self.typo.pxF(text_status) + self.s(24);
+
+        const dots: usize = @intFromFloat(@mod(rl.time() * 2.5, 4.0));
+        const p = &job.progress;
+        const found = p.files_found.load(.acquire);
+        const listing = job.currentPhase() == .listing;
+        const title = if (listing)
+            printZ(&buf, "Listing files{s}", .{"..."[0..dots]})
+        else
+            printZ(&buf, "Comparing files of the same size{s}", .{"..."[0..dots]});
+        self.typo.draw(title, x, y, text_subtitle, theme.text);
+        y += self.typo.pxF(text_subtitle) + self.s(12);
+
+        const bar_h = self.s(8);
+        const total = p.bytes_to_read.load(.acquire);
+        const done = p.bytes_read.load(.acquire);
+        const fraction: f32 = if (listing or total == 0) 0 else @floatCast(@min(1.0, model.fractionOf(done, total)));
+        rl.drawRectangleRounded(.{ .x = x, .y = y, .width = w, .height = bar_h }, 1, 6, theme.bar);
+        if (fraction > 0) rl.drawRectangleRounded(.{ .x = x, .y = y, .width = @max(bar_h, w * fraction), .height = bar_h }, 1, 6, theme.accent);
+        y += bar_h + self.s(10);
+        var a_buf: [32]u8 = undefined;
+        var b_buf: [32]u8 = undefined;
+        const line = if (listing)
+            printZ(&buf, "{d} files of 64 KB or more found", .{found})
+        else
+            printZ(&buf, "{d} files  ·  {s} read of at most {s}", .{ found, format.bytes(&a_buf, done), format.bytes(&b_buf, total) });
+        self.typo.draw(line, x, y, text_small, theme.text_dim);
+
+        var right = footer_right;
+        return self.button(&right, footer_y, "Cancel");
+    }
+
+    /// The groups of duplicates, with a filter by kind. Returns true when
+    /// "Search Again" is clicked.
+    fn drawDupesResults(self: *App, state: *DupesState, job: *duplicates.Job, x: f32, top: f32, w: f32, body: rl.Rectangle, footer_y: f32, footer_right: *f32) bool {
+        var y = top;
+        var buf: [512]u8 = undefined;
+        var fit_buf: [512]u8 = undefined;
+        const again = self.button(footer_right, footer_y, "Search Again");
+
+        if (job.outcome != .found) {
+            const message: []const u8 = switch (job.outcome) {
+                .cancelled => "The search was cancelled.",
+                .unreadable_folder => "The folder couldn't be opened. It may have been moved, or need permission.",
+                .out_of_memory => "Out of memory. Try a smaller folder.",
+                .found => unreachable,
+            };
+            self.typo.draw(self.typo.fit(&fit_buf, job.folder, w, text_status), x, y, text_status, theme.text_dim);
+            y += self.typo.pxF(text_status) + self.s(14);
+            self.typo.draw(self.typo.fit(&fit_buf, message, w, text_body), x, y, text_body, theme.warning_text);
+            return again;
+        }
+
+        const selected: usize = if (state.filter) |k| @as(usize, @intFromEnum(k)) + 1 else 0;
+        const chips = self.drawChips(x, y, w, &kind_filter_labels, selected);
+        if (chips.picked) |index| {
+            state.filter = if (index == 0) null else @enumFromInt(index - 1);
+            state.scroll = 0;
+            state.pending = null;
+        }
+        y += chips.height + self.s(10);
+
+        const groups = job.groups.items;
+        var sets: usize = 0;
+        var wasted: u64 = 0;
+        for (groups) |g| {
+            if (state.filter != null and g.kind() != state.filter.?) continue;
+            sets += 1;
+            wasted += g.wasted();
+        }
+        var size_buf: [32]u8 = undefined;
+        const unreadable = job.progress.unreadable.load(.acquire);
+        const summary = if (groups.len == 0)
+            printZ(&buf, "No duplicates among {d} files of 64 KB or more in {s}.", .{ job.files_checked, job.folder })
+        else if (sets == 0)
+            printZ(&buf, "No duplicates of this kind.", .{})
+        else
+            printZ(&buf, "{d} sets of duplicates. Keeping one copy of each frees {s}.", .{ sets, format.bytes(&size_buf, wasted) });
+        self.typo.draw(self.typo.fit(&fit_buf, summary, w, text_status), x, y, text_status, theme.text_dim);
+        y += self.typo.pxF(text_status) + self.s(4);
+        const note = if (unreadable > 0)
+            printZ(&buf, "{d} files couldn't be read and weren't compared. The oldest copy is listed first.", .{unreadable})
+        else
+            printZ(&buf, "The oldest copy is listed first. Delete moves a copy to the " ++ shell.bin_name ++ ".", .{});
+        self.typo.draw(self.typo.fit(&fit_buf, note, w, text_small), x, y, text_small, theme.text_dim);
+        y += self.typo.pxF(text_small) + self.s(12);
+
+        const list = rl.Rectangle{ .x = body.x, .y = y, .width = body.width, .height = body.y + body.height - y };
+        rl.drawLine(.{ .x = list.x, .y = list.y }, .{ .x = list.x + list.width, .y = list.y }, 1, theme.border);
+        rl.drawLine(.{ .x = list.x, .y = list.y + list.height }, .{ .x = list.x + list.width, .y = list.y + list.height }, 1, theme.border);
+
+        // One row per group, then one per copy.
+        const btn_h = self.typo.pxF(text_body) + self.s(16);
+        const row_h = self.s(10) * 2 + @max(btn_h, self.typo.pxF(text_body) + self.s(4) + self.typo.pxF(text_small));
+        var rows: usize = 0;
+        for (groups) |g| {
+            if (state.filter != null and g.kind() != state.filter.?) continue;
+            rows += 1 + g.files.items.len;
+        }
+        const max_scroll = @max(0, @as(f32, @floatFromInt(rows)) * row_h - list.height);
+        if (hovering(list)) state.scroll -= wheel() * self.s(60);
+        state.scroll = std.math.clamp(state.scroll, 0, max_scroll);
+
+        const saved_input = input_enabled;
+        input_enabled = saved_input and rl.pointInRect(rl.mousePosition(), list);
+        rl.beginScissor(@intFromFloat(list.x), @intFromFloat(list.y + 1), @intFromFloat(list.width), @intFromFloat(@max(0, list.height - 1)));
+        const Act = enum { show, ask, confirm, keep };
+        var action: ?struct { kind: Act, group: usize, file: usize } = null;
+        var row: usize = 0;
+        for (groups, 0..) |g, gi| {
+            if (state.filter != null and g.kind() != state.filter.?) continue;
+            const gy = list.y + @as(f32, @floatFromInt(row)) * row_h - state.scroll;
+            row += 1 + g.files.items.len;
+            if (gy + @as(f32, @floatFromInt(1 + g.files.items.len)) * row_h < list.y) continue;
+            if (gy > list.y + list.height) break;
+
+            // The group: name, copies, sizes.
+            const gr = rl.Rectangle{ .x = x, .y = gy, .width = w, .height = row_h };
+            rl.drawRectangleRec(.{ .x = list.x, .y = gy, .width = list.width, .height = row_h }, theme.panel_alt);
+            var each_buf: [32]u8 = undefined;
+            const line1 = printZ(&buf, "{s}  ·  {d} copies", .{ g.files.items[0].name(), g.files.items.len });
+            const line2 = printZ(&fit_buf, "{s} each", .{format.bytes(&each_buf, g.size)});
+            self.drawRowText(gr, x + w, line1, line2, theme.text_dim, format.bytesZ(&size_buf, g.wasted()), theme.accent, "to free", theme.text_dim);
+
+            for (g.files.items, 0..) |file, fi| {
+                const fy = gy + @as(f32, @floatFromInt(1 + fi)) * row_h;
+                if (fy + row_h < list.y or fy > list.y + list.height) continue;
+                const fr = rl.Rectangle{ .x = x + self.s(16), .y = fy, .width = w - self.s(16), .height = row_h };
+                var right = fr.x + fr.width;
+                const btn_y = @round(fy + (row_h - btn_h) / 2);
+                const is_pending = if (state.pending) |p| p.group == gi and p.file == fi else false;
+                if (is_pending) {
+                    if (self.styledButton(&right, btn_y, "Move to " ++ shell.bin_name, .danger)) action = .{ .kind = .confirm, .group = gi, .file = fi };
+                    if (self.button(&right, btn_y, "Keep")) action = .{ .kind = .keep, .group = gi, .file = fi };
+                } else {
+                    if (self.toolButton(&right, btn_y, .trash, "Delete", "Move to " ++ shell.bin_name)) action = .{ .kind = .ask, .group = gi, .file = fi };
+                    if (self.toolButton(&right, btn_y, .open_folder, "Show in Folder", "Show in Folder")) action = .{ .kind = .show, .group = gi, .file = fi };
+                }
+                var date_buf: [64]u8 = undefined;
+                const now = Io.Timestamp.now(self.io, .real).toSeconds();
+                const when = if (file.modified > 0) history_mod.describe(&date_buf, file.modified, now, self.utc_offset) else "unknown";
+                var path_buf: [600]u8 = undefined;
+                const path_z = printZ(&path_buf, "{s}", .{file.path});
+                var line_buf: [128]u8 = undefined;
+                const changed = printZ(&line_buf, "Changed {s}{s}", .{ when, if (fi == 0) "  ·  oldest" else "" });
+                self.drawRowText(fr, right, path_z, changed, theme.text_dim, "", theme.text_dim, "", theme.text_dim);
+                if (fi + 1 < g.files.items.len) rl.drawLine(.{ .x = fr.x, .y = fy + row_h }, .{ .x = x + w, .y = fy + row_h }, 1, theme.border);
+            }
+        }
+        rl.endScissor();
+        input_enabled = saved_input;
+
+        if (action) |a| {
+            const g = &job.groups.items[a.group];
+            const file = g.files.items[a.file];
+            switch (a.kind) {
+                .show => shell.revealInFolder(self.gpa, file.path) catch self.notify(.failure, "Couldn't show \"{s}\"", .{file.name()}, "It may have been moved or deleted.", .{}),
+                .ask => state.pending = .{ .group = a.group, .file = a.file },
+                .keep => state.pending = null,
+                .confirm => {
+                    state.pending = null;
+                    const local = Io.Timestamp.now(self.io, .real).toSeconds() + self.utc_offset;
+                    switch (shell.moveToRecycleBin(self.gpa, self.io, file.path, rl.windowHandle(), local)) {
+                        .recycled => {
+                            state.deleted += 1;
+                            state.deleted_bytes += file.size;
+                            _ = g.files.orderedRemove(a.file);
+                            // One copy left is no longer a duplicate.
+                            if (g.files.items.len < 2) _ = job.groups.orderedRemove(a.group);
+                            self.notify(.success, "Moved \"{s}\" to the " ++ shell.bin_name, .{file.name()}, "{s} freed.", .{format.bytes(&size_buf, file.size)});
+                        },
+                        .cancelled => {},
+                        .unsupported => self.notify(.failure, "Couldn't delete \"{s}\"", .{file.name()}, "There is no " ++ shell.bin_name ++ " here.", .{}),
+                        .partial => self.notify(.failure, "Couldn't delete \"{s}\"", .{file.name()}, "It may be open in another app.", .{}),
+                        .failed => |code| self.notify(.failure, "Couldn't delete \"{s}\"", .{file.name()}, "{s}", .{shell.describeError(code)}),
+                    }
+                },
+            }
+        }
+        return again;
+    }
 
     fn openFiles(self: *App) void {
         const active = self.scan orelse return;

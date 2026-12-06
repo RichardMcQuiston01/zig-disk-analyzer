@@ -134,6 +134,7 @@ The buttons along the top show icons. Rest the mouse on one to see its name.
 | See what is safe to clean up | Click **Analyze** |
 | See which apps take the most space | Click **Apps** |
 | Find the largest files on the drive | Click **Files** |
+| Find photos, videos and other files saved twice | Click **Duplicates** |
 | Move an app or game to another drive | Right-click its folder, then **Move to Another Drive...** (Windows) |
 | Move a folder back from another drive | Click **Apps**, then **Moved**, then **Move Back** (Windows) |
 | Find folders left by uninstalled apps | Click **Apps**, then **Leftovers** |

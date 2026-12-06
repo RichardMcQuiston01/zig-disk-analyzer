@@ -2,7 +2,7 @@
 
 [Back to README](./README.md)
 
-| [Two Views](#two-views) | [Live Scanning](#live-scanning) | [Moving Around](#moving-around) | [Right-Click Menu](#right-click-menu) | [Deleting Items](#deleting-items) | [Cleanup Suggestions](#cleanup-suggestions) | [Installed Apps](#installed-apps) | [Moving Apps to Another Drive](#moving-apps-to-another-drive) | [Largest Files](#largest-files) | [Exporting for an AI Assistant](#exporting-for-an-ai-assistant) | [How Sizes Are Counted](#how-sizes-are-counted) | [Drives](#drives) |
+| [Two Views](#two-views) | [Live Scanning](#live-scanning) | [Moving Around](#moving-around) | [Right-Click Menu](#right-click-menu) | [Deleting Items](#deleting-items) | [Cleanup Suggestions](#cleanup-suggestions) | [Installed Apps](#installed-apps) | [Moving Apps to Another Drive](#moving-apps-to-another-drive) | [Largest Files](#largest-files) | [Duplicate Files](#duplicate-files) | [Exporting for an AI Assistant](#exporting-for-an-ai-assistant) | [How Sizes Are Counted](#how-sizes-are-counted) | [Drives](#drives) |
 
 ## Two Views
 
@@ -263,6 +263,27 @@ Each row shows the file's name, its folder, when it last changed, its size and i
 - **Show** closes the list and opens the file's folder in the main view.
 - **Show in Folder** opens its folder in File Explorer with the file selected.
 - **Delete** moves it to the Recycle Bin (or Trash), after the usual confirmation.
+
+[Back to Top](#features)
+
+## Duplicate Files
+
+Click **Duplicates** in the top bar, or on the drive list, to find files with the same contents. Photos and videos copied twice, or downloaded twice, are the usual cause. You don't need to scan a drive first.
+
+Choose where to look:
+
+- **Pictures**, **Videos** and **Downloads**: your own folders, when they exist. On a Mac the videos folder is **Movies**.
+- **The folder open in DiskMosaic**, after a scan.
+- **Another folder**: **Choose Folder...** opens a folder picker. This is on Windows only.
+
+DiskMosaic compares files of 64 KB or more by their contents, not their names. It lists the files, sets aside any whose size is unique, reads the first 64 KB of the rest, and reads in full only the files whose start matches another file's. Files with the same contents but different names are found. Files with the same name but different contents are not. Reading is the slow part, so the progress bar counts the bytes it may have to read. **Cancel** stops the search.
+
+Each set shows the file's name, how many copies there are, the size of one copy, and how much keeping just one would free. The sets with the most to free come first. Inside a set, the copy that changed longest ago is listed first and marked **oldest**: usually the original.
+
+- **Show in Folder** opens the copy's folder in File Explorer with the file selected.
+- **Delete** asks once more in the row, then moves the copy to the Recycle Bin (or Trash). When only one copy is left, the set leaves the list.
+
+The kind buttons along the top work as in **Files**. Nothing is deleted unless you click **Delete** twice, and deleted copies can be restored from the Recycle Bin. Rescan the drive afterwards to update the sizes in the main view.
 
 [Back to Top](#features)
 
