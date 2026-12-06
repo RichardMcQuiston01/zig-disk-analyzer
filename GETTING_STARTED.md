@@ -139,8 +139,9 @@ The buttons along the top show icons. Rest the mouse on one to see its name.
 | Move an app or game to another drive | Right-click its folder, then **Move to Another Drive...** (Windows) |
 | Move a folder back from another drive | Pick **Tools > Installed Apps**, then **Moved**, then **Move Back** (Windows) |
 | Find folders left by uninstalled apps | Scan a drive, pick **Tools > Installed Apps**, then **Leftovers** |
-| Get advice from an AI assistant | Open the folder, pick **File > Export Folder...**, and give the file to the assistant |
+| Get advice from an AI assistant | Open the folder, pick **File > Export Folder...** (Ctrl+E), and give the file to the assistant |
 | Scan only the open folder again | Click **Rescan Folder**, or press F5 |
+| Use the menus from the keyboard | Press Alt plus the menu's first letter, then the arrow keys and Enter. See [Keyboard Shortcuts](FEATURES.md#keyboard-shortcuts) |
 | Scan the whole drive again | Click **Rescan Drive** |
 | Pick another drive | Click **Change Drive** |
 

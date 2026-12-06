@@ -76,6 +76,20 @@ pub const key_backspace: c_int = 259;
 pub const key_kp_enter: c_int = 335;
 pub const key_left_control: c_int = 341;
 pub const key_right_control: c_int = 345;
+pub const key_left_alt: c_int = 342;
+pub const key_right_alt: c_int = 346;
+pub const key_left_super: c_int = 343;
+pub const key_right_super: c_int = 347;
+pub const key_comma: c_int = 44;
+pub const key_e: c_int = 69;
+pub const key_f: c_int = 70;
+pub const key_h: c_int = 72;
+pub const key_q: c_int = 81;
+pub const key_t: c_int = 84;
+pub const key_right: c_int = 262;
+pub const key_left: c_int = 263;
+pub const key_down: c_int = 264;
+pub const key_up: c_int = 265;
 
 pub const texture_filter_point: c_int = 0;
 pub const texture_filter_bilinear: c_int = 1;
@@ -126,6 +140,7 @@ extern fn GetMousePosition() Vector2;
 extern fn IsMouseButtonPressed(button: c_int) bool;
 extern fn IsMouseButtonDown(button: c_int) bool;
 extern fn GetMouseWheelMove() f32;
+extern fn GetMouseDelta() Vector2;
 extern fn IsKeyPressed(key: c_int) bool;
 extern fn IsKeyPressedRepeat(key: c_int) bool;
 extern fn IsKeyDown(key: c_int) bool;
@@ -279,6 +294,10 @@ pub fn mousePressedLeft() bool {
 }
 pub fn mouseDownLeft() bool {
     return IsMouseButtonDown(mouse_button_left);
+}
+pub fn mouseMoved() bool {
+    const d = GetMouseDelta();
+    return d.x != 0 or d.y != 0;
 }
 pub fn mouseWheel() f32 {
     return GetMouseWheelMove();
