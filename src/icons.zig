@@ -34,6 +34,7 @@ pub const Icon = enum {
     spheres,
     apps,
     files,
+    move_drive,
 
     pub fn shapes(self: Icon) []const Shape {
         return switch (self) {
@@ -62,6 +63,7 @@ pub const Icon = enum {
             .circles => &circles_shapes,
             .apps => &apps_shapes,
             .files => &files_shapes,
+            .move_drive => &move_drive_shapes,
             .spheres => &spheres_shapes,
         };
     }
@@ -162,6 +164,20 @@ const export_shapes = [_]Shape{
     line(0.88, 0.88, 0.88, 0.62),
     line(0.5, 0.08, 0.5, 0.64),
     head(0.5, 0.66, 90, 0.28),
+};
+
+// An arrow from one drive to another: move to another drive.
+const move_drive_shapes = [_]Shape{
+    line(0.06, 0.62, 0.40, 0.62),
+    line(0.40, 0.62, 0.40, 0.90),
+    line(0.40, 0.90, 0.06, 0.90),
+    line(0.06, 0.90, 0.06, 0.62),
+    line(0.60, 0.62, 0.94, 0.62),
+    line(0.94, 0.62, 0.94, 0.90),
+    line(0.94, 0.90, 0.60, 0.90),
+    line(0.60, 0.90, 0.60, 0.62),
+    arc(0.50, 0.50, 0.30, 200, 340),
+    head(0.78, 0.40, 60, 0.20),
 };
 
 // A page with a folded corner and lines of text: files.
