@@ -399,7 +399,7 @@ const BarMenu = enum { file, edit, tools, help };
 const bar_menu_titles = [_][:0]const u8{ "File", "Edit", "Tools", "Help" };
 
 /// What a menu bar item does.
-const BarAction = enum { export_folder, quit, settings, apps, files, dupes, about };
+const BarAction = enum { export_folder, quit, settings, analyze, apps, files, dupes, about };
 
 /// The tabs of the Settings dialog.
 const SettingsTab = enum { general, visualization, theme };
@@ -1165,6 +1165,7 @@ pub const App = struct {
         ty += self.typo.pxF(text_subtitle) + self.s(12);
         const scanned = self.hasFinishedScan();
         const tools = [tools_on_picker]struct { icon: Icon, title: []const u8, detail: []const u8, enabled: bool, action: BarAction }{
+            .{ .icon = .analyze, .title = "Analyze Drive", .detail = if (scanned) "What is safe to clean up or move" else "Scan a drive first", .enabled = scanned, .action = .analyze },
             .{ .icon = .apps, .title = "Installed Apps", .detail = "Which apps take the most space", .enabled = true, .action = .apps },
             .{ .icon = .files, .title = "Largest Files", .detail = if (scanned) "The biggest files in the last scan" else "Scan a drive first", .enabled = scanned, .action = .files },
             .{ .icon = .duplicates, .title = "Duplicate Finder", .detail = "Photos, videos and files saved twice", .enabled = true, .action = .dupes },
@@ -1180,7 +1181,7 @@ pub const App = struct {
         }
     }
 
-    const tools_on_picker = 3;
+    const tools_on_picker = 4;
 
     /// A card on the drive list that opens a tool. Returns true when clicked.
     fn drawToolCard(self: *App, r: rl.Rectangle, icon: Icon, title: []const u8, detail: []const u8, enabled: bool) bool {
@@ -1255,6 +1256,7 @@ pub const App = struct {
                 .{ .label = "Settings...", .action = .settings },
             },
             .tools => &.{
+                .{ .label = "Analyze Drive", .action = .analyze, .enabled = scanned, .hint = if (scanned) "" else "Scan a drive first" },
                 .{ .label = "Installed Apps", .action = .apps },
                 .{ .label = "Largest Files", .action = .files, .enabled = scanned, .hint = if (scanned) "" else "Scan a drive first" },
                 .{ .label = "Duplicate Finder", .action = .dupes },
@@ -1342,6 +1344,7 @@ pub const App = struct {
             .export_folder => self.exportFolder(),
             .quit => self.quit = true,
             .settings => self.settings_open = true,
+            .analyze => self.openAnalysis(),
             .apps => self.openApps(),
             .files => self.openFiles(),
             .dupes => self.openDupes(),
@@ -1483,7 +1486,6 @@ pub const App = struct {
         const change = self.toolButton(&x, btn_y, .drive, "Change Drive", "Change Drive");
         const rescan = self.toolButton(&x, btn_y, .rescan, "Rescan Drive", "Rescan Drive");
         const refresh = self.toolButton(&x, btn_y, .refresh, "Rescan Folder", "Rescan Folder (F5)") or (input_enabled and rl.keyPressed(rl.key_f5));
-        const analyze_clicked = self.toolButton(&x, btn_y, .analyze, "Analyze", "Analyze Drive");
         const up = self.toolButton(&x, btn_y, .up, "Up", "Go Up");
 
         if (change) {
@@ -1499,8 +1501,6 @@ pub const App = struct {
         }
         if (refresh) {
             self.refreshFolder();
-        } else if (analyze_clicked) {
-            self.openAnalysis();
         } else if (up) {
             self.navUp();
         }
