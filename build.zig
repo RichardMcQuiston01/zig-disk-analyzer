@@ -108,6 +108,7 @@ pub fn build(b: *std.Build) void {
         "src/trash.zig",
         "src/circle_pack.zig",
         "src/apps.zig",
+        "src/leftovers.zig",
     }) |path| {
         const t = b.addTest(.{
             .root_module = b.createModule(.{
