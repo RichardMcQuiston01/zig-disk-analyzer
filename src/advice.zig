@@ -5,7 +5,8 @@
 //! Downloads, node_modules), or best left alone (Windows' own stores). Each
 //! rule matches the end of a folder's path, so it works whether the scan
 //! started at `C:\` or deeper. A last check flags large folders where no
-//! file has changed in years.
+//! file has changed in years. A few suggestions free the system drive by
+//! moving things to another drive rather than deleting them.
 //!
 //! Pure logic over the `Node` tree, so it is unit-testable. Call it only
 //! while no scan is running: it reads `size` and `children` without the
@@ -21,6 +22,8 @@ pub const Safety = enum {
     safe,
     /// May hold something you want; look before deleting.
     review,
+    /// Keep it, but it can live on another drive.
+    relocate,
     /// Windows needs it; shown so nobody deletes it by hand.
     keep,
 
@@ -28,6 +31,7 @@ pub const Safety = enum {
         return switch (self) {
             .safe => "Safe to clear",
             .review => "Review first",
+            .relocate => "Move to free space",
             .keep => "Leave alone",
         };
     }
@@ -41,12 +45,16 @@ pub const Action = enum {
     storage_settings,
     /// Empty the Recycle Bin on every drive; Windows asks to confirm.
     empty_recycle_bin,
+    /// Performance Options (SystemPropertiesPerformance.exe), whose
+    /// Advanced tab sets where the page file goes.
+    performance_options,
 
     pub fn label(self: Action) [:0]const u8 {
         return switch (self) {
             .disk_cleanup => "Open Disk Cleanup",
             .storage_settings => "Open Storage Settings",
             .empty_recycle_bin => "Empty Recycle Bin",
+            .performance_options => "Open Performance Options",
         };
     }
 };
@@ -70,6 +78,11 @@ pub const Rule = struct {
     grouped: bool = false,
     /// Ignore matches smaller than this (for a grouped rule, the total).
     min_bytes: u64 = default_min_bytes,
+    /// Match only on drive C:, for advice about freeing the system drive.
+    system_drive: bool = false,
+    /// Match only a folder with a child whose name fits this pattern
+    /// (see `nameMatches`).
+    needs_child: ?[]const u8 = null,
 };
 
 pub const default_min_bytes: u64 = 100 * 1024 * 1024;
@@ -87,6 +100,17 @@ pub const stale_rule = Rule{
     .safety = .review,
     .how = "No file inside has changed in two years. If it belongs to an app or project you no longer use, uninstall the app or move the folder to another drive.",
 };
+
+/// Shown when Windows' page file on the scanned drive is large and the PC
+/// has another SSD; see `Options.other_ssd`.
+pub const page_file_rule = Rule{
+    .title = "Page file on another SSD",
+    .paths = &.{},
+    .safety = .relocate,
+    .how = "Windows keeps its page file here. With another SSD, it can go there instead: in Performance Options, open the Advanced tab and click Change under Virtual memory. Untick Automatically manage, pick the other SSD and choose System managed size, then pick this drive and set a small custom size (1024 MB keeps room for crash reports). Click Set, then restart.",
+    .action = .performance_options,
+};
+const page_file_min_bytes: u64 = gb;
 
 pub const rules = [_]Rule{
     // --- safe: caches and temporary files --------------------------------
@@ -325,6 +349,17 @@ pub const rules = [_]Rule{
         .how = "Sort by date or size and delete what you no longer need.",
     },
 
+    // --- relocate: keep, but on another drive ---------------------------------
+    .{
+        .title = "Adobe Creative Cloud apps",
+        .paths = &.{&.{ "Program Files", "Adobe" }},
+        .safety = .relocate,
+        .how = "Creative Cloud installs its apps on C: unless told otherwise. In the Creative Cloud app, open Preferences > Apps and change Installation location to another drive. Apps already installed stay here: uninstall each one, choosing to keep its preferences, then install it again to put it on the new drive.",
+        .min_bytes = 2 * gb,
+        .system_drive = true,
+        .needs_child = "Adobe *",
+    },
+
     // --- keep: Windows needs these -----------------------------------------
     .{
         .title = "Windows Installer store",
@@ -371,10 +406,16 @@ pub const Report = struct {
     }
 };
 
+/// What the tree alone can't tell.
+pub const Options = struct {
+    /// The PC has a fixed SSD other than the scanned drive (Windows).
+    other_ssd: bool = false,
+};
+
 /// Walk the tree under `root` and collect suggestions, safest first, then
 /// largest first. `now` is the current time in Unix seconds, for the stale
 /// check.
-pub fn analyze(gpa: std.mem.Allocator, root: *Node, now: i64) !Report {
+pub fn analyze(gpa: std.mem.Allocator, root: *Node, now: i64, options: Options) !Report {
     var walker = Walker{ .gpa = gpa, .now = now };
     errdefer walker.report.deinit(gpa);
     defer walker.names.deinit(gpa);
@@ -393,6 +434,17 @@ pub fn analyze(gpa: std.mem.Allocator, root: *Node, now: i64) !Report {
         kept += 1;
     }
     walker.report.findings.shrinkRetainingCapacity(kept);
+
+    // The page file sits at the top of the drive, so only a scan of a whole
+    // drive has it.
+    if (options.other_ssd and isDriveRoot(root.name)) {
+        for (root.children.items) |child| {
+            if (child.is_dir or !std.ascii.eqlIgnoreCase(child.name, "pagefile.sys")) continue;
+            if (child.size >= page_file_min_bytes) {
+                try walker.report.findings.append(gpa, .{ .rule = &page_file_rule, .node = child, .bytes = child.size, .newest = child.modified });
+            }
+        }
+    }
 
     std.mem.sort(Finding, walker.report.findings.items, {}, lessThan);
     return walker.report;
@@ -416,7 +468,7 @@ const Walker = struct {
         if (!node.is_dir) return node.modified;
 
         if (!is_root) {
-            if (matchRule(self.names.items)) |rule| {
+            if (matchRule(self.names.items, node)) |rule| {
                 const newest = newestIn(node);
                 if (rule.grouped or node.size >= rule.min_bytes) try self.add(rule, node, newest);
                 // Don't look inside a match: nested matches would count the
@@ -469,14 +521,31 @@ const Walker = struct {
     }
 };
 
-/// The rule whose path ending matches `names`, if any.
-fn matchRule(names: []const []const u8) ?*const Rule {
+/// The rule whose path ending matches `names` (the path of `node`), if any.
+fn matchRule(names: []const []const u8, node: *const Node) ?*const Rule {
     for (&rules) |*rule| {
+        if (rule.system_drive and (names.len == 0 or !std.ascii.eqlIgnoreCase(names[0], "C:"))) continue;
+        if (rule.needs_child) |pattern| {
+            if (!hasChild(node, pattern)) continue;
+        }
         for (rule.paths) |ending| {
             if (endsWith(names, ending)) return rule;
         }
     }
     return null;
+}
+
+fn hasChild(node: *const Node, pattern: []const u8) bool {
+    for (node.children.items) |child| {
+        if (nameMatches(child.name, pattern)) return true;
+    }
+    return false;
+}
+
+/// `C:\` or `C:`, not a folder on it.
+fn isDriveRoot(path: []const u8) bool {
+    const trimmed = std.mem.trimEnd(u8, path, "\\/");
+    return trimmed.len == 2 and trimmed[1] == ':';
 }
 
 fn endsWith(names: []const []const u8, ending: []const []const u8) bool {
@@ -560,7 +629,7 @@ test "finds package caches by path ending, ignoring case" {
     try t.file(try t.dir(try t.dir(try t.dir(me, ".bun"), "install"), "cache"), "blob", 200 * mb, recent);
     try t.file(try t.dir(local, "Tiny"), "blob", 500 * mb, recent);
 
-    var report = try analyze(std.testing.allocator, root, now_for_tests);
+    var report = try analyze(std.testing.allocator, root, now_for_tests, .{});
     defer report.deinit(std.testing.allocator);
 
     try std.testing.expectEqual(@as(usize, 2), report.findings.items.len);
@@ -575,7 +644,7 @@ test "matches when the scan starts inside the user folder" {
     const root = try t.dir(null, "C:\\Users\\me\\AppData");
     try t.file(try t.dir(try t.dir(root, "Local"), "Temp"), "x.tmp", 150 * mb, recent);
 
-    var report = try analyze(std.testing.allocator, root, now_for_tests);
+    var report = try analyze(std.testing.allocator, root, now_for_tests, .{});
     defer report.deinit(std.testing.allocator);
     try std.testing.expectEqual(@as(usize, 1), report.findings.items.len);
     try std.testing.expectEqualStrings("Temporary files", report.findings.items[0].rule.title);
@@ -589,7 +658,7 @@ test "small matches are skipped" {
     const cache = try t.dir(try t.dir(try t.dir(root, ".bun2"), "install"), "cache");
     try t.file(cache, "x", 10 * mb, recent);
 
-    var report = try analyze(std.testing.allocator, root, now_for_tests);
+    var report = try analyze(std.testing.allocator, root, now_for_tests, .{});
     defer report.deinit(std.testing.allocator);
     try std.testing.expectEqual(@as(usize, 0), report.findings.items.len);
 }
@@ -604,7 +673,7 @@ test "node_modules folders are combined, outermost only" {
     try t.file(try t.dir(try t.dir(a, "pkg"), "node_modules"), "y", 40 * mb, recent);
     try t.file(try t.dir(try t.dir(root, "app-b"), "node_modules"), "z", 90 * mb, recent);
 
-    var report = try analyze(std.testing.allocator, root, now_for_tests);
+    var report = try analyze(std.testing.allocator, root, now_for_tests, .{});
     defer report.deinit(std.testing.allocator);
     try std.testing.expectEqual(@as(usize, 1), report.findings.items.len);
     const f = report.findings.items[0];
@@ -620,7 +689,7 @@ test "wildcard names match the WSL package folders" {
     const pkgs = try t.dir(root, "Packages");
     try t.file(try t.dir(try t.dir(pkgs, "CanonicalGroupLimited.Ubuntu_79rhkp1fndgsc"), "LocalState"), "ext4.vhdx", 2 * gb, recent);
 
-    var report = try analyze(std.testing.allocator, root, now_for_tests);
+    var report = try analyze(std.testing.allocator, root, now_for_tests, .{});
     defer report.deinit(std.testing.allocator);
     try std.testing.expectEqual(@as(usize, 1), report.findings.items.len);
     try std.testing.expectEqualStrings("Linux (WSL) disk", report.findings.items[0].rule.title);
@@ -641,7 +710,7 @@ test "stale folders: outermost wins, system folders and named matches excluded" 
     const proj = try t.dir(root, "Proj");
     try t.file(try t.dir(proj, "node_modules"), "x", 2 * gb, old);
 
-    var report = try analyze(std.testing.allocator, root, now_for_tests);
+    var report = try analyze(std.testing.allocator, root, now_for_tests, .{});
     defer report.deinit(std.testing.allocator);
     // Both are "review"; the larger (OldGames, 4 GB) comes first.
     try std.testing.expectEqual(@as(usize, 2), report.findings.items.len);
@@ -662,7 +731,7 @@ test "Windows tool items use a lower size bar, browser caches combine" {
     try t.file(try t.dir(try t.dir(brave_profile, "Service Worker"), "CacheStorage"), "c", 70 * mb, recent);
     try t.file(try t.dir(try t.dir(try t.dir(local, "Microsoft"), "Windows"), "INetCache"), "i", 25 * mb, recent);
 
-    var report = try analyze(std.testing.allocator, root, now_for_tests);
+    var report = try analyze(std.testing.allocator, root, now_for_tests, .{});
     defer report.deinit(std.testing.allocator);
     const items = report.findings.items;
     try std.testing.expectEqual(@as(usize, 3), items.len);
@@ -682,11 +751,57 @@ test "results put safe first, then by size" {
     try t.file(try t.dir(local, "Temp"), "t", 200 * mb, recent);
     try t.file(try t.dir(try t.dir(local, "pip"), "cache"), "p", 900 * mb, recent);
 
-    var report = try analyze(std.testing.allocator, root, now_for_tests);
+    var report = try analyze(std.testing.allocator, root, now_for_tests, .{});
     defer report.deinit(std.testing.allocator);
     const items = report.findings.items;
     try std.testing.expectEqual(@as(usize, 3), items.len);
     try std.testing.expectEqualStrings("pip cache", items[0].rule.title);
     try std.testing.expectEqualStrings("Temporary files", items[1].rule.title);
     try std.testing.expectEqual(Safety.keep, items[2].rule.safety);
+}
+
+test "Creative Cloud apps on C: are suggested for another drive" {
+    var t = TestTree.init();
+    defer t.deinit();
+    const gib = 1024 * mb;
+    const c = try t.dir(null, "C:\\");
+    const adobe = try t.dir(try t.dir(c, "Program Files"), "Adobe");
+    try t.file(try t.dir(adobe, "Adobe Photoshop 2025"), "app", 3 * gib, recent);
+
+    var report = try analyze(std.testing.allocator, c, now_for_tests, .{});
+    defer report.deinit(std.testing.allocator);
+    try std.testing.expectEqual(@as(usize, 1), report.findings.items.len);
+    try std.testing.expectEqual(Safety.relocate, report.findings.items[0].rule.safety);
+
+    // Only Acrobat, or on another drive: nothing to suggest.
+    var t2 = TestTree.init();
+    defer t2.deinit();
+    const c2 = try t2.dir(null, "C:\\");
+    try t2.file(try t2.dir(try t2.dir(try t2.dir(c2, "Program Files"), "Adobe"), "Acrobat DC"), "app", 3 * gib, recent);
+    const d = try t2.dir(null, "D:\\");
+    try t2.file(try t2.dir(try t2.dir(try t2.dir(d, "Program Files"), "Adobe"), "Adobe Illustrator 2025"), "app", 3 * gib, recent);
+    for ([_]*Node{ c2, d }) |root| {
+        var r = try analyze(std.testing.allocator, root, now_for_tests, .{});
+        defer r.deinit(std.testing.allocator);
+        try std.testing.expectEqual(@as(usize, 0), r.findings.items.len);
+    }
+}
+
+test "a large page file is suggested only with another SSD, on a whole-drive scan" {
+    var t = TestTree.init();
+    defer t.deinit();
+    const c = try t.dir(null, "C:\\");
+    try t.file(c, "pagefile.sys", 8 * 1024 * mb, recent);
+
+    var none = try analyze(std.testing.allocator, c, now_for_tests, .{});
+    defer none.deinit(std.testing.allocator);
+    try std.testing.expectEqual(@as(usize, 0), none.findings.items.len);
+
+    var report = try analyze(std.testing.allocator, c, now_for_tests, .{ .other_ssd = true });
+    defer report.deinit(std.testing.allocator);
+    try std.testing.expectEqual(@as(usize, 1), report.findings.items.len);
+    try std.testing.expectEqual(&page_file_rule, report.findings.items[0].rule);
+    try std.testing.expectEqual(Action.performance_options, report.findings.items[0].rule.action.?);
+
+    try std.testing.expect(isDriveRoot("C:\\") and isDriveRoot("d:") and !isDriveRoot("C:\\Users"));
 }

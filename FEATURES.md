@@ -115,14 +115,22 @@ DiskMosaic checks the whole scan against a list of folders it knows about, with 
 |---|---|---|
 | **Safe to clear** | Caches and temporary files. Programs download or rebuild them when needed. | The Recycle Bin; temporary files (yours and Windows'); Temporary Internet Files; browser caches (Chrome, Edge, Brave and Firefox, combined into one line); thumbnails; the DirectX shader cache; error reports and crash dumps; Windows Update downloads; `Windows.old`; npm, Yarn, pnpm, Bun, pip, uv, NuGet, Go and Gradle caches |
 | **Review first** | May hold something you want. | Linux (WSL) disks, Docker's disk, old Node versions under nvm, `node_modules` folders (combined into one line), Downloads, and folders of 1 GB or more where no file has changed in two years |
+| **Move to free space** | Keep these, but they can live on another drive. Windows only. | Adobe Creative Cloud apps in `C:\Program Files\Adobe` (2 GB or more); the page file, when the PC has another SSD |
 | **Leave alone** | Windows needs these. They are listed so they aren't deleted by hand. | `Windows\Installer`, `Windows\WinSxS` |
 
 Each suggestion shows its size, where it is, and what to do. The buttons on it show icons, text or both, following **Button type** in **Settings**; with icons only, rest the mouse on a button to see its name.
 
-- **Open Disk Cleanup**, **Open Storage Settings** or **Empty Recycle Bin** starts the Windows tool that clears it. Emptying the Recycle Bin asks you to confirm first. An **Open Disk Cleanup** button is also at the top of the list, since Disk Cleanup clears several of these at once.
+- **Open Disk Cleanup**, **Open Storage Settings** or **Empty Recycle Bin** starts the Windows tool that clears it. **Open Performance Options** opens the window where the page file's drive is set. Emptying the Recycle Bin asks you to confirm first. An **Open Disk Cleanup** button is also at the top of the list, since Disk Cleanup clears several of these at once.
 - **Copy Command** copies the command that clears it, such as `npm cache clean --force`, to paste into a terminal.
 - **Open Folder** opens it in File Explorer.
 - **Show in DiskMosaic** closes the list and opens that folder in the main view.
+
+**Adobe Creative Cloud apps.** Creative Cloud installs to `C:` unless told otherwise. In the Creative Cloud app, open **Preferences > Apps** and change **Installation location** to another drive. Apps already installed don't move: uninstall each one, choosing to keep its preferences, then install it again.
+It is suggested when `C:\Program Files\Adobe` holds an `Adobe ...` app folder and is 2 GB or more.
+
+**Page file on another SSD.** Windows keeps its page file (`pagefile.sys`, often several GB) on `C:`. When the PC has another fixed SSD, and a scan of a whole drive finds a page file of 1 GB or more, DiskMosaic suggests moving it there:
+in **Performance Options**, open the **Advanced** tab and click **Change** under **Virtual memory**. Untick **Automatically manage**, pick the other SSD and choose **System managed size**, then pick `C:` and set a small custom size (1024 MB keeps room for crash reports). Click **Set**, then restart.
+Drives that Windows can't confirm are SSDs, such as hard disks and USB drives, don't count.
 
 The top of the list says how much is safe to clear in total.
 Suggestions smaller than 100 MB are left out, except the Recycle Bin, temporary files, Temporary Internet Files and error reports, which show from 20 MB because Windows clears them in one click.

@@ -1313,7 +1313,7 @@ pub const App = struct {
     fn actionButton(self: *App, right: *f32, y: f32, tool: advice.Action) bool {
         return switch (tool) {
             .disk_cleanup => self.toolButton(right, y, .disk_cleanup, tool.label(), tool.label()),
-            .storage_settings, .empty_recycle_bin => self.button(right, y, tool.label()),
+            .storage_settings, .empty_recycle_bin, .performance_options => self.button(right, y, tool.label()),
         };
     }
 
@@ -2655,7 +2655,10 @@ pub const App = struct {
         }
         if (self.nav.items.len == 0) return;
         const now = Io.Timestamp.now(self.io, .real).toSeconds();
-        const report = advice.analyze(self.gpa, self.nav.items[0], now) catch {
+        const root = self.nav.items[0];
+        // Only asked about when the page file could be on this drive.
+        const options: advice.Options = .{ .other_ssd = root.name.len >= 2 and root.name[1] == ':' and drives.hasOtherSsd(root.name[0]) };
+        const report = advice.analyze(self.gpa, root, now, options) catch {
             self.notify(.failure, "Couldn't analyze the drive", .{}, "Out of memory.", .{});
             return;
         };
@@ -2671,6 +2674,7 @@ pub const App = struct {
         return switch (safety) {
             .safe => theme.success_text,
             .review => theme.warning_text,
+            .relocate => theme.accent,
             .keep => theme.text_dim,
         };
     }
@@ -3370,6 +3374,7 @@ pub const App = struct {
         switch (tool) {
             .disk_cleanup => self.launchTool("cleanmgr.exe", "Disk Cleanup"),
             .storage_settings => self.launchTool("ms-settings:storagesense", "Storage settings"),
+            .performance_options => self.launchTool("SystemPropertiesPerformance.exe", "Performance Options"),
             .empty_recycle_bin => {
                 if (shell.emptyRecycleBin(rl.windowHandle())) {
                     self.notify(.success, "Recycle Bin emptied", .{}, "Click Rescan Drive to update the sizes.", .{});
