@@ -168,11 +168,14 @@ DiskMosaic looks one level down in the folders where apps keep their files:
 | macOS | `/Library/Application Support` and each user's `Library/Application Support` |
 
 A folder is listed when no installed app's name, publisher or install folder matches it, comparing letters and digits only (so `Battle.net` matches `battlenet`).
+On Windows, Microsoft Store apps (such as Claude or WSL) count as installed too, though the **Installed** list doesn't show them.
+Names are also compared without an `-updater` ending (so `lm-studio-updater` matches LM Studio), and by each part of a reverse-DNS name (so `com.adobe.dunamis` matches Adobe).
 These are left out:
 
 - Folders smaller than 1 MB
-- Folders Windows or macOS uses, or that many apps share, such as `Microsoft`, `Windows`, `Common Files`, `Packages` and `Temp`
-- Package manager caches, such as `npm` and `pip`, which have no uninstaller
+- Folders with a file changed in the last 14 days, since something still uses them
+- Folders Windows or macOS uses, or that many apps share, such as `Microsoft`, `Windows`, `WSL`, `Common Files`, `Packages` and `Temp`
+- Package manager and developer tool caches, such as `npm`, `pip`, `uv`, `ms-playwright` and `electron`, which have no uninstaller
 
 Each row shows the folder's path, size, and when a file in it last changed. A folder no app has touched in a long time is more likely a leftover.
 Every row is marked **Review first**: this is a guess from the names, and portable apps or apps installed some other way look the same.

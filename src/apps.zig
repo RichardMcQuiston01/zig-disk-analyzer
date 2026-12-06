@@ -1,7 +1,8 @@
 //! Installed apps, and how much space each one takes.
 //!
 //! On Windows the list comes from the registry's Uninstall keys, the same
-//! list Settings > Apps shows. On Linux it comes from dpkg's package list,
+//! list Settings > Apps shows. The names of Microsoft Store (MSIX) packages
+//! are kept too, only to tell their folders from leftovers. On Linux it comes from dpkg's package list,
 //! and on macOS from the `.app` folders in a scanned /Applications.
 //!
 //! Each app's size is measured from the scan when its folder was scanned,
@@ -40,6 +41,10 @@ pub const App = struct {
 pub const List = struct {
     arena: std.heap.ArenaAllocator,
     items: std.ArrayList(App) = .empty,
+    /// Names of installed Store packages, such as `Claude` or
+    /// `MicrosoftCorporationII.WindowsSubsystemForLinux`. Not listed as apps:
+    /// most are parts of Windows, with no size or uninstaller of their own.
+    packages: std.ArrayList([]const u8) = .empty,
 
     pub fn init(gpa: std.mem.Allocator) List {
         return .{ .arena = std.heap.ArenaAllocator.init(gpa) };
@@ -78,6 +83,17 @@ pub const List = struct {
         for (self.items.items) |*app| {
             if (app.node == null and app.location.len > 0) app.node = findPath(root, app.location);
         }
+    }
+
+    /// Add a Store package's name, from its full name such as
+    /// `Claude_1.0.0.0_x64__pzs8sxrjxfjjc`. Repeats are skipped.
+    pub fn addPackage(self: *List, full_name: []const u8) !void {
+        const name = packageName(full_name);
+        if (name.len == 0) return;
+        for (self.packages.items) |existing| {
+            if (std.ascii.eqlIgnoreCase(existing, name)) return;
+        }
+        try self.packages.append(self.arena.allocator(), try self.arena.allocator().dupe(u8, name));
     }
 
     /// Largest first; apps of unknown size last, by name.
@@ -181,6 +197,32 @@ pub fn addWindows(list: *List) !void {
     try addUninstallKey(list, machine, win32.key_wow64_64);
     try addUninstallKey(list, machine, win32.key_wow64_32);
     try addUninstallKey(list, user, 0);
+    try addPackages(list);
+}
+
+/// A package's name from its full name: the part before the first `_`.
+pub fn packageName(full_name: []const u8) []const u8 {
+    const end = std.mem.indexOfScalar(u8, full_name, '_') orelse full_name.len;
+    return std.mem.trim(u8, full_name[0..end], " ");
+}
+
+/// The current user's Store packages, from the keys Windows keeps for each.
+fn addPackages(list: *List) !void {
+    const path = std.unicode.utf8ToUtf16LeStringLiteral("Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\AppModel\\Repository\\Packages");
+    var key: usize = 0;
+    if (win32.RegOpenKeyExW(win32.hkey_current_user, path, 0, win32.key_read, &key) != 0) return;
+    defer _ = win32.RegCloseKey(key);
+    var index: u32 = 0;
+    while (true) : (index += 1) {
+        var name_buf: [256]u16 = undefined;
+        var name_len: u32 = name_buf.len - 1;
+        const status = win32.RegEnumKeyExW(key, index, &name_buf, &name_len, null, null, null, null);
+        if (status == win32.error_no_more_items) break;
+        if (status != 0) continue;
+        var utf8: [256 * 3]u8 = undefined;
+        const n = std.unicode.wtf16LeToWtf8(&utf8, name_buf[0..name_len]);
+        try list.addPackage(utf8[0..n]);
+    }
 }
 
 fn addUninstallKey(list: *List, hive: usize, view: u32) !void {
@@ -404,4 +446,16 @@ test "macOS apps are the .app folders" {
     try std.testing.expectEqual(@as(usize, 2), list.items.items.len);
     try std.testing.expectEqualStrings("Safari", list.items.items[0].name);
     try std.testing.expect(list.items.items[0].measured());
+}
+
+test "Store packages are kept by name, once each" {
+    try std.testing.expectEqualStrings("Claude", packageName("Claude_1.0.0.0_x64__pzs8sxrjxfjjc"));
+    try std.testing.expectEqualStrings("Plain", packageName("Plain"));
+    var list = List.init(std.testing.allocator);
+    defer list.deinit();
+    try list.addPackage("Claude_1.0.0.0_x64__pzs8sxrjxfjjc");
+    try list.addPackage("claude_1.0.1.0_x64__pzs8sxrjxfjjc");
+    try list.addPackage("_odd");
+    try std.testing.expectEqual(@as(usize, 1), list.packages.items.len);
+    try std.testing.expectEqual(@as(usize, 0), list.items.items.len);
 }

@@ -2857,7 +2857,8 @@ pub const App = struct {
         state.scroll = 0;
         if (view != .leftovers or state.found != null) return;
         if (self.nav.items.len == 0) return;
-        state.found = leftovers.find(self.gpa, self.nav.items[0], state.list.items.items, leftovers_platform) catch {
+        const now = Io.Timestamp.now(self.io, .real).toSeconds();
+        state.found = leftovers.find(self.gpa, self.nav.items[0], state.list.items.items, state.list.packages.items, leftovers_platform, now) catch {
             self.notify(.failure, "Couldn't look for leftovers", .{}, "Out of memory.", .{});
             state.view = .installed;
             return;
@@ -2925,9 +2926,9 @@ pub const App = struct {
             else if (state.found == null or state.found.?.places_checked == 0)
                 printZ(&buf, "The folders where apps keep files weren't in this scan. Scan the whole drive to check them.", .{})
             else if (found_items.len == 0)
-                printZ(&buf, "Every app folder of 1 MB or more matches an installed app.", .{})
+                printZ(&buf, "Every app folder of 1 MB or more matches an installed app or is still in use.", .{})
             else
-                printZ(&buf, "{d} folders, {s} in all, match no installed app. Some may belong to portable apps.", .{ found_items.len, format.bytesZ(&total_buf, state.found.?.total()) }),
+                printZ(&buf, "{d} folders, {s} in all, match no installed app and haven't changed in {d} days. Some may belong to portable apps.", .{ found_items.len, format.bytesZ(&total_buf, state.found.?.total()), leftovers.recent_days }),
             .moved => if (state.moved == null)
                 printZ(&buf, "The list of moved folders couldn't be read.", .{})
             else if (moved_items.len == 0)
