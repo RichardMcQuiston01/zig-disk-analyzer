@@ -3,8 +3,9 @@
 //! Uninstallers often leave folders behind in Program Files, ProgramData and
 //! each user's AppData (on macOS, Application Support; on Linux, /opt). A
 //! folder there is listed when no installed app's name, publisher or install
-//! folder matches it. That is a guess: portable apps and apps installed some
-//! other way look the same. So the list is for review, never for automatic
+//! folder, and no Store package's name, matches it, and nothing in it has
+//! changed lately (something changing it is still installed). That is a
+//! guess: portable apps and apps installed some other way look the same. So the list is for review, never for automatic
 //! deletion. Pure logic over the `Node` tree and the app list, so it is
 //! unit-testable.
 
@@ -25,11 +26,18 @@ pub const Leftover = struct {
 /// Smaller folders are left out; there are many and they free little.
 pub const min_size: u64 = 1024 * 1024;
 
+/// A folder changed this recently is still in use, so it is left out.
+pub const recent_days = 14;
+const recent_seconds: i64 = recent_days * 24 * 60 * 60;
+
 pub const Result = struct {
     items: std.ArrayList(Leftover) = .empty,
     /// How many of the folders where apps keep files were in the scan. 0
     /// means the scan didn't cover them, so nothing could be checked.
     places_checked: usize = 0,
+    /// Folders matching no app that were left out because they changed
+    /// in the last `recent_days`.
+    recent: usize = 0,
 
     pub fn deinit(self: *Result, gpa: std.mem.Allocator) void {
         self.items.deinit(gpa);
@@ -42,9 +50,10 @@ pub const Result = struct {
     }
 };
 
-/// Look for leftovers in the scan under `root`. With no installed apps
-/// nothing can be told apart, so nothing is listed.
-pub fn find(gpa: std.mem.Allocator, root: *Node, installed: []const apps.App, platform: Platform) !Result {
+/// Look for leftovers in the scan under `root`. `packages` are the names of
+/// Store packages (see `apps.List.packages`); `now` is in Unix seconds. With
+/// no installed apps nothing can be told apart, so nothing is listed.
+pub fn find(gpa: std.mem.Allocator, root: *Node, installed: []const apps.App, packages: []const []const u8, platform: Platform, now: i64) !Result {
     var result: Result = .{};
     errdefer result.deinit(gpa);
     if (installed.len == 0) return result;
@@ -58,8 +67,13 @@ pub fn find(gpa: std.mem.Allocator, root: *Node, installed: []const apps.App, pl
         for (place.children.items) |folder| {
             if (!folder.is_dir or folder.size < min_size) continue;
             if (isShared(folder.name)) continue;
-            if (matchesApp(folder, installed)) continue;
-            try result.items.append(gpa, .{ .node = folder, .newest = newestIn(folder) });
+            if (matchesApp(folder, installed, packages)) continue;
+            const newest = newestIn(folder);
+            if (newest > now - recent_seconds) {
+                result.recent += 1;
+                continue;
+            }
+            try result.items.append(gpa, .{ .node = folder, .newest = newest });
         }
     }
     std.mem.sort(Leftover, result.items.items, {}, struct {
@@ -133,13 +147,17 @@ const windows_names = [_][]const u8{
     "comms",                "history",             "virtualstore",          "publishers",
     "ssh",                  "usoshared",           "usoprivate",            "placeholdertilelogofolder",
     "softwaredistribution", "applicationdata",     "desktop",               "documents",
-    "startmenu",            "templates",           "favorites",             "sharedfiles",
+    "wsl",                  "startmenu",           "templates",             "favorites",
+    "sharedfiles",
 };
 
-/// Package managers and their caches, installed without an uninstaller.
+/// Package managers, developer tools and their caches, installed without
+/// an uninstaller.
 const tool_names = [_][]const u8{
-    "npm",     "npmcache", "pip",   "pypoetry",   "yarn",  "pnpm",
-    "gobuild", "nodegyp",  "nuget", "chocolatey", "scoop",
+    "npm",     "npmcache",     "pip",      "pypoetry",        "yarn",    "pnpm",
+    "gobuild", "nodegyp",      "nuget",    "chocolatey",      "scoop",   "uv",
+    "pipx",    "msplaywright", "electron", "electronbuilder", "cypress", "puppeteer",
+    "cargo",   "rustup",       "gradle",   "deno",            "bun",     "huggingface",
 };
 
 const macos_names = [_][]const u8{
@@ -165,15 +183,72 @@ fn isShared(name: []const u8) bool {
 
 /// Whether any installed app could own `folder`: its install folder is the
 /// folder, inside it or around it, or the names are alike.
-fn matchesApp(folder: *Node, installed: []const apps.App) bool {
+fn matchesApp(folder: *Node, installed: []const apps.App, packages: []const []const u8) bool {
     var buf: [128]u8 = undefined;
-    const name = normalize(&buf, folder.name);
+    const full = normalize(&buf, folder.name);
     // A name of symbols or one letter can't be matched; don't guess.
-    if (name.len < 2) return true;
+    if (full.len < 2) return true;
     for (installed) |app| {
         if (app.node) |node| {
             if (isWithin(node, folder) or isWithin(folder, node)) return true;
         }
+    }
+    var name_bufs: [max_names][128]u8 = undefined;
+    var names_out: [max_names][]const u8 = undefined;
+    for (namesInto(folder.name, &name_bufs, &names_out)) |name| {
+        if (nameMatches(name, installed, packages)) return true;
+    }
+    return false;
+}
+
+const max_names = 6;
+
+/// The names to compare `folder` by, normalized: the whole name, without
+/// an "updater" ending (apps keep their updates in `<app>-updater`), and
+/// for a reverse-DNS name such as `com.adobe.dunamis`, each part after the
+/// first ("adobe", "dunamis").
+fn namesInto(folder: []const u8, bufs: *[max_names][128]u8, out: *[max_names][]const u8) []const []const u8 {
+    var n: usize = 0;
+    const full = normalize(&bufs[n], folder);
+    out[n] = full;
+    n += 1;
+    const suffix = "updater";
+    if (std.mem.endsWith(u8, full, suffix) and full.len - suffix.len >= 3) {
+        out[n] = full[0 .. full.len - suffix.len];
+        n += 1;
+    }
+    var parts = std.mem.tokenizeScalar(u8, folder, '.');
+    const first = parts.next() orelse folder;
+    const domains = [_][]const u8{ "com", "org", "net", "io", "co", "dev", "app" };
+    for (domains) |domain| {
+        if (!std.ascii.eqlIgnoreCase(first, domain)) continue;
+        while (parts.next()) |part| {
+            if (n == max_names) break;
+            const name = normalize(&bufs[n], part);
+            // Short parts such as "app" would match too much.
+            if (name.len < 4) continue;
+            out[n] = name;
+            n += 1;
+        }
+        break;
+    }
+    return out[0..n];
+}
+
+/// Whether the normalized folder `name` is alike an installed app's name,
+/// publisher or install folder, or a part of a Store package's name.
+fn nameMatches(name: []const u8, installed: []const apps.App, packages: []const []const u8) bool {
+    for (packages) |package| {
+        var parts = std.mem.tokenizeScalar(u8, package, '.');
+        while (parts.next()) |part| {
+            // Package names are many and long; a short name would be in one.
+            if (name.len < 4) {
+                var part_buf: [128]u8 = undefined;
+                if (std.mem.eql(u8, name, normalize(&part_buf, part))) return true;
+            } else if (alike(name, part)) return true;
+        }
+    }
+    for (installed) |app| {
         if (alike(name, app.name) or alike(name, app.publisher)) return true;
         var parts = std.mem.tokenizeAny(u8, app.location, "\\/");
         while (parts.next()) |part| {
@@ -270,6 +345,8 @@ const TestTree = struct {
 };
 
 const mb = 1024 * 1024;
+/// Long after the test files' times, so none count as recent.
+const test_now: i64 = 2_000_000_000;
 
 fn names(result: Result, out: [][]const u8) [][]const u8 {
     for (result.items.items, 0..) |item, i| out[i] = item.node.name;
@@ -301,7 +378,7 @@ test "folders with no matching app are listed, largest first" {
     try list.add(.{ .name = "Widget", .publisher = "Acme Tools Inc." });
     list.measure(root);
 
-    var result = try find(std.testing.allocator, root, list.items.items, .windows);
+    var result = try find(std.testing.allocator, root, list.items.items, &.{}, .windows, test_now);
     defer result.deinit(std.testing.allocator);
     var buf: [8][]const u8 = undefined;
     const found = names(result, &buf);
@@ -327,7 +404,7 @@ test "an app's install folder protects the folders around it" {
     try list.add(.{ .name = "Studio 2024", .location = "C:\\Program Files\\Contoso\\Studio" });
     list.measure(root);
 
-    var result = try find(std.testing.allocator, root, list.items.items, .windows);
+    var result = try find(std.testing.allocator, root, list.items.items, &.{}, .windows, test_now);
     defer result.deinit(std.testing.allocator);
     try std.testing.expectEqual(@as(usize, 0), result.items.items.len);
 }
@@ -339,14 +416,14 @@ test "with no installed apps, or a scan without app folders, nothing is listed" 
     root.* = .{ .name = "C:\\", .is_dir = true };
     try t.file(root, "Program Files\\Anything", 10 * mb, 100);
 
-    var empty = try find(std.testing.allocator, root, &.{}, .windows);
+    var empty = try find(std.testing.allocator, root, &.{}, &.{}, .windows, test_now);
     defer empty.deinit(std.testing.allocator);
     try std.testing.expectEqual(@as(usize, 0), empty.items.items.len);
 
     const other = try t.arena.allocator().create(Node);
     other.* = .{ .name = "D:\\Games", .is_dir = true };
     const one = [_]apps.App{.{ .name = "Something" }};
-    var none = try find(std.testing.allocator, other, &one, .windows);
+    var none = try find(std.testing.allocator, other, &one, &.{}, .windows, test_now);
     defer none.deinit(std.testing.allocator);
     try std.testing.expectEqual(@as(usize, 0), none.places_checked);
 }
@@ -363,14 +440,14 @@ test "Linux checks /opt and macOS checks Application Support" {
     try t.file(root, "Users/me/Library/Application Support/Removed App", 10 * mb, 100);
 
     const installed = [_]apps.App{ .{ .name = "google-chrome-stable" }, .{ .name = "zoom" } };
-    var linux = try find(std.testing.allocator, root, &installed, .linux);
+    var linux = try find(std.testing.allocator, root, &installed, &.{}, .linux, test_now);
     defer linux.deinit(std.testing.allocator);
     var buf: [8][]const u8 = undefined;
     var found = names(linux, &buf);
     try std.testing.expectEqual(@as(usize, 1), found.len);
     try std.testing.expectEqualStrings("oldtool", found[0]);
 
-    var mac = try find(std.testing.allocator, root, &installed, .macos);
+    var mac = try find(std.testing.allocator, root, &installed, &.{}, .macos, test_now);
     defer mac.deinit(std.testing.allocator);
     found = names(mac, &buf);
     try std.testing.expectEqual(@as(usize, 1), found.len);
@@ -387,4 +464,42 @@ test "names compare by letters and digits only" {
     try std.testing.expect(isShared("Microsoft Edge"));
     try std.testing.expect(isShared("Common Files"));
     try std.testing.expect(!isShared("Adobe"));
+}
+
+test "Store apps, recently changed folders and updater caches aren't leftovers" {
+    var t = TestTree.init();
+    defer t.deinit();
+    const root = try t.arena.allocator().create(Node);
+    root.* = .{ .name = "C:\\", .is_dir = true };
+    try t.file(root, "Users\\me\\AppData\\Roaming\\Claude", 50 * mb, 100);
+    try t.file(root, "Users\\me\\AppData\\Local\\Busy", 40 * mb, test_now - 3600);
+    try t.file(root, "Users\\me\\AppData\\Local\\lm-studio-updater", 30 * mb, 100);
+    try t.file(root, "Users\\me\\AppData\\Roaming\\com.adobe.dunamis", 20 * mb, 100);
+    try t.file(root, "Users\\me\\AppData\\Local\\ms-playwright", 20 * mb, 100);
+    try t.file(root, "Users\\me\\AppData\\Local\\old-tool-updater", 10 * mb, 100);
+    try t.file(root, "Program Files\\WSL", 10 * mb, 100);
+
+    var list = apps.List.init(std.testing.allocator);
+    defer list.deinit();
+    try list.add(.{ .name = "LM Studio", .publisher = "Element Labs" });
+    try list.add(.{ .name = "Adobe Creative Cloud", .publisher = "Adobe Inc." });
+    try list.addPackage("Claude_1.0.0.0_x64__pzs8sxrjxfjjc");
+    try list.addPackage("Microsoft.WindowsCalculator_11.0.0.0_x64__8wekyb3d8bbwe");
+    list.measure(root);
+
+    var result = try find(std.testing.allocator, root, list.items.items, list.packages.items, .windows, test_now);
+    defer result.deinit(std.testing.allocator);
+    var buf: [8][]const u8 = undefined;
+    const found = names(result, &buf);
+    try std.testing.expectEqual(@as(usize, 1), found.len);
+    try std.testing.expectEqualStrings("old-tool-updater", found[0]);
+    try std.testing.expectEqual(@as(usize, 1), result.recent);
+}
+
+test "a short name must equal a package's part, not just be in it" {
+    const packages = [_][]const u8{"Microsoft.BingWeather"};
+    try std.testing.expect(!nameMatches("ing", &.{}, &packages));
+    try std.testing.expect(nameMatches("weather", &.{}, &packages));
+    const exact = [_][]const u8{"Vendor.Go"};
+    try std.testing.expect(nameMatches("go", &.{}, &exact));
 }
