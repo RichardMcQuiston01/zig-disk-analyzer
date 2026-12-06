@@ -2,7 +2,7 @@
 
 [Back to README](./README.md)
 
-| [Two Views](#two-views) | [Live Scanning](#live-scanning) | [Moving Around](#moving-around) | [Right-Click Menu](#right-click-menu) | [Deleting Items](#deleting-items) | [Cleanup Suggestions](#cleanup-suggestions) | [Installed Apps](#installed-apps) | [Exporting for an AI Assistant](#exporting-for-an-ai-assistant) | [How Sizes Are Counted](#how-sizes-are-counted) | [Drives](#drives) |
+| [Two Views](#two-views) | [Live Scanning](#live-scanning) | [Moving Around](#moving-around) | [Right-Click Menu](#right-click-menu) | [Deleting Items](#deleting-items) | [Cleanup Suggestions](#cleanup-suggestions) | [Installed Apps](#installed-apps) | [Largest Files](#largest-files) | [Exporting for an AI Assistant](#exporting-for-an-ai-assistant) | [How Sizes Are Counted](#how-sizes-are-counted) | [Drives](#drives) |
 
 ## Two Views
 
@@ -180,6 +180,20 @@ Every row is marked **Review first**: this is a guess from the names, and portab
 
 The scan must include these folders, so scan the whole drive (for example `C:\`), not one folder.
 If the installed apps can't be read, nothing is listed, since nothing can be told apart.
+
+[Back to Top](#features)
+
+## Largest Files
+
+Click **Files** in the top bar after a scan finishes to see the 500 largest files in the whole scan, largest first, however deep they are.
+
+The buttons along the top show only one kind of file: **Video**, **Images**, **Audio**, **Documents**, **Archives**, **Disk images**, **Programs**, **Code** or **Other**. The kind comes from the file's extension, the same as **Color tiles by > File type**. The line under them gives how many files of that kind there are and their total size.
+
+Each row shows the file's name, its folder, when it last changed, its size and its kind. The bar under each row shows its size next to the largest file in the list.
+
+- **Show** closes the list and opens the file's folder in the main view.
+- **Show in Folder** opens its folder in File Explorer with the file selected.
+- **Delete** moves it to the Recycle Bin (or Trash), after the usual confirmation.
 
 [Back to Top](#features)
 

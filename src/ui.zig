@@ -29,6 +29,7 @@ const icons = @import("icons.zig");
 const advice = @import("advice.zig");
 const apps = @import("apps.zig");
 const leftovers = @import("leftovers.zig");
+const largest_mod = @import("largest.zig");
 const palette_mod = @import("palette.zig");
 const calendar = @import("calendar.zig");
 
@@ -388,7 +389,7 @@ const weekday_names = [_][:0]const u8{ "Sunday", "Monday", "Tuesday", "Wednesday
 const nth_names = [_][:0]const u8{ "1st", "2nd", "3rd", "4th", "5th" };
 
 /// Which (if any) layer is on top of the main screen and owns input.
-const Overlay = enum { none, menu, confirm, deleting, palettes, settings, analysis, apps };
+const Overlay = enum { none, menu, confirm, deleting, palettes, settings, analysis, apps, files };
 
 /// The right-click menu: what was clicked and where to draw the menu.
 const MenuState = struct {
@@ -528,6 +529,8 @@ pub const App = struct {
     analysis: ?AnalysisState = null,
     /// Installed apps, while their dialog is open.
     installed: ?AppsState = null,
+    /// The largest files, while their dialog is open.
+    largest_files: ?FilesState = null,
     confirm: ?ConfirmState = null,
     delete_job: ?*DeleteJob = null,
     notice: ?Notice = null,
@@ -612,6 +615,7 @@ pub const App = struct {
         self.closeConfirm();
         self.closeAnalysis();
         self.closeApps();
+        self.closeFiles();
         if (self.scan) |active| active.deinit();
         self.typo.deinit();
         self.nav.deinit(self.gpa);
@@ -918,6 +922,7 @@ pub const App = struct {
             .settings => self.drawSettings(),
             .analysis => self.drawAnalysis(),
             .apps => self.drawApps(),
+            .files => self.drawFiles(),
         }
         input_enabled = true;
 
@@ -987,6 +992,7 @@ pub const App = struct {
         if (self.settings_open) return .settings;
         if (self.analysis != null) return .analysis;
         if (self.installed != null) return .apps;
+        if (self.largest_files != null) return .files;
         if (self.menu != null) return .menu;
         return .none;
     }
@@ -1183,6 +1189,7 @@ pub const App = struct {
         const refresh = self.toolButton(&x, btn_y, .refresh, "Rescan Folder", "Rescan Folder (F5)") or (input_enabled and rl.keyPressed(rl.key_f5));
         const analyze_clicked = self.toolButton(&x, btn_y, .analyze, "Analyze", "Analyze Drive");
         const apps_clicked = self.toolButton(&x, btn_y, .apps, "Apps", "Installed Apps");
+        const files_clicked = self.toolButton(&x, btn_y, .files, "Files", "Largest Files");
         const export_clicked = self.toolButton(&x, btn_y, .export_file, "Export", "Export Folder");
         const up = self.toolButton(&x, btn_y, .up, "Up", "Go Up");
         const open_settings = self.toolButton(&x, btn_y, .settings, "Settings", "Settings");
@@ -1205,6 +1212,8 @@ pub const App = struct {
             self.openAnalysis();
         } else if (apps_clicked) {
             self.openApps();
+        } else if (files_clicked) {
+            self.openFiles();
         } else if (export_clicked) {
             self.exportFolder();
         } else if (up) {
@@ -2578,6 +2587,217 @@ pub const App = struct {
         } else printZ(&buf2, "Last changed: unknown", .{});
         self.drawRowText(row, right, line1, line2, theme.text_dim, format.bytesZ(&size_buf, item.node.size), theme.accent, "Review first", theme.warning_text);
         return result;
+    }
+
+    // --- largest files ---------------------------------------------------------
+
+    const FilesState = struct {
+        report: largest_mod.Report,
+        /// Null for every kind of file.
+        filter: ?file_types.Kind = null,
+        scroll: f32 = 0,
+    };
+
+    /// "All", then each kind's name, for the filter chips.
+    const kind_filter_labels = blk: {
+        var labels: [file_types.kind_count + 1][:0]const u8 = undefined;
+        labels[0] = "All";
+        for (std.enums.values(file_types.Kind), 1..) |kind, i| labels[i] = std.fmt.comptimePrint("{s}", .{kind.label()});
+        break :blk labels;
+    };
+
+    fn openFiles(self: *App) void {
+        const active = self.scan orelse return;
+        if (active.isScanning()) {
+            self.notify(.info, "A scan is still running", .{}, "List the largest files once it finishes.", .{});
+            return;
+        }
+        if (self.nav.items.len == 0) return;
+        const report = largest_mod.find(self.gpa, self.nav.items[0]) catch {
+            self.notify(.failure, "Couldn't list the largest files", .{}, "Out of memory.", .{});
+            return;
+        };
+        self.largest_files = .{ .report = report };
+    }
+
+    fn closeFiles(self: *App) void {
+        if (self.largest_files) |*state| state.report.deinit(self.gpa);
+        self.largest_files = null;
+    }
+
+    fn drawFiles(self: *App) void {
+        const state = &(self.largest_files orelse return);
+        const sw: f32 = @floatFromInt(rl.screenWidth());
+        const sh: f32 = @floatFromInt(rl.screenHeight());
+        rl.drawRectangle(0, 0, @intFromFloat(sw), @intFromFloat(sh), theme.overlay);
+
+        const pad = self.s(20);
+        const panel_w = @min(sw - self.s(40), self.s(820));
+        const panel_h = @min(sh - self.s(40), self.s(860));
+        const panel = rl.Rectangle{
+            .x = @round((sw - panel_w) / 2),
+            .y = @round((sh - panel_h) / 2),
+            .width = panel_w,
+            .height = panel_h,
+        };
+        rl.drawRectangleRounded(panel, 0.02, 8, theme.panel);
+        rl.drawRectangleLines(panel, 1, theme.border);
+
+        const x = panel.x + pad;
+        const content_w = panel.width - pad * 2;
+        var y = panel.y + pad;
+        var buf: [512]u8 = undefined;
+        var fit_buf: [512]u8 = undefined;
+        const btn_h = self.typo.pxF(text_body) + self.s(16);
+
+        self.typo.draw("Largest Files", x, y, text_heading, theme.text);
+        y += self.typo.pxF(text_heading) + self.s(10);
+
+        // Which kind of file to list.
+        const selected: usize = if (state.filter) |k| @as(usize, @intFromEnum(k)) + 1 else 0;
+        const chips = self.drawChips(x, y, content_w, &kind_filter_labels, selected);
+        if (chips.picked) |index| {
+            state.filter = if (index == 0) null else @enumFromInt(index - 1);
+            state.scroll = 0;
+        }
+        y += chips.height + self.s(10);
+
+        const top = state.report.get(state.filter);
+        const items = top.items.items;
+        var total_buf: [32]u8 = undefined;
+        const total = format.bytesZ(&total_buf, top.bytes);
+        const what: []const u8 = if (state.filter) |k| k.label() else "All";
+        const summary = if (top.count == 0)
+            printZ(&buf, "No files of this kind in {s}.", .{self.nav.items[0].name})
+        else if (top.count > items.len)
+            printZ(&buf, "{s}: {d} files, {s} in all. The largest {d} are listed.", .{ what, top.count, total, items.len })
+        else
+            printZ(&buf, "{s}: {d} files, {s} in all.", .{ what, top.count, total });
+        self.typo.draw(self.typo.fit(&fit_buf, summary, content_w, text_status), x, y, text_status, theme.text_dim);
+        y += self.typo.pxF(text_status) + self.s(14);
+
+        // Footer first, so the list knows how much room it has.
+        const footer_y = panel.y + panel.height - pad - btn_h;
+        const list = rl.Rectangle{ .x = panel.x + 1, .y = y, .width = panel.width - 2, .height = footer_y - self.s(12) - y };
+        rl.drawLine(.{ .x = panel.x + 1, .y = list.y }, .{ .x = panel.x + panel.width - 1, .y = list.y }, 1, theme.border);
+        rl.drawLine(.{ .x = panel.x + 1, .y = list.y + list.height }, .{ .x = panel.x + panel.width - 1, .y = list.y + list.height }, 1, theme.border);
+
+        var right = panel.x + panel.width - pad;
+        const close = self.toolButton(&right, footer_y, .close, "Close", "Close");
+        self.typo.drawCentered(
+            self.typo.fit(&fit_buf, "The kind of a file comes from its extension.", right - x - self.s(10), text_small),
+            x,
+            footer_y,
+            btn_h,
+            text_small,
+            theme.text_dim,
+        );
+
+        // Scrollable rows.
+        const row_h = self.s(12) * 2 + @max(btn_h, self.typo.pxF(text_body) + self.s(4) + self.typo.pxF(text_small));
+        const max_scroll = @max(0, @as(f32, @floatFromInt(items.len)) * row_h - list.height);
+        if (hovering(list)) state.scroll -= wheel() * self.s(60);
+        state.scroll = std.math.clamp(state.scroll, 0, max_scroll);
+
+        const biggest: f32 = if (items.len == 0) 1 else @floatFromInt(@max(1, items[0].size));
+        const saved_input = input_enabled;
+        input_enabled = saved_input and rl.pointInRect(rl.mousePosition(), list);
+        rl.beginScissor(@intFromFloat(list.x), @intFromFloat(list.y + 1), @intFromFloat(list.width), @intFromFloat(@max(0, list.height - 1)));
+        var action: ?struct { kind: RowAction, node: *Node } = null;
+        var i: usize = @intFromFloat(@floor(state.scroll / row_h));
+        while (i < items.len) : (i += 1) {
+            const ry = list.y + @as(f32, @floatFromInt(i)) * row_h - state.scroll;
+            if (ry > list.y + list.height) break;
+            const row = rl.Rectangle{ .x = x, .y = ry, .width = content_w, .height = row_h };
+            if (self.drawFileRow(items[i], biggest, row)) |kind| action = .{ .kind = kind, .node = items[i] };
+            if (i + 1 < items.len) rl.drawLine(.{ .x = x, .y = ry + row_h }, .{ .x = x + content_w, .y = ry + row_h }, 1, theme.border);
+        }
+        rl.endScissor();
+        input_enabled = saved_input;
+
+        if (action) |a| {
+            switch (a.kind) {
+                .show => {
+                    self.showNode(a.node);
+                    self.closeFiles();
+                },
+                .open => self.runOpen(.{ .node = a.node, .size = a.node.size }),
+                // The list holds files from the scan, which a delete
+                // changes, so close it first.
+                .delete => {
+                    self.closeFiles();
+                    self.askDelete(.{ .node = a.node, .size = a.node.size });
+                },
+            }
+            return;
+        }
+
+        const escape = input_enabled and rl.keyPressed(rl.key_escape);
+        const clicked_outside = clicked() and !rl.pointInRect(rl.mousePosition(), panel);
+        if (close or escape or clicked_outside) self.closeFiles();
+    }
+
+    /// One file: its name, folder and date, size and kind, and buttons.
+    fn drawFileRow(self: *App, node: *Node, biggest: f32, row: rl.Rectangle) ?RowAction {
+        self.drawSizeBar(row, node.size, biggest);
+
+        const btn_h = self.typo.pxF(text_body) + self.s(16);
+        var right = row.x + row.width;
+        const btn_y = @round(row.y + (row.height - btn_h) / 2);
+        var result: ?RowAction = null;
+        if (self.toolButton(&right, btn_y, .trash, "Delete", "Move to " ++ shell.bin_name)) result = .delete;
+        if (self.toolButton(&right, btn_y, .open_folder, "Show in Folder", "Show in Folder")) result = .open;
+        if (self.toolButton(&right, btn_y, .show, "Show", "Show in DiskMosaic")) result = .show;
+
+        var name_buf: [512]u8 = undefined;
+        var detail_buf: [512]u8 = undefined;
+        var date_buf: [64]u8 = undefined;
+        var size_buf: [32]u8 = undefined;
+        const folder = if (node.parent) |p| scanner.buildPathAlloc(self.gpa, p) catch null else null;
+        defer if (folder) |f| self.gpa.free(f);
+        const name = printZ(&name_buf, "{s}", .{node.name});
+        // Shorten the folder, not the date, when the line is too long.
+        var date_line_buf: [96]u8 = undefined;
+        const date_line: [:0]const u8 = if (node.modified > 0) blk: {
+            const now = Io.Timestamp.now(self.io, .real).toSeconds();
+            break :blk printZ(&date_line_buf, "  ·  Changed {s}", .{history_mod.describe(&date_buf, node.modified, now, self.utc_offset)});
+        } else "";
+        var folder_buf: [512]u8 = undefined;
+        var folder_fit_buf: [512]u8 = undefined;
+        const text_w = right - self.s(4) - self.s(110) - self.s(12) - row.x;
+        const folder_room = text_w - self.typo.measure(date_line, text_small);
+        const folder_text = self.typo.fit(&folder_fit_buf, printZ(&folder_buf, "{s}", .{folder orelse ""}), folder_room, text_small);
+        const detail = printZ(&detail_buf, "{s}{s}", .{ folder_text, date_line });
+        const kind = kind_filter_labels[@as(usize, @intFromEnum(file_types.kindOf(node.name))) + 1];
+        self.drawRowText(row, right, name, detail, theme.text_dim, format.bytesZ(&size_buf, node.size), theme.accent, kind, theme.text_dim);
+        return result;
+    }
+
+    /// Buttons sized to their labels, wrapping onto more lines as needed.
+    /// Returns the clicked one and the height used.
+    fn drawChips(self: *App, x: f32, y: f32, w: f32, labels: []const [:0]const u8, selected: usize) struct { picked: ?usize, height: f32 } {
+        const h = self.typo.pxF(text_small) + self.s(12);
+        const gap = self.s(6);
+        const chip_pad = self.s(10);
+        var cx = x;
+        var cy = y;
+        var picked: ?usize = null;
+        for (labels, 0..) |label, i| {
+            const cw = self.typo.measure(label, text_small) + chip_pad * 2;
+            if (cx > x and cx + cw > x + w) {
+                cx = x;
+                cy += h + gap;
+            }
+            const r = rl.Rectangle{ .x = cx, .y = cy, .width = cw, .height = h };
+            const is_selected = i == selected;
+            const hovered = hovering(r);
+            rl.drawRectangleRounded(r, 0.25, 6, if (is_selected) theme.accent else if (hovered) theme.panel_alt else theme.bar);
+            if (!is_selected) rl.drawRectangleLines(r, 1, if (hovered) theme.accent else theme.border);
+            self.typo.drawCentered(label, cx + chip_pad, cy, h, text_small, if (is_selected) theme.on_accent else theme.text);
+            if (hovered and clicked() and !is_selected) picked = i;
+            cx += cw + gap;
+        }
+        return .{ .picked = picked, .height = cy + h - y };
     }
 
     /// Start a Windows cleanup tool for a suggestion.
