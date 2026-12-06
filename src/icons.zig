@@ -33,6 +33,7 @@ pub const Icon = enum {
     circles,
     spheres,
     apps,
+    files,
 
     pub fn shapes(self: Icon) []const Shape {
         return switch (self) {
@@ -60,6 +61,7 @@ pub const Icon = enum {
             .squares => &squares_shapes,
             .circles => &circles_shapes,
             .apps => &apps_shapes,
+            .files => &files_shapes,
             .spheres => &spheres_shapes,
         };
     }
@@ -160,6 +162,20 @@ const export_shapes = [_]Shape{
     line(0.88, 0.88, 0.88, 0.62),
     line(0.5, 0.08, 0.5, 0.64),
     head(0.5, 0.66, 90, 0.28),
+};
+
+// A page with a folded corner and lines of text: files.
+const files_shapes = [_]Shape{
+    line(0.18, 0.06, 0.60, 0.06),
+    line(0.60, 0.06, 0.82, 0.28),
+    line(0.82, 0.28, 0.82, 0.94),
+    line(0.82, 0.94, 0.18, 0.94),
+    line(0.18, 0.94, 0.18, 0.06),
+    line(0.60, 0.06, 0.60, 0.28),
+    line(0.60, 0.28, 0.82, 0.28),
+    line(0.32, 0.50, 0.68, 0.50),
+    line(0.32, 0.66, 0.68, 0.66),
+    line(0.32, 0.82, 0.56, 0.82),
 };
 
 // Four tiles in a grid: installed apps.

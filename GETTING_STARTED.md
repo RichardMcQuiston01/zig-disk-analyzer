@@ -133,6 +133,7 @@ The buttons along the top show icons. Rest the mouse on one to see its name.
 | Show names on the buttons | Click **Settings**, then pick **Text Only** or **Both** under **Button type** |
 | See what is safe to clean up | Click **Analyze** |
 | See which apps take the most space | Click **Apps** |
+| Find the largest files on the drive | Click **Files** |
 | Find folders left by uninstalled apps | Click **Apps**, then **Leftovers** |
 | Get advice from an AI assistant | Open the folder, click **Export**, and give the file to the assistant |
 | Scan only the open folder again | Click **Rescan Folder**, or press F5 |
