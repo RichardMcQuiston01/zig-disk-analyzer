@@ -123,22 +123,22 @@ The buttons along the top show icons. Rest the mouse on one to see its name.
 | Go back up | Click **Up**, or click a folder name in the path at the top |
 | Scroll the list | Use the mouse wheel over the list |
 | Open, show, copy the path of, or delete an item | Right-click its row or tile |
-| Switch to light colors | Click **Settings**, then pick **Light** or **System** under **Theme** |
-| Change the treemap colors | Click **Settings**, then pick a palette under **Tile colors** |
-| Draw circles instead of squares | Click **Settings**, then pick **Circles** or **Spheres** under **Visualization** |
-| Make your own palette | Click **Settings**, then **Edit palettes...** |
+| Switch to light colors | Pick **Edit > Settings...**, then **Light** or **System** on the **Theme** tab |
+| Change the treemap colors | Pick **Edit > Settings...**, then a palette under **Tile colors** on the **Theme** tab |
+| Draw circles instead of squares | Pick **Edit > Settings...**, then **Circles** or **Spheres** on the **Visualization** tab |
+| Make your own palette | Pick **Edit > Settings...**, then **Edit palettes...** on the **Theme** tab |
 | Share a palette | In the palette editor, click **Export...**; to bring one in, click **Import...** or drag the `.json` file onto the window |
-| Change the font or text size | Click **Settings** |
-| Hide small files | Click **Settings**, then pick a size under **Hide files smaller than** |
-| Show names on the buttons | Click **Settings**, then pick **Text Only** or **Both** under **Button type** |
+| Change the font or text size | Pick **Edit > Settings...** |
+| Hide small files | Pick **Edit > Settings...**, then a size under **Hide files smaller than** |
+| Show names on the buttons | Pick **Edit > Settings...**, then **Text Only** or **Both** under **Button type** |
 | See what is safe to clean up | Click **Analyze** |
-| See which apps take the most space | Click **Apps** |
-| Find the largest files on the drive | Click **Files** |
-| Find photos, videos and other files saved twice | Click **Duplicates** |
+| See which apps take the most space | Pick **Tools > Installed Apps**, or click it under **Tools** on the drive list |
+| Find the largest files on the drive | Pick **Tools > Largest Files** after a scan |
+| Find photos, videos and other files saved twice | Pick **Tools > Duplicate Finder**, or click it under **Tools** on the drive list |
 | Move an app or game to another drive | Right-click its folder, then **Move to Another Drive...** (Windows) |
-| Move a folder back from another drive | Click **Apps**, then **Moved**, then **Move Back** (Windows) |
-| Find folders left by uninstalled apps | Click **Apps**, then **Leftovers** |
-| Get advice from an AI assistant | Open the folder, click **Export**, and give the file to the assistant |
+| Move a folder back from another drive | Pick **Tools > Installed Apps**, then **Moved**, then **Move Back** (Windows) |
+| Find folders left by uninstalled apps | Scan a drive, pick **Tools > Installed Apps**, then **Leftovers** |
+| Get advice from an AI assistant | Open the folder, pick **File > Export Folder...**, and give the file to the assistant |
 | Scan only the open folder again | Click **Rescan Folder**, or press F5 |
 | Scan the whole drive again | Click **Rescan Drive** |
 | Pick another drive | Click **Change Drive** |
@@ -160,8 +160,8 @@ The buttons along the top show icons. Rest the mouse on one to see its name.
 
 **Make the text bigger**
 
-1. Click **Settings**.
-2. Under **Text size**, click **Larger**. The app saves your choice for next time.
+1. Pick **Edit > Settings...**.
+2. On the **General** tab, under **Text size**, click **Larger**. The app saves your choice for next time.
 
 [Back to Top](#getting-started)
 

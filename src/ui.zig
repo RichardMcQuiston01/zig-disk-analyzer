@@ -31,6 +31,7 @@ const apps = @import("apps.zig");
 const leftovers = @import("leftovers.zig");
 const largest_mod = @import("largest.zig");
 const duplicates = @import("duplicates.zig");
+const build_options = @import("build_options");
 const relocate = @import("relocate.zig");
 const palette_mod = @import("palette.zig");
 const calendar = @import("calendar.zig");
@@ -391,7 +392,18 @@ const weekday_names = [_][:0]const u8{ "Sunday", "Monday", "Tuesday", "Wednesday
 const nth_names = [_][:0]const u8{ "1st", "2nd", "3rd", "4th", "5th" };
 
 /// Which (if any) layer is on top of the main screen and owns input.
-const Overlay = enum { none, menu, confirm, deleting, palettes, settings, analysis, apps, files, dupes, move, move_back, moving };
+const Overlay = enum { none, menu, bar_menu, about, confirm, deleting, palettes, settings, analysis, apps, files, dupes, move, move_back, moving };
+
+/// The menus along the top of the window.
+const BarMenu = enum { file, edit, tools, help };
+const bar_menu_titles = [_][:0]const u8{ "File", "Edit", "Tools", "Help" };
+
+/// What a menu bar item does.
+const BarAction = enum { export_folder, quit, settings, apps, files, dupes, about };
+
+/// The tabs of the Settings dialog.
+const SettingsTab = enum { general, visualization, theme };
+const settings_tab_labels = [_][:0]const u8{ "General", "Visualization", "Theme" };
 
 /// The right-click menu: what was clicked and where to draw the menu.
 const MenuState = struct {
@@ -483,6 +495,12 @@ pub const App = struct {
     title_bar_theme: ?*const Theme = null,
     typo: Typography,
     settings_open: bool = false,
+    settings_tab: SettingsTab = .general,
+    /// The menu bar menu that is open, if any.
+    bar_menu: ?BarMenu = null,
+    about_open: bool = false,
+    /// Set by File > Quit; the main loop ends after this frame.
+    quit: bool = false,
     /// Every tile palette: built-ins (with any changes) and ones made in the
     /// editor. Saved in `palettes.json`.
     palettes: palette_mod.Library = palette_mod.Library.init(),
@@ -924,6 +942,7 @@ pub const App = struct {
             .picker => self.drawPicker(),
             .browsing => self.drawBrowser(),
         }
+        self.drawMenuBar();
 
         self.drawFooter();
 
@@ -934,6 +953,8 @@ pub const App = struct {
         switch (top_now) {
             .none => {},
             .menu => self.drawMenu(),
+            .bar_menu => self.drawBarMenu(),
+            .about => self.drawAbout(),
             .confirm => self.drawConfirm(),
             .deleting => self.drawDeleting(),
             .palettes => self.drawPaletteEditor(),
@@ -1019,6 +1040,8 @@ pub const App = struct {
         if (self.installed != null) return .apps;
         if (self.largest_files != null) return .files;
         if (self.dupes != null) return .dupes;
+        if (self.about_open) return .about;
+        if (self.bar_menu != null) return .bar_menu;
         if (self.menu != null) return .menu;
         return .none;
     }
@@ -1094,23 +1117,27 @@ pub const App = struct {
     fn drawPicker(self: *App) void {
         const sw: f32 = @floatFromInt(rl.screenWidth());
         const margin = self.s(30);
+        const top = self.menuBarHeight();
 
-        self.typo.draw("DiskMosaic", margin, self.s(36), text_title, theme.text);
-        self.typo.draw("Choose a drive or volume to scan", margin, self.s(36) + self.typo.pxF(text_title) + self.s(10), text_subtitle, theme.text_dim);
+        self.typo.draw("DiskMosaic", margin, top + self.s(28), text_title, theme.text);
+        self.typo.draw("Choose a drive or volume to scan", margin, top + self.s(28) + self.typo.pxF(text_title) + self.s(10), text_subtitle, theme.text_dim);
 
-        var right = sw - margin;
-        if (self.toolButton(&right, self.s(36), .settings, "Settings", "Settings")) self.settings_open = true;
-        if (self.toolButton(&right, self.s(36), .duplicates, "Duplicates", "Duplicate Files")) self.openDupes();
+        // The Tools section under the drives, which work without a scan.
+        const gap = self.s(16);
+        const tool_w = self.s(260);
+        const tool_h = self.s(64);
+        const tool_cols: usize = @max(1, @as(usize, @intFromFloat((sw - margin * 2 + gap) / (tool_w + gap))));
+        const tool_rows: f32 = @floatFromInt((tools_on_picker + tool_cols - 1) / tool_cols);
+        const tools_h = self.s(28) + self.typo.pxF(text_subtitle) + self.s(12) + tool_rows * (tool_h + gap);
 
         // Cards grow when there are only a few drives and shrink when there
         // are many, so they use the window instead of sitting in a corner.
         const sh: f32 = @floatFromInt(rl.screenHeight());
-        const gap = self.s(16);
-        const start_y = self.s(150);
+        const start_y = top + self.s(142);
         const grid = layout.cardGrid(
             self.roots.len,
             sw - margin * 2,
-            sh - start_y - margin - self.footerHeight(),
+            @max(self.s(64), sh - start_y - margin - self.footerHeight() - tools_h),
             self.s(260),
             self.s(64),
             gap,
@@ -1131,6 +1158,245 @@ pub const App = struct {
         if (self.roots.len == 0) {
             self.typo.draw("No drives found.", margin, start_y, text_heading, theme.text_dim);
         }
+
+        const drive_rows: f32 = @floatFromInt(@max(1, (self.roots.len + cols - 1) / cols));
+        var ty = start_y + drive_rows * (btn_h + gap) + self.s(28) - gap;
+        self.typo.draw("Tools", margin, ty, text_subtitle, theme.text_dim);
+        ty += self.typo.pxF(text_subtitle) + self.s(12);
+        const scanned = self.hasFinishedScan();
+        const tools = [tools_on_picker]struct { icon: Icon, title: []const u8, detail: []const u8, enabled: bool, action: BarAction }{
+            .{ .icon = .apps, .title = "Installed Apps", .detail = "Which apps take the most space", .enabled = true, .action = .apps },
+            .{ .icon = .files, .title = "Largest Files", .detail = if (scanned) "The biggest files in the last scan" else "Scan a drive first", .enabled = scanned, .action = .files },
+            .{ .icon = .duplicates, .title = "Duplicate Finder", .detail = "Photos, videos and files saved twice", .enabled = true, .action = .dupes },
+        };
+        for (tools, 0..) |tool, i| {
+            const r = rl.Rectangle{
+                .x = margin + @as(f32, @floatFromInt(i % tool_cols)) * (tool_w + gap),
+                .y = ty + @as(f32, @floatFromInt(i / tool_cols)) * (tool_h + gap),
+                .width = tool_w,
+                .height = tool_h,
+            };
+            if (self.drawToolCard(r, tool.icon, tool.title, tool.detail, tool.enabled)) self.runBarAction(tool.action);
+        }
+    }
+
+    const tools_on_picker = 3;
+
+    /// A card on the drive list that opens a tool. Returns true when clicked.
+    fn drawToolCard(self: *App, r: rl.Rectangle, icon: Icon, title: []const u8, detail: []const u8, enabled: bool) bool {
+        const hovered = enabled and hovering(r);
+        rl.drawRectangleRounded(r, 0.18, 8, if (hovered) theme.panel_alt else theme.panel);
+        rl.drawRectangleLines(r, if (hovered) 2 else 1, if (hovered) theme.accent else theme.border);
+        const pad_x = self.s(16);
+        const icon_size = @round(self.s(26));
+        const dim = rl.fade(theme.text_dim, 0.7);
+        self.drawIcon(icon, r.x + pad_x, @round(r.y + (r.height - icon_size) / 2), icon_size, if (!enabled) dim else if (hovered) theme.accent else theme.text);
+        const text_x = r.x + pad_x * 2 + icon_size;
+        const text_w = r.x + r.width - pad_x - text_x;
+        const block_h = self.typo.pxF(text_body) + self.s(4) + self.typo.pxF(text_small);
+        const ty = @round(r.y + (r.height - block_h) / 2);
+        var buf: [128]u8 = undefined;
+        self.typo.draw(self.typo.fit(&buf, title, text_w, text_body), text_x, ty, text_body, if (enabled) theme.text else dim);
+        self.typo.draw(self.typo.fit(&buf, detail, text_w, text_small), text_x, ty + self.typo.pxF(text_body) + self.s(4), text_small, theme.text_dim);
+        return hovered and clicked();
+    }
+
+    /// True when a scan has finished and its tree is loaded.
+    fn hasFinishedScan(self: *const App) bool {
+        const active = self.scan orelse return false;
+        return !active.isScanning() and self.nav.items.len > 0;
+    }
+
+    // --- menu bar ------------------------------------------------------------
+
+    fn menuBarHeight(self: *const App) f32 {
+        return @round(self.typo.pxF(text_body) + self.s(12));
+    }
+
+    fn barTitleRect(self: *App, index: usize) rl.Rectangle {
+        const h = self.menuBarHeight();
+        var x = self.s(6);
+        for (bar_menu_titles[0..index]) |title| x += self.typo.measure(title, text_body) + self.s(20);
+        return .{ .x = x, .y = 0, .width = self.typo.measure(bar_menu_titles[index], text_body) + self.s(20), .height = h };
+    }
+
+    /// The bar and its titles. A click on a title opens its menu.
+    fn drawMenuBar(self: *App) void {
+        const sw: f32 = @floatFromInt(rl.screenWidth());
+        const h = self.menuBarHeight();
+        rl.drawRectangle(0, 0, @intFromFloat(sw), @intFromFloat(h), theme.panel);
+        rl.drawLine(.{ .x = 0, .y = h }, .{ .x = sw, .y = h }, 1, theme.border);
+        for (bar_menu_titles, 0..) |title, i| {
+            const r = self.barTitleRect(i);
+            const hovered = hovering(r);
+            if (hovered) rl.drawRectangleRec(r, theme.panel_alt);
+            self.typo.drawCentered(title, r.x + self.s(10), r.y, r.height, text_body, theme.text);
+            if (hovered and clicked()) self.bar_menu = @enumFromInt(i);
+        }
+    }
+
+    const BarItem = struct {
+        label: [:0]const u8,
+        action: BarAction,
+        enabled: bool = true,
+        /// Shown on the right, e.g. why the item is off.
+        hint: [:0]const u8 = "",
+        separator_before: bool = false,
+    };
+
+    fn barItems(self: *const App, menu: BarMenu, buf: *[4]BarItem) []const BarItem {
+        const scanned = self.hasFinishedScan();
+        const items: []const BarItem = switch (menu) {
+            .file => &.{
+                .{ .label = "Export Folder...", .action = .export_folder, .enabled = self.mode == .browsing and scanned, .hint = if (self.mode == .browsing and scanned) "" else "Open a folder first" },
+                .{ .label = "Quit", .action = .quit, .separator_before = true },
+            },
+            .edit => &.{
+                .{ .label = "Settings...", .action = .settings },
+            },
+            .tools => &.{
+                .{ .label = "Installed Apps", .action = .apps },
+                .{ .label = "Largest Files", .action = .files, .enabled = scanned, .hint = if (scanned) "" else "Scan a drive first" },
+                .{ .label = "Duplicate Finder", .action = .dupes },
+            },
+            .help => &.{
+                .{ .label = "About DiskMosaic", .action = .about },
+            },
+        };
+        @memcpy(buf[0..items.len], items);
+        return buf[0..items.len];
+    }
+
+    /// The open menu's items, under its title. Moving to another title
+    /// opens that menu instead.
+    fn drawBarMenu(self: *App) void {
+        const menu = self.bar_menu orelse return;
+        const sw: f32 = @floatFromInt(rl.screenWidth());
+
+        // The titles again, so the open one shows and the others respond.
+        for (bar_menu_titles, 0..) |title, i| {
+            const r = self.barTitleRect(i);
+            const is_open = i == @intFromEnum(menu);
+            if (hovering(r) and !is_open) {
+                self.bar_menu = @enumFromInt(i);
+                return;
+            }
+            if (is_open) {
+                rl.drawRectangleRec(r, theme.accent);
+                self.typo.drawCentered(title, r.x + self.s(10), r.y, r.height, text_body, theme.on_accent);
+                if (hovering(r) and clicked()) {
+                    self.bar_menu = null;
+                    return;
+                }
+            }
+        }
+
+        var buf: [4]BarItem = undefined;
+        const items = self.barItems(menu, &buf);
+        const pad_x = self.s(14);
+        const item_h = self.typo.pxF(text_body) + self.s(12);
+        const sep_h = self.s(9);
+        var w = self.s(220);
+        for (items) |item| {
+            const hint_w = if (item.hint.len > 0) self.typo.measure(item.hint, text_small) + self.s(24) else 0;
+            w = @max(w, self.typo.measure(item.label, text_body) + hint_w + pad_x * 2);
+        }
+        var h = self.s(8);
+        for (items) |item| h += item_h + (if (item.separator_before) sep_h else 0);
+        const title_rect = self.barTitleRect(@intFromEnum(menu));
+        const x = @min(title_rect.x, @max(0, sw - w - 4));
+        const panel = rl.Rectangle{ .x = x, .y = title_rect.y + title_rect.height, .width = w, .height = h };
+        rl.drawRectangleRec(panel, theme.tooltip);
+        rl.drawRectangleLines(panel, 1, theme.border);
+
+        var chosen: ?BarAction = null;
+        var iy = panel.y + self.s(4);
+        for (items) |item| {
+            if (item.separator_before) {
+                const ly = iy + sep_h / 2;
+                rl.drawLine(.{ .x = x + self.s(8), .y = ly }, .{ .x = x + w - self.s(8), .y = ly }, 1, theme.border);
+                iy += sep_h;
+            }
+            const r = rl.Rectangle{ .x = x + self.s(4), .y = iy, .width = w - self.s(8), .height = item_h };
+            const hovered = item.enabled and hovering(r);
+            if (hovered) rl.drawRectangleRounded(r, 0.2, 4, theme.panel_alt);
+            self.typo.drawCentered(item.label, x + pad_x, iy, item_h, text_body, if (item.enabled) theme.text else rl.fade(theme.text_dim, 0.7));
+            if (item.hint.len > 0) {
+                const hint_x = x + w - pad_x - self.typo.measure(item.hint, text_small);
+                self.typo.drawCentered(item.hint, hint_x, iy, item_h, text_small, theme.text_dim);
+            }
+            if (hovered and clicked()) chosen = item.action;
+            iy += item_h;
+        }
+
+        if (chosen) |action| return self.runBarAction(action);
+        const bar = rl.Rectangle{ .x = 0, .y = 0, .width = sw, .height = self.menuBarHeight() };
+        const outside = clicked() and !rl.pointInRect(rl.mousePosition(), panel) and !rl.pointInRect(rl.mousePosition(), bar);
+        const escape = input_enabled and rl.keyPressed(rl.key_escape);
+        if (outside or escape) self.bar_menu = null;
+    }
+
+    fn runBarAction(self: *App, action: BarAction) void {
+        self.bar_menu = null;
+        switch (action) {
+            .export_folder => self.exportFolder(),
+            .quit => self.quit = true,
+            .settings => self.settings_open = true,
+            .apps => self.openApps(),
+            .files => self.openFiles(),
+            .dupes => self.openDupes(),
+            .about => self.about_open = true,
+        }
+    }
+
+    // --- about -----------------------------------------------------------------
+
+    fn drawAbout(self: *App) void {
+        const sw: f32 = @floatFromInt(rl.screenWidth());
+        const sh: f32 = @floatFromInt(rl.screenHeight());
+        rl.drawRectangle(0, 0, @intFromFloat(sw), @intFromFloat(sh), theme.overlay);
+
+        const pad = self.s(24);
+        const line_h = self.typo.pxF(text_body) + self.s(6);
+        const btn_h = self.typo.pxF(text_body) + self.s(16);
+        const panel_w = @min(sw - self.s(40), self.s(520));
+        const panel_h = pad * 2 + self.typo.pxF(text_title) + self.s(6) + self.typo.pxF(text_status) + self.s(18) + line_h * 2 + self.s(18) + btn_h;
+        const panel = rl.Rectangle{ .x = @round((sw - panel_w) / 2), .y = @round((sh - panel_h) / 2), .width = panel_w, .height = panel_h };
+        rl.drawRectangleRounded(panel, 0.04, 8, theme.panel);
+        rl.drawRectangleLines(panel, 1, theme.border);
+
+        const x = panel.x + pad;
+        const content_w = panel.width - pad * 2;
+        var y = panel.y + pad;
+        self.typo.draw("DiskMosaic", x, y, text_title, theme.text);
+        y += self.typo.pxF(text_title) + self.s(6);
+        var buf: [64]u8 = undefined;
+        self.typo.draw(printZ(&buf, "Version {s}", .{build_options.version}), x, y, text_status, theme.text_dim);
+        y += self.typo.pxF(text_status) + self.s(18);
+
+        var fit_buf: [128]u8 = undefined;
+        self.typo.drawCentered(self.typo.fit(&fit_buf, "See what fills your drives, and free up space.", content_w, text_body), x, y, line_h, text_body, theme.text);
+        y += line_h;
+
+        // Who made it, and a link to the source that opens in the browser.
+        const about_gap = self.typo.measure(" ", text_body);
+        const link_w = self.typo.measure(about_link_label, text_body);
+        const about = self.typo.fit(&fit_buf, about_text, content_w - about_gap - link_w, text_body);
+        self.typo.drawCentered(about, x, y, line_h, text_body, theme.text);
+        const link_x = x + self.typo.measure(about, text_body) + about_gap;
+        const link = rl.Rectangle{ .x = link_x - self.s(3), .y = y, .width = link_w + self.s(6), .height = line_h };
+        const link_hovered = hovering(link);
+        self.typo.drawCentered(about_link_label, link_x, y, line_h, text_body, if (link_hovered) theme.text else theme.accent);
+        // Always underlined, so it reads as a link inside a sentence.
+        const underline_y = @round(y + (line_h + self.typo.pxF(text_body)) / 2 + self.s(1));
+        rl.drawLine(.{ .x = link_x, .y = underline_y }, .{ .x = link_x + link_w, .y = underline_y }, 1, if (link_hovered) theme.text else theme.accent);
+        if (link_hovered and clicked()) self.openLink(repo_url);
+
+        var right = panel.x + panel.width - pad;
+        const close = self.toolButton(&right, panel.y + panel.height - pad - btn_h, .close, "Close", "Close");
+        const clicked_outside = clicked() and !rl.pointInRect(rl.mousePosition(), panel);
+        const escape = input_enabled and rl.keyPressed(rl.key_escape);
+        if (close or clicked_outside or escape) self.about_open = false;
     }
 
     /// `scale` is the card grid's size multiplier; text and padding follow it.
@@ -1186,7 +1452,7 @@ pub const App = struct {
 
         const sw: f32 = @floatFromInt(rl.screenWidth());
         const sh: f32 = @floatFromInt(rl.screenHeight());
-        const top_bar_h = self.s(base_top_bar_h);
+        const top_bar_h = self.menuBarHeight() + self.s(base_top_bar_h);
 
         self.drawTopBar(sw);
 
@@ -1203,26 +1469,23 @@ pub const App = struct {
     }
 
     fn drawTopBar(self: *App, sw: f32) void {
+        // Under the menu bar.
+        const top = self.menuBarHeight();
         const top_bar_h = self.s(base_top_bar_h);
-        rl.drawRectangle(0, 0, @intFromFloat(sw), @intFromFloat(top_bar_h), theme.panel);
-        rl.drawLine(.{ .x = 0, .y = top_bar_h }, .{ .x = sw, .y = top_bar_h }, 1, theme.border);
+        rl.drawRectangle(0, @intFromFloat(top), @intFromFloat(sw), @intFromFloat(top_bar_h), theme.panel);
+        rl.drawLine(.{ .x = 0, .y = top + top_bar_h }, .{ .x = sw, .y = top + top_bar_h }, 1, theme.border);
 
-        // Right-aligned action buttons, vertically centered in the bar.
+        // Right-aligned action buttons, vertically centered in the bar. The
+        // tools, Export and Settings are in the menu bar.
         const btn_h = self.typo.pxF(text_body) + self.s(16);
-        const btn_y = (top_bar_h - btn_h) / 2;
+        const btn_y = top + (top_bar_h - btn_h) / 2;
         var x = sw - self.s(base_pad);
         const change = self.toolButton(&x, btn_y, .drive, "Change Drive", "Change Drive");
         const rescan = self.toolButton(&x, btn_y, .rescan, "Rescan Drive", "Rescan Drive");
         const refresh = self.toolButton(&x, btn_y, .refresh, "Rescan Folder", "Rescan Folder (F5)") or (input_enabled and rl.keyPressed(rl.key_f5));
         const analyze_clicked = self.toolButton(&x, btn_y, .analyze, "Analyze", "Analyze Drive");
-        const apps_clicked = self.toolButton(&x, btn_y, .apps, "Apps", "Installed Apps");
-        const files_clicked = self.toolButton(&x, btn_y, .files, "Files", "Largest Files");
-        const dupes_clicked = self.toolButton(&x, btn_y, .duplicates, "Duplicates", "Duplicate Files");
-        const export_clicked = self.toolButton(&x, btn_y, .export_file, "Export", "Export Folder");
         const up = self.toolButton(&x, btn_y, .up, "Up", "Go Up");
-        const open_settings = self.toolButton(&x, btn_y, .settings, "Settings", "Settings");
 
-        if (open_settings) self.settings_open = true;
         if (change) {
             self.mode = .picker;
             return;
@@ -1238,19 +1501,11 @@ pub const App = struct {
             self.refreshFolder();
         } else if (analyze_clicked) {
             self.openAnalysis();
-        } else if (apps_clicked) {
-            self.openApps();
-        } else if (files_clicked) {
-            self.openFiles();
-        } else if (dupes_clicked) {
-            self.openDupes();
-        } else if (export_clicked) {
-            self.exportFolder();
         } else if (up) {
             self.navUp();
         }
 
-        self.drawBreadcrumb(self.s(base_pad), x - self.s(20));
+        self.drawBreadcrumb(self.s(base_pad), x - self.s(20), top);
     }
 
     /// A right-anchored button at height `y`, advancing `*right` leftward.
@@ -1371,10 +1626,10 @@ pub const App = struct {
         self.typo.drawCentered(tip.text, r.x + pad_x, r.y, r.height, text_status, theme.text);
     }
 
-    fn drawBreadcrumb(self: *App, left: f32, right_limit: f32) void {
+    fn drawBreadcrumb(self: *App, left: f32, right_limit: f32, top: f32) void {
         var x = left;
         const crumb_h = self.typo.pxF(text_body) + self.s(6);
-        const y = self.s(6);
+        const y = top + self.s(6);
         var buf: [256]u8 = undefined;
 
         for (self.nav.items, 0..) |node, i| {
@@ -2824,31 +3079,30 @@ pub const App = struct {
     };
 
     /// List the installed apps, largest first, measuring each from the scan.
+    /// Works without a scan too: sizes are then what installers report.
     fn openApps(self: *App) void {
-        const active = self.scan orelse return;
-        if (active.isScanning()) {
+        if (self.scan) |active| if (active.isScanning()) {
             self.notify(.info, "A scan is still running", .{}, "List the apps once it finishes.", .{});
             return;
-        }
-        if (self.nav.items.len == 0) return;
-        const root = self.nav.items[0];
+        };
+        const root: ?*Node = if (self.hasFinishedScan()) self.nav.items[0] else null;
         var list = apps.List.init(self.gpa);
         self.loadApps(&list, root) catch {
             list.deinit();
             self.notify(.failure, "Couldn't list the installed apps", .{}, "Out of memory.", .{});
             return;
         };
-        list.measure(root);
+        if (root) |r| list.measure(r);
         list.sortBySize();
         self.installed = .{ .list = list };
         // Without the list, apps just show no Move Back button.
         if (builtin.os.tag == .windows) self.installed.?.moved = relocate.listMoved(self.gpa) catch null;
     }
 
-    fn loadApps(self: *App, list: *apps.List, root: *Node) !void {
+    fn loadApps(self: *App, list: *apps.List, root: ?*Node) !void {
         switch (builtin.os.tag) {
             .windows => try apps.addWindows(list),
-            .macos => if (apps.findPath(root, "/Applications")) |folder| try apps.addAppFolders(list, folder),
+            .macos => if (root) |r| if (apps.findPath(r, "/Applications")) |folder| try apps.addAppFolders(list, folder),
             else => {
                 const text = file_dialog.readFile(self.gpa, "/var/lib/dpkg/status", 64 << 20) orelse return;
                 defer self.gpa.free(text);
@@ -2928,15 +3182,22 @@ pub const App = struct {
         const moved_items: []const relocate.Moved = if (state.moved) |m| m.items.items else &.{};
         var total_buf: [32]u8 = undefined;
         const summary = switch (state.view) {
-            .installed => if (app_items.len == 0)
+            .installed => if (app_items.len == 0 and builtin.os.tag == .macos and !self.hasFinishedScan())
+                printZ(&buf, "Scan your startup disk to list the apps in /Applications.", .{})
+            else if (app_items.len == 0)
                 printZ(&buf, "No installed apps were found.", .{})
             else switch (builtin.os.tag) {
-                .windows => printZ(&buf, "{d} apps, {s} in all. Measured sizes come from this scan; the rest are what the installer reported.", .{ app_items.len, format.bytesZ(&total_buf, state.list.total()) }),
+                .windows => if (self.hasFinishedScan())
+                    printZ(&buf, "{d} apps, {s} in all. Measured sizes come from this scan; the rest are what the installer reported.", .{ app_items.len, format.bytesZ(&total_buf, state.list.total()) })
+                else
+                    printZ(&buf, "{d} apps, {s} in all, as the installers report it. Scan C: to measure their folders.", .{ app_items.len, format.bytesZ(&total_buf, state.list.total()) }),
                 .macos => printZ(&buf, "{d} apps in /Applications, {s} in all.", .{ app_items.len, format.bytesZ(&total_buf, state.list.total()) }),
                 else => printZ(&buf, "{d} packages, {s} in all, as dpkg reports them.", .{ app_items.len, format.bytesZ(&total_buf, state.list.total()) }),
             },
             .leftovers => if (app_items.len == 0)
                 printZ(&buf, "The installed apps couldn't be read, so leftovers can't be told apart.", .{})
+            else if (state.found == null and !self.hasFinishedScan())
+                printZ(&buf, "Leftovers are found in a scan. Scan your system drive, then look again.", .{})
             else if (state.found == null or state.found.?.places_checked == 0)
                 printZ(&buf, "The folders where apps keep files weren't in this scan. Scan the whole drive to check them.", .{})
             else if (found_items.len == 0)
@@ -3261,7 +3522,7 @@ pub const App = struct {
         const btn_h = self.typo.pxF(text_body) + self.s(16);
         const footer_y = panel.y + panel.height - pad - btn_h;
         var y = panel.y + pad;
-        self.typo.draw("Duplicate Files", x, y, text_heading, theme.text);
+        self.typo.draw("Duplicate Finder", x, y, text_heading, theme.text);
         y += self.typo.pxF(text_heading) + self.s(10);
 
         var right = panel.x + panel.width - pad;
@@ -3907,6 +4168,8 @@ pub const App = struct {
         }
         self.invalidateCache();
         self.list_scroll = 0;
+        // Tools open from the drive list too.
+        self.mode = .browsing;
     }
 
     // --- settings dialog -----------------------------------------------------
@@ -3917,33 +4180,27 @@ pub const App = struct {
         rl.drawRectangle(0, 0, @intFromFloat(sw), @intFromFloat(sh), theme.overlay);
 
         const pad = self.s(20);
-        var section_gap = self.s(18);
         const label_gap = self.s(8);
         const seg_h = self.typo.pxF(text_body) + self.s(16);
         const preview_h = self.typo.pxF(text_body) + self.s(20);
-        const done_h = seg_h;
-        const about_h = self.typo.pxF(text_body) + self.s(6);
+        const tab_h = self.typo.pxF(text_body) + self.s(14);
+        const label_h = self.typo.pxF(text_status) + label_gap;
 
+        // Every tab gets the height of the tallest, General, so the panel
+        // doesn't jump when switching. In a short window the gaps shrink so
+        // the Close button stays on screen.
         const panel_w = @min(sw - self.s(40), self.s(560));
-        // In a short window, squeeze the gaps between sections so the Done
-        // button stays on screen.
-        const section_gaps = 11;
-        const fixed_h = pad * 2 + self.typo.pxF(text_heading) +
-            (self.typo.pxF(text_status) + label_gap + seg_h) * 8 +
-            self.typo.pxF(text_status) + label_gap + preview_h +
-            self.typo.pxF(text_status) + label_gap + about_h + done_h;
-        section_gap = @max(self.s(6), @min(section_gap, (sh - self.s(20) - fixed_h) / section_gaps));
-        const panel_h = pad + self.typo.pxF(text_heading) + section_gap +
-            (self.typo.pxF(text_status) + label_gap + seg_h + section_gap) * 8 +
-            self.typo.pxF(text_status) + label_gap + preview_h + section_gap +
-            self.typo.pxF(text_status) + label_gap + about_h + section_gap + done_h + pad;
+        const section_gaps = 6;
+        const fixed_h = pad * 2 + self.typo.pxF(text_heading) + self.s(12) + tab_h +
+            (label_h + seg_h) * 4 + label_h + preview_h + seg_h;
+        const section_gap = @max(self.s(6), @min(self.s(18), (sh - self.s(20) - fixed_h) / section_gaps));
+        const panel_h = fixed_h + section_gap * section_gaps;
         const panel = rl.Rectangle{
             .x = @round((sw - panel_w) / 2),
             .y = @round(@max(self.s(10), (sh - panel_h) / 2)),
             .width = panel_w,
             .height = panel_h,
         };
-
         rl.drawRectangleRounded(panel, 0.04, 8, theme.panel);
         rl.drawRectangleLines(panel, 1, theme.border);
 
@@ -3952,7 +4209,221 @@ pub const App = struct {
         const content_w = panel.width - pad * 2;
 
         self.typo.draw("Settings", x, y, text_heading, theme.text);
-        y += self.typo.pxF(text_heading) + section_gap;
+        y += self.typo.pxF(text_heading) + self.s(12);
+        if (self.drawTabs(x, y, content_w, tab_h, &settings_tab_labels, @intFromEnum(self.settings_tab))) |index| {
+            self.settings_tab = @enumFromInt(index);
+        }
+        y += tab_h + section_gap;
+
+        const footer_y = panel.y + panel.height - pad - seg_h;
+        const body = rl.Rectangle{ .x = x, .y = y, .width = content_w, .height = footer_y - section_gap - y };
+        switch (self.settings_tab) {
+            .general => self.drawGeneralSettings(body, seg_h, preview_h, label_gap, section_gap),
+            .visualization => self.drawVisualizationSettings(body, label_gap),
+            .theme => self.drawThemeSettings(body, seg_h, label_gap, section_gap),
+        }
+
+        if (!self.typo.usingTtf()) {
+            self.typo.draw("Font file not found - using the built-in font", x, footer_y + (seg_h - self.typo.pxF(text_small)) / 2, text_small, theme.text_dim);
+        }
+
+        // Close (bottom right). Escape or a click outside also closes.
+        var right = panel.x + panel.width - pad;
+        const done = self.toolButton(&right, footer_y, .close, "Close", "Close");
+        const clicked_outside = clicked() and !rl.pointInRect(rl.mousePosition(), panel);
+        const escape = input_enabled and rl.keyPressed(rl.key_escape);
+        if (done or clicked_outside or escape) self.settings_open = false;
+    }
+
+    /// A row of tabs with a line under it; the selected one is underlined
+    /// in the accent color. Returns the index clicked.
+    fn drawTabs(self: *App, x: f32, y: f32, w: f32, h: f32, labels: []const [:0]const u8, selected: usize) ?usize {
+        rl.drawLine(.{ .x = x, .y = y + h }, .{ .x = x + w, .y = y + h }, 1, theme.border);
+        var result: ?usize = null;
+        var tx = x;
+        for (labels, 0..) |label, i| {
+            const tw = self.typo.measure(label, text_body) + self.s(28);
+            const r = rl.Rectangle{ .x = tx, .y = y, .width = tw, .height = h };
+            const is_selected = i == selected;
+            const hovered = hovering(r);
+            if (hovered and !is_selected) rl.drawRectangleRounded(r, 0.2, 4, theme.panel_alt);
+            self.typo.drawCentered(label, tx + self.s(14), y, h, text_body, if (is_selected or hovered) theme.text else theme.text_dim);
+            if (is_selected) rl.drawRectangleRec(.{ .x = tx + self.s(4), .y = y + h - self.s(3), .width = tw - self.s(8), .height = self.s(3) }, theme.accent);
+            if (hovered and clicked()) result = i;
+            tx += tw;
+        }
+        return result;
+    }
+
+    /// Font, text size, the size filter, the button type, and a preview.
+    fn drawGeneralSettings(self: *App, body: rl.Rectangle, seg_h: f32, preview_h: f32, label_gap: f32, section_gap: f32) void {
+        const x = body.x;
+        const content_w = body.width;
+        var y = body.y;
+
+        // Font family.
+        self.typo.draw("Font", x, y, text_status, theme.text_dim);
+        y += self.typo.pxF(text_status) + label_gap;
+        const font_labels = [_][:0]const u8{ FontChoice.arial.label(), FontChoice.times.label(), FontChoice.courier.label() };
+        if (self.segmented(x, y, content_w, seg_h, &font_labels, @intFromEnum(self.settings.font))) |index| {
+            var next = self.settings;
+            next.font = @enumFromInt(index);
+            self.applySettings(next);
+        }
+        y += seg_h + section_gap;
+
+        // Text size.
+        self.typo.draw("Text size", x, y, text_status, theme.text_dim);
+        y += self.typo.pxF(text_status) + label_gap;
+        const size_labels = [_][:0]const u8{ SizeChoice.smaller.label(), SizeChoice.normal.label(), SizeChoice.larger.label() };
+        if (self.segmented(x, y, content_w, seg_h, &size_labels, @intFromEnum(self.settings.size))) |index| {
+            var next = self.settings;
+            next.size = @enumFromInt(index);
+            self.applySettings(next);
+        }
+        y += seg_h + section_gap;
+
+        // Minimum file size shown.
+        self.typo.draw("Hide files smaller than", x, y, text_status, theme.text_dim);
+        y += self.typo.pxF(text_status) + label_gap;
+        const min_labels = [_][:0]const u8{
+            MinSizeChoice.off.label(),
+            MinSizeChoice.mb1.label(),
+            MinSizeChoice.mb10.label(),
+            MinSizeChoice.mb100.label(),
+            MinSizeChoice.gb1.label(),
+        };
+        if (self.segmented(x, y, content_w, seg_h, &min_labels, @intFromEnum(self.settings.min_size))) |index| {
+            var next = self.settings;
+            next.min_size = @enumFromInt(index);
+            self.applySettings(next);
+        }
+        y += seg_h + section_gap;
+
+        // What the toolbar buttons show.
+        self.typo.draw("Button type", x, y, text_status, theme.text_dim);
+        y += self.typo.pxF(text_status) + label_gap;
+        const button_labels = [_][:0]const u8{ ButtonChoice.icon.label(), ButtonChoice.text.label(), ButtonChoice.both.label() };
+        if (self.segmented(x, y, content_w, seg_h, &button_labels, @intFromEnum(self.settings.buttons))) |index| {
+            var next = self.settings;
+            next.buttons = @enumFromInt(index);
+            self.applySettings(next);
+        }
+        y += seg_h + section_gap;
+
+        // Live preview of the current font and size.
+        self.typo.draw("Preview", x, y, text_status, theme.text_dim);
+        y += self.typo.pxF(text_status) + label_gap;
+        const preview_box = rl.Rectangle{ .x = x, .y = y, .width = content_w, .height = preview_h };
+        rl.drawRectangleRec(preview_box, theme.bg);
+        rl.drawRectangleLines(preview_box, 1, theme.border);
+        var preview_buf: [256]u8 = undefined;
+        const preview = self.typo.fit(&preview_buf, preview_text, content_w - self.s(20), text_body);
+        self.typo.drawCentered(preview, x + self.s(10), y, preview_h, text_body, theme.text);
+    }
+
+    /// The three ways to draw the map, each as a small picture to click.
+    fn drawVisualizationSettings(self: *App, body: rl.Rectangle, label_gap: f32) void {
+        const x = body.x;
+        var y = body.y;
+        self.typo.draw("Visualization", x, y, text_status, theme.text_dim);
+        y += self.typo.pxF(text_status) + label_gap;
+
+        const gap = self.s(12);
+        const card_w = (body.width - gap * 2) / 3;
+        const name_h = self.typo.pxF(text_body) + self.s(16);
+        const picture_h = @round(@min(self.s(130), card_w * 0.7));
+        const card_h = picture_h + name_h;
+        const tiles = self.palettes.resolve(self.settings.tiles.slice(), self.today);
+
+        const shapes = [_]ShapeChoice{ .squares, .circles, .spheres };
+        var hovered_shape: ?ShapeChoice = null;
+        for (shapes, 0..) |shape, i| {
+            const r = rl.Rectangle{ .x = x + @as(f32, @floatFromInt(i)) * (card_w + gap), .y = y, .width = card_w, .height = card_h };
+            const is_selected = shape == self.settings.shape;
+            const hovered = hovering(r);
+            if (hovered) hovered_shape = shape;
+            rl.drawRectangleRounded(r, 0.06, 6, if (hovered) theme.panel_alt else theme.bar);
+            const inner = self.s(10);
+            const picture = rl.Rectangle{ .x = r.x + inner, .y = r.y + inner, .width = r.width - inner * 2, .height = picture_h - inner };
+            rl.drawRectangleRec(picture, theme.bg);
+            self.drawShapeSample(picture, shape, tiles);
+            const label = shape.label();
+            const lw = self.typo.measure(label, text_body);
+            self.typo.drawCentered(label, @round(r.x + (r.width - lw) / 2), r.y + picture_h, name_h, text_body, if (is_selected) theme.text else theme.text_dim);
+            rl.drawRectangleLines(r, if (is_selected) 2 else 1, if (is_selected or hovered) theme.accent else theme.border);
+            if (hovered and clicked() and !is_selected) {
+                var next = self.settings;
+                next.shape = shape;
+                self.applySettings(next);
+            }
+        }
+        y += card_h + self.s(14);
+
+        const described = hovered_shape orelse self.settings.shape;
+        const text: []const u8 = switch (described) {
+            .squares => "Squares: rectangles fill the whole map, so sizes are the easiest to compare.",
+            .circles => "Circles: each item is a circle sized by its space, with gaps between them, so single items stand out.",
+            .spheres => "Spheres: the circles, shaded like balls for a sense of depth.",
+        };
+        _ = self.drawWrapped(text, x, y, body.width, text_status, theme.text_dim);
+    }
+
+    /// A small fixed picture of a map drawn as `shape`, in the tile colors.
+    fn drawShapeSample(self: *App, area: rl.Rectangle, shape: ShapeChoice, tiles: *const palette_mod.Palette) void {
+        _ = self;
+        const colors = tiles.colors();
+        const color = struct {
+            fn at(list: []const palette_mod.Rgb, i: usize) rl.Color {
+                return if (list.len == 0) theme.accent else toColor(list[i % list.len]);
+            }
+        }.at;
+        // Keep the picture's shape whatever the card's width.
+        const h = area.height - 8;
+        const w = @min(area.width - 8, h * 1.6);
+        const ox = area.x + (area.width - w) / 2;
+        const oy = area.y + 4;
+        switch (shape) {
+            .squares => {
+                const rects = [_][4]f32{
+                    .{ 0, 0, 0.56, 1 },
+                    .{ 0.56, 0, 0.44, 0.58 },
+                    .{ 0.56, 0.58, 0.26, 0.42 },
+                    .{ 0.82, 0.58, 0.18, 0.24 },
+                    .{ 0.82, 0.82, 0.18, 0.18 },
+                };
+                for (rects, 0..) |q, i| {
+                    const r = rl.Rectangle{ .x = ox + q[0] * w, .y = oy + q[1] * h, .width = q[2] * w, .height = q[3] * h };
+                    rl.drawRectangleRec(r, color(colors, i));
+                    rl.drawRectangleLines(r, 1, theme.bg);
+                }
+            },
+            .circles, .spheres => {
+                // x and y as fractions of the box; the radius of its height.
+                const circles = [_][3]f32{
+                    .{ 0.29, 0.50, 0.46 },
+                    .{ 0.72, 0.30, 0.28 },
+                    .{ 0.69, 0.78, 0.20 },
+                    .{ 0.91, 0.66, 0.12 },
+                    .{ 0.93, 0.89, 0.07 },
+                };
+                for (circles, 0..) |c, i| {
+                    const center = rl.Vector2{ .x = ox + c[0] * w, .y = oy + c[1] * h };
+                    const radius = c[2] * h;
+                    if (shape == .spheres and !tiles.high_contrast)
+                        drawSphere(center, radius, color(colors, i))
+                    else
+                        rl.drawCircle(center, radius, color(colors, i));
+                }
+            },
+        }
+    }
+
+    /// The app theme, the tile palette, and what decides a tile's color.
+    fn drawThemeSettings(self: *App, body: rl.Rectangle, seg_h: f32, label_gap: f32, section_gap: f32) void {
+        const x = body.x;
+        const content_w = body.width;
+        var y = body.y;
 
         // Colors.
         const theme_label = if (self.windowsContrast() != null) "Theme: following Windows' contrast theme" else "Theme";
@@ -4014,109 +4485,6 @@ pub const App = struct {
             next.color_by = @enumFromInt(index);
             self.applySettings(next);
         }
-        y += seg_h + section_gap;
-
-        // How the treemap draws: rectangles, circles, or shaded circles.
-        self.typo.draw("Visualization", x, y, text_status, theme.text_dim);
-        y += self.typo.pxF(text_status) + label_gap;
-        const shape_labels = [_][:0]const u8{ ShapeChoice.squares.label(), ShapeChoice.circles.label(), ShapeChoice.spheres.label() };
-        const shape_icons = [_]Icon{ .squares, .circles, .spheres };
-        if (self.segmentedIcons(x, y, content_w, seg_h, &shape_labels, &shape_icons, @intFromEnum(self.settings.shape))) |index| {
-            var next = self.settings;
-            next.shape = @enumFromInt(index);
-            self.applySettings(next);
-        }
-        y += seg_h + section_gap;
-
-        // Font family.
-        self.typo.draw("Font", x, y, text_status, theme.text_dim);
-        y += self.typo.pxF(text_status) + label_gap;
-        const font_labels = [_][:0]const u8{ FontChoice.arial.label(), FontChoice.times.label(), FontChoice.courier.label() };
-        if (self.segmented(x, y, content_w, seg_h, &font_labels, @intFromEnum(self.settings.font))) |index| {
-            var next = self.settings;
-            next.font = @enumFromInt(index);
-            self.applySettings(next);
-        }
-        y += seg_h + section_gap;
-
-        // Text size.
-        self.typo.draw("Text size", x, y, text_status, theme.text_dim);
-        y += self.typo.pxF(text_status) + label_gap;
-        const size_labels = [_][:0]const u8{ SizeChoice.smaller.label(), SizeChoice.normal.label(), SizeChoice.larger.label() };
-        if (self.segmented(x, y, content_w, seg_h, &size_labels, @intFromEnum(self.settings.size))) |index| {
-            var next = self.settings;
-            next.size = @enumFromInt(index);
-            self.applySettings(next);
-        }
-        y += seg_h + section_gap;
-
-        // Minimum file size shown.
-        self.typo.draw("Hide files smaller than", x, y, text_status, theme.text_dim);
-        y += self.typo.pxF(text_status) + label_gap;
-        const min_labels = [_][:0]const u8{
-            MinSizeChoice.off.label(),
-            MinSizeChoice.mb1.label(),
-            MinSizeChoice.mb10.label(),
-            MinSizeChoice.mb100.label(),
-            MinSizeChoice.gb1.label(),
-        };
-        if (self.segmented(x, y, content_w, seg_h, &min_labels, @intFromEnum(self.settings.min_size))) |index| {
-            var next = self.settings;
-            next.min_size = @enumFromInt(index);
-            self.applySettings(next);
-        }
-        y += seg_h + section_gap;
-
-        // What the toolbar buttons show.
-        self.typo.draw("Button type", x, y, text_status, theme.text_dim);
-        y += self.typo.pxF(text_status) + label_gap;
-        const button_labels = [_][:0]const u8{ ButtonChoice.icon.label(), ButtonChoice.text.label(), ButtonChoice.both.label() };
-        if (self.segmented(x, y, content_w, seg_h, &button_labels, @intFromEnum(self.settings.buttons))) |index| {
-            var next = self.settings;
-            next.buttons = @enumFromInt(index);
-            self.applySettings(next);
-        }
-        y += seg_h + section_gap;
-
-        // Live preview of the current choice.
-        self.typo.draw("Preview", x, y, text_status, theme.text_dim);
-        y += self.typo.pxF(text_status) + label_gap;
-        const preview_box = rl.Rectangle{ .x = x, .y = y, .width = content_w, .height = preview_h };
-        rl.drawRectangleRec(preview_box, theme.bg);
-        rl.drawRectangleLines(preview_box, 1, theme.border);
-        var preview_buf: [256]u8 = undefined;
-        const preview = self.typo.fit(&preview_buf, preview_text, content_w - self.s(20), text_body);
-        self.typo.drawCentered(preview, x + self.s(10), y, preview_h, text_body, theme.text);
-        y += preview_h + section_gap;
-
-        // About: who made it, and a link to the source that opens in the browser.
-        self.typo.draw("About", x, y, text_status, theme.text_dim);
-        y += self.typo.pxF(text_status) + label_gap;
-        const about_gap = self.typo.measure(" ", text_body);
-        const link_w = self.typo.measure(about_link_label, text_body);
-        var about_buf: [128]u8 = undefined;
-        const about = self.typo.fit(&about_buf, about_text, content_w - about_gap - link_w, text_body);
-        self.typo.drawCentered(about, x, y, about_h, text_body, theme.text);
-        const link_x = x + self.typo.measure(about, text_body) + about_gap;
-        const link = rl.Rectangle{ .x = link_x - self.s(3), .y = y, .width = link_w + self.s(6), .height = about_h };
-        const link_hovered = hovering(link);
-        self.typo.drawCentered(about_link_label, link_x, y, about_h, text_body, if (link_hovered) theme.text else theme.accent);
-        // Always underlined, so it reads as a link inside a sentence.
-        const underline_y = @round(y + (about_h + self.typo.pxF(text_body)) / 2 + self.s(1));
-        rl.drawLine(.{ .x = link_x, .y = underline_y }, .{ .x = link_x + link_w, .y = underline_y }, 1, if (link_hovered) theme.text else theme.accent);
-        if (link_hovered and clicked()) self.openLink(repo_url);
-        y += about_h + section_gap;
-
-        if (!self.typo.usingTtf()) {
-            self.typo.draw("Font file not found - using the built-in font", x, y + (done_h - self.typo.pxF(text_small)) / 2, text_small, theme.text_dim);
-        }
-
-        // Done button (bottom right). Escape or a click outside also closes.
-        var right = panel.x + panel.width - pad;
-        const done = self.toolButton(&right, y, .close, "Close", "Close");
-        const clicked_outside = clicked() and !rl.pointInRect(rl.mousePosition(), panel);
-        const escape = input_enabled and rl.keyPressed(rl.key_escape);
-        if (done or clicked_outside or escape) self.settings_open = false;
     }
 
     // --- palette editor --------------------------------------------------------

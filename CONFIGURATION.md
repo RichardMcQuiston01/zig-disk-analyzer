@@ -6,11 +6,17 @@
 
 ## Settings Window
 
-Click **Settings** to open it.
-The button is on the drive list screen and in the top bar while you browse.
+Pick **Edit > Settings...** in the menu bar to open it.
+
+The choices are on three tabs:
+
+| Tab | What's on it |
+|---|---|
+| **General** | [Font](#font), [Text Size](#text-size), [Hide files smaller than](#small-files), [Button Type](#button-type), and a preview line showing how text will look |
+| **Visualization** | [Visualization](#visualization), with a small picture of each choice |
+| **Theme** | [Theme](#theme), [Tile Colors](#tile-colors) and [Color Tiles By](#color-tiles-by) |
 
 Each choice takes effect right away.
-A preview line shows how text will look.
 To close the window, click **Close** (the X), press Esc, or click outside it.
 
 [Back to Top](#configuration)
@@ -181,7 +187,7 @@ The full list is in `src/file_types.zig`.
 
 ## Visualization
 
-Under **Visualization**, pick how the treemap draws each item.
+On the **Visualization** tab, click a picture to pick how the treemap draws each item. The pictures use your **Tile colors**, and the line under them describes the one under the mouse.
 
 | Choice | What you get |
 |---|---|
