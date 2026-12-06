@@ -2,7 +2,7 @@
 
 [Back to README](./README.md)
 
-| [Two Views](#two-views) | [Live Scanning](#live-scanning) | [Moving Around](#moving-around) | [Right-Click Menu](#right-click-menu) | [Deleting Items](#deleting-items) | [Cleanup Suggestions](#cleanup-suggestions) | [Installed Apps](#installed-apps) | [Moving Apps to Another Drive](#moving-apps-to-another-drive) | [Largest Files](#largest-files) | [Duplicate Finder](#duplicate-finder) | [Exporting for an AI Assistant](#exporting-for-an-ai-assistant) | [How Sizes Are Counted](#how-sizes-are-counted) | [Drives](#drives) |
+| [Two Views](#two-views) | [Live Scanning](#live-scanning) | [Moving Around](#moving-around) | [Right-Click Menu](#right-click-menu) | [Deleting Items](#deleting-items) | [Cleanup Suggestions](#cleanup-suggestions) | [Installed Apps](#installed-apps) | [Moving Apps to Another Drive](#moving-apps-to-another-drive) | [Largest Files](#largest-files) | [What Changed](#what-changed) | [Duplicate Finder](#duplicate-finder) | [Exporting for an AI Assistant](#exporting-for-an-ai-assistant) | [How Sizes Are Counted](#how-sizes-are-counted) | [Drives](#drives) |
 
 ## Two Views
 
@@ -61,7 +61,7 @@ The menu bar along the top of the window holds what isn't needed all the time:
 |---|---|
 | **File** | **Export Folder...** (while a folder is open), **Quit** |
 | **Edit** | **Settings...** |
-| **Tools** | **Analyze Drive** and **Largest Files** (after a scan), **Installed Apps**, **Duplicate Finder** |
+| **Tools** | **Analyze Drive** and **Largest Files** (after a scan), **What Changed** (after a second scan of a drive), **Installed Apps**, **Duplicate Finder** |
 | **Help** | **About DiskMosaic**: the version, and a **GitHub** link that opens this project's page in your browser |
 
 Click a menu's name to open it, then move along the bar to open the others. An item that can't be used yet is grayed out and says why. Esc or a click elsewhere closes the menu.
@@ -277,6 +277,24 @@ Each row shows the file's name, its folder, when it last changed, its size and i
 - **Show** closes the list and opens the file's folder in the main view.
 - **Show in Folder** opens its folder in File Explorer with the file selected.
 - **Delete** moves it to the Recycle Bin (or Trash), after the usual confirmation.
+
+[Back to Top](#features)
+
+## What Changed
+
+Every time a scan of a whole drive finishes, DiskMosaic saves the size of each folder of 1 MB or more. The next scan of that drive is compared with it, to answer "why is my drive full again?".
+
+When the second scan finishes, a note says how much the drive grew or shrank. Pick **Tools > What Changed**, or click **What Changed** under **Tools** on the drive list, to see where:
+
+- The top line gives the drive's size at both scans and when the earlier one was.
+- **All**, **Grew** and **Shrank** filter the list.
+- Each row is a folder that grew or shrank by 50 MB or more, biggest change first, with its size then and now. **New** means it was under 1 MB or didn't exist before. **Gone or under 1 MB** means it was deleted or emptied.
+- A folder is listed where the change happened, not every folder above it. If `Videos` grew by 5 GB, you see `C:\Users\you\Videos`, not also `C:\Users\you` and `C:\Users`. When a change is spread over many small folders, their parent is listed.
+- **Show** opens the folder in the main view, and **Open Folder** opens it in File Explorer.
+
+Each scan is compared with the one just before it, so scan a drive again after a week or a month to see what built up. A Rescan Folder doesn't count; only a scan of the whole drive does.
+
+The sizes are saved in a `snapshots` folder next to the app, one small text file per drive. Deleting it only means the next scan has nothing to compare with.
 
 [Back to Top](#features)
 

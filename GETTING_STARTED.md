@@ -134,6 +134,7 @@ The buttons along the top show icons. Rest the mouse on one to see its name.
 | See what is safe to clean up | Pick **Tools > Analyze Drive** after a scan |
 | See which apps take the most space | Pick **Tools > Installed Apps**, or click it under **Tools** on the drive list |
 | Find the largest files on the drive | Pick **Tools > Largest Files** after a scan |
+| See what grew since the last scan | Scan the drive again, then pick **Tools > What Changed** |
 | Find photos, videos and other files saved twice | Pick **Tools > Duplicate Finder**, or click it under **Tools** on the drive list |
 | Move an app or game to another drive | Right-click its folder, then **Move to Another Drive...** (Windows) |
 | Move a folder back from another drive | Pick **Tools > Installed Apps**, then **Moved**, then **Move Back** (Windows) |

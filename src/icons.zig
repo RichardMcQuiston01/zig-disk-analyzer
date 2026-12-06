@@ -36,6 +36,7 @@ pub const Icon = enum {
     files,
     move_drive,
     duplicates,
+    changes,
 
     pub fn shapes(self: Icon) []const Shape {
         return switch (self) {
@@ -66,6 +67,7 @@ pub const Icon = enum {
             .files => &files_shapes,
             .move_drive => &move_drive_shapes,
             .duplicates => &duplicates_shapes,
+            .changes => &changes_shapes,
             .spheres => &spheres_shapes,
         };
     }
@@ -194,6 +196,16 @@ const files_shapes = [_]Shape{
     line(0.32, 0.50, 0.68, 0.50),
     line(0.32, 0.66, 0.68, 0.66),
     line(0.32, 0.82, 0.56, 0.82),
+};
+
+// An arrow up and an arrow down: what grew and shrank since the last scan.
+const changes_shapes = [_]Shape{
+    line(0.30, 0.88, 0.30, 0.12),
+    line(0.30, 0.12, 0.12, 0.32),
+    line(0.30, 0.12, 0.48, 0.32),
+    line(0.70, 0.12, 0.70, 0.88),
+    line(0.70, 0.88, 0.52, 0.68),
+    line(0.70, 0.88, 0.88, 0.68),
 };
 
 // Two pages, one behind the other: duplicate files.
