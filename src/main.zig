@@ -67,7 +67,7 @@ pub fn main() !void {
     var app = try ui.App.init(gpa, io);
     defer app.deinit();
 
-    while (!rl.windowShouldClose()) {
+    while (!rl.windowShouldClose() and !app.quit) {
         app.frame();
     }
 }

@@ -43,7 +43,7 @@ To run it, click **More info**, then **Run anyway**. Windows remembers the choic
 If you would rather check first:
 
 - All the source code is in this repository. Every release zip is built from it by GitHub Actions, and the build log is public on the [Actions tab](https://github.com/RichardMcQuiston01/zig-disk-analyzer/actions).
-- The app only reads your drives. Apart from saving its settings file (`diskmosaic.ini`) next to the exe, it changes something only when you choose **Delete** (to the Recycle Bin, or the Trash on Linux and macOS), **Export**, or **Empty Recycle Bin**, or click a button that opens a Windows tool such as Disk Cleanup.
+- The app only reads your drives. Apart from saving its settings file (`diskmosaic.ini`) next to the exe, it changes something only when you choose **Delete** (to the Recycle Bin, or the Trash on Linux and macOS), **Export Folder**, or **Empty Recycle Bin**, or click a button that opens a Windows tool such as Disk Cleanup.
 - It never sends anything over the internet. The only link it opens is the Ko-fi or GitHub page, and only when you click it.
 - You can also build it yourself from the source, as described below.
 

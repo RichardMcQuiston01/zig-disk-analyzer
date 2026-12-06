@@ -104,6 +104,31 @@ pub fn readFile(gpa: std.mem.Allocator, path: []const u8, max_size: usize) ?[]u8
     return buf;
 }
 
+/// Ask for a folder. Windows only.
+pub fn pickFolder(owner: ?*anyopaque, title: []const u8, out: []u8) Result {
+    if (!is_windows) return .{ .failed = 0 };
+    // The new-style dialog needs COM on this thread; a second call is harmless.
+    _ = win32.CoInitializeEx(null, win32.coinit_apartment_threaded);
+    var title_w: [128]u16 = @splat(0);
+    const title_len = std.unicode.wtf8ToWtf16Le(title_w[0 .. title_w.len - 1], title) catch 0;
+    title_w[title_len] = 0;
+    var display: [260]u16 = @splat(0);
+    var info: win32.BROWSEINFOW = .{
+        .owner = owner,
+        .display_name = &display,
+        .title = @ptrCast(&title_w),
+        .flags = win32.bif_returnonlyfsdirs | win32.bif_newdialogstyle,
+    };
+    const list = win32.SHBrowseForFolderW(&info) orelse return .cancelled;
+    defer win32.CoTaskMemFree(list);
+    var path: [max_path]u16 = @splat(0);
+    if (win32.SHGetPathFromIDListEx(list, &path, max_path, 0) == 0) return .{ .failed = 0 };
+    const len = std.mem.indexOfScalar(u16, &path, 0) orelse return .{ .failed = 0 };
+    if (len * 3 > out.len) return .{ .failed = 0 };
+    const n = std.unicode.wtf16LeToWtf8(out, path[0..len]);
+    return .{ .picked = out[0..n] };
+}
+
 const Kind = enum { save, open };
 
 fn run(kind: Kind, owner: ?*anyopaque, title: []const u8, initial: []const u8, out: []u8) Result {
@@ -201,6 +226,26 @@ const win32 = struct {
     extern "comdlg32" fn GetSaveFileNameW(ofn: *OPENFILENAMEW) callconv(.winapi) i32;
     extern "comdlg32" fn GetOpenFileNameW(ofn: *OPENFILENAMEW) callconv(.winapi) i32;
     extern "comdlg32" fn CommDlgExtendedError() callconv(.winapi) u32;
+
+    const bif_returnonlyfsdirs: u32 = 0x1;
+    const bif_newdialogstyle: u32 = 0x40;
+    const coinit_apartment_threaded: u32 = 0x2;
+
+    const BROWSEINFOW = extern struct {
+        owner: ?*anyopaque = null,
+        root: ?*anyopaque = null,
+        display_name: [*]u16,
+        title: ?[*:0]const u16 = null,
+        flags: u32 = 0,
+        callback: ?*anyopaque = null,
+        param: isize = 0,
+        image: i32 = 0,
+    };
+
+    extern "shell32" fn SHBrowseForFolderW(info: *BROWSEINFOW) callconv(.winapi) ?*anyopaque;
+    extern "shell32" fn SHGetPathFromIDListEx(list: ?*anyopaque, path: [*]u16, len: u32, options: u32) callconv(.winapi) i32;
+    extern "ole32" fn CoInitializeEx(reserved: ?*anyopaque, flags: u32) callconv(.winapi) i32;
+    extern "ole32" fn CoTaskMemFree(ptr: ?*anyopaque) callconv(.winapi) void;
 };
 
 test "no dialogs off Windows" {

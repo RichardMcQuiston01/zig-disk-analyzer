@@ -2,7 +2,7 @@
 
 [Back to README](./README.md)
 
-| [Two Views](#two-views) | [Live Scanning](#live-scanning) | [Moving Around](#moving-around) | [Right-Click Menu](#right-click-menu) | [Deleting Items](#deleting-items) | [Cleanup Suggestions](#cleanup-suggestions) | [Installed Apps](#installed-apps) | [Moving Apps to Another Drive](#moving-apps-to-another-drive) | [Largest Files](#largest-files) | [Exporting for an AI Assistant](#exporting-for-an-ai-assistant) | [How Sizes Are Counted](#how-sizes-are-counted) | [Drives](#drives) |
+| [Two Views](#two-views) | [Live Scanning](#live-scanning) | [Moving Around](#moving-around) | [Right-Click Menu](#right-click-menu) | [Deleting Items](#deleting-items) | [Cleanup Suggestions](#cleanup-suggestions) | [Installed Apps](#installed-apps) | [Moving Apps to Another Drive](#moving-apps-to-another-drive) | [Largest Files](#largest-files) | [Duplicate Finder](#duplicate-finder) | [Exporting for an AI Assistant](#exporting-for-an-ai-assistant) | [How Sizes Are Counted](#how-sizes-are-counted) | [Drives](#drives) |
 
 ## Two Views
 
@@ -46,13 +46,27 @@ You can click into a folder before the scan is done and watch it fill in.
 - Click a folder's row or tile to open it.
 - Click **Up** to go back one level.
 - Click any folder name in the path at the top to jump back to it.
-- To hide small files, click **Settings** and pick a size under **Hide files smaller than**. Hidden files still count toward folder sizes.
-- The buttons along the top show icons, and each one's name pops up when the mouse rests on it. To show names instead, or both, click **Settings** and pick under **Button type**.
-- The bottom of **Settings** has an **About** line with a **GitHub** link that opens this project's page in your browser.
-- Click **Export** to save a summary of the open folder for an AI assistant. See [Exporting for an AI Assistant](#exporting-for-an-ai-assistant).
+- To hide small files, open **Edit > Settings...** and pick a size under **Hide files smaller than** on the **General** tab. Hidden files still count toward folder sizes.
+- The buttons along the top show icons, and each one's name pops up when the mouse rests on it. To show names instead, or both, pick under **Button type** in Settings.
+- Pick **File > Export Folder...** to save a summary of the open folder for an AI assistant. See [Exporting for an AI Assistant](#exporting-for-an-ai-assistant).
 - Click **Rescan Folder**, or press F5, to scan only the open folder again. The rest of the drive keeps its sizes, so this is much faster than a full rescan.
 - Click **Rescan Drive** to scan the whole drive again.
 - Click **Change Drive** to go back to the drive list.
+
+### Menu Bar
+
+The menu bar along the top of the window holds what isn't needed all the time:
+
+| Menu | Items |
+|---|---|
+| **File** | **Export Folder...** (while a folder is open), **Quit** |
+| **Edit** | **Settings...** |
+| **Tools** | **Installed Apps**, **Largest Files** (after a scan), **Duplicate Finder** |
+| **Help** | **About DiskMosaic**: the version, and a **GitHub** link that opens this project's page in your browser |
+
+Click a menu's name to open it, then move along the bar to open the others. An item that can't be used yet is grayed out and says why. Esc or a click elsewhere closes the menu.
+
+The drive list has the same tools as cards under the drives, under **Tools**, so you can use them without scanning first.
 
 [Back to Top](#features)
 
@@ -115,14 +129,22 @@ DiskMosaic checks the whole scan against a list of folders it knows about, with 
 |---|---|---|
 | **Safe to clear** | Caches and temporary files. Programs download or rebuild them when needed. | The Recycle Bin; temporary files (yours and Windows'); Temporary Internet Files; browser caches (Chrome, Edge, Brave and Firefox, combined into one line); thumbnails; the DirectX shader cache; error reports and crash dumps; Windows Update downloads; `Windows.old`; npm, Yarn, pnpm, Bun, pip, uv, NuGet, Go and Gradle caches |
 | **Review first** | May hold something you want. | Linux (WSL) disks, Docker's disk, old Node versions under nvm, `node_modules` folders (combined into one line), Downloads, and folders of 1 GB or more where no file has changed in two years |
+| **Move to free space** | Keep these, but they can live on another drive. Windows only. | Adobe Creative Cloud apps in `C:\Program Files\Adobe` (2 GB or more); the page file, when the PC has another SSD |
 | **Leave alone** | Windows needs these. They are listed so they aren't deleted by hand. | `Windows\Installer`, `Windows\WinSxS` |
 
-Each suggestion shows its size, where it is, and what to do. The buttons on it show icons, text or both, following **Button type** in **Settings**; with icons only, rest the mouse on a button to see its name.
+Each suggestion shows its size, where it is, and what to do. The buttons on it show icons, text or both, following **Button type** in Settings; with icons only, rest the mouse on a button to see its name.
 
-- **Open Disk Cleanup**, **Open Storage Settings** or **Empty Recycle Bin** starts the Windows tool that clears it. Emptying the Recycle Bin asks you to confirm first. An **Open Disk Cleanup** button is also at the top of the list, since Disk Cleanup clears several of these at once.
+- **Open Disk Cleanup**, **Open Storage Settings** or **Empty Recycle Bin** starts the Windows tool that clears it. **Open Performance Options** opens the window where the page file's drive is set. Emptying the Recycle Bin asks you to confirm first. An **Open Disk Cleanup** button is also at the top of the list, since Disk Cleanup clears several of these at once.
 - **Copy Command** copies the command that clears it, such as `npm cache clean --force`, to paste into a terminal.
 - **Open Folder** opens it in File Explorer.
 - **Show in DiskMosaic** closes the list and opens that folder in the main view.
+
+**Adobe Creative Cloud apps.** Creative Cloud installs to `C:` unless told otherwise. In the Creative Cloud app, open **Preferences > Apps** and change **Installation location** to another drive. Apps already installed don't move: uninstall each one, choosing to keep its preferences, then install it again.
+It is suggested when `C:\Program Files\Adobe` holds an `Adobe ...` app folder and is 2 GB or more.
+
+**Page file on another SSD.** Windows keeps its page file (`pagefile.sys`, often several GB) on `C:`. When the PC has another fixed SSD, and a scan of a whole drive finds a page file of 1 GB or more, DiskMosaic suggests moving it there:
+in **Performance Options**, open the **Advanced** tab and click **Change** under **Virtual memory**. Untick **Automatically manage**, pick the other SSD and choose **System managed size**, then pick `C:` and set a small custom size (1024 MB keeps room for crash reports). Click **Set**, then restart.
+Drives that Windows can't confirm are SSDs, such as hard disks and USB drives, don't count.
 
 The top of the list says how much is safe to clear in total.
 Suggestions smaller than 100 MB are left out, except the Recycle Bin, temporary files, Temporary Internet Files and error reports, which show from 20 MB because Windows clears them in one click.
@@ -133,11 +155,11 @@ DiskMosaic never deletes anything from this list itself.
 
 ## Installed Apps
 
-Click **Apps** in the top bar after a scan finishes to see the installed apps, largest first.
+Pick **Tools > Installed Apps**, or click **Installed Apps** under **Tools** on the drive list, to see the installed apps, largest first. You don't need to scan first: without a scan, sizes are what the installers report. After a scan, each app's folder is measured instead.
 
 - **Windows**: the list is the one in **Settings > Apps > Installed apps**, read from the registry. System components and updates are left out.
 - **Linux**: the list is the installed packages from dpkg (Debian, Ubuntu and similar), titled **Installed Packages**.
-- **macOS**: the list is the `.app` folders in `/Applications`, when the scan includes it.
+- **macOS**: the list is the `.app` folders in `/Applications`, when the scan includes it. Scan the startup disk first.
 
 Each row shows the app's name, version, publisher and folder, and its size with where the size came from:
 
@@ -157,7 +179,7 @@ The bar under each row shows its size next to the largest app.
 
 ### Possible Leftovers
 
-Uninstallers often leave folders behind. Click **Leftovers** at the top of the **Apps** list to see folders that match no installed app.
+Uninstallers often leave folders behind. After a scan, click **Leftovers** at the top of the **Installed Apps** list to see folders that match no installed app.
 
 DiskMosaic looks one level down in the folders where apps keep their files:
 
@@ -192,7 +214,7 @@ If the installed apps can't be read, nothing is listed, since nothing can be tol
 ## Moving Apps to Another Drive
 
 On Windows, a folder you rarely use, such as a game or a large app, can move to another drive to free space, and keep working from its old path.
-Right-click the folder and pick **Move to Another Drive...**, or click **Move** on an app in the **Apps** list.
+Right-click the folder and pick **Move to Another Drive...**, or click **Move** on an app in the **Installed Apps** list.
 
 The dialog lists your drives with their free space. Pick one; the folder goes to `<drive>\Moved Apps\<folder name>` there.
 A drive can't be picked if it's the same drive, removable or a network drive, not NTFS (or ReFS), or doesn't have room for the folder plus 1 GB.
@@ -223,7 +245,7 @@ Each move is noted in `<drive>\Moved Apps\moved-from.txt`, so DiskMosaic can mov
 
 ### Moving a Folder Back
 
-Click **Apps**, then **Moved** at the top, to list the folders moved with DiskMosaic, on every drive. Each row shows where the folder was and where it is now:
+Open **Tools > Installed Apps**, then click **Moved** at the top, to list the folders moved with DiskMosaic, on every drive. Each row shows where the folder was and where it is now:
 
 - **link in place**: the link at the old path leads to it.
 - **the link is gone**: nothing is at the old path. It can still move back.
@@ -246,7 +268,7 @@ Folders moved before DiskMosaic kept this list aren't shown. To move one back yo
 
 ## Largest Files
 
-Click **Files** in the top bar after a scan finishes to see the 500 largest files in the whole scan, largest first, however deep they are.
+Pick **Tools > Largest Files** after a scan finishes, or click **Largest Files** under **Tools** on the drive list, to see the 500 largest files in the whole scan, largest first, however deep they are.
 
 The buttons along the top show only one kind of file: **Video**, **Images**, **Audio**, **Documents**, **Archives**, **Disk images**, **Programs**, **Code** or **Other**. The kind comes from the file's extension, the same as **Color tiles by > File type**. The line under them gives how many files of that kind there are and their total size.
 
@@ -258,13 +280,34 @@ Each row shows the file's name, its folder, when it last changed, its size and i
 
 [Back to Top](#features)
 
+## Duplicate Finder
+
+Pick **Tools > Duplicate Finder**, or click **Duplicate Finder** under **Tools** on the drive list, to find files with the same contents. Photos and videos copied twice, or downloaded twice, are the usual cause. You don't need to scan a drive first.
+
+Choose where to look:
+
+- **Pictures**, **Videos** and **Downloads**: your own folders, when they exist. On a Mac the videos folder is **Movies**.
+- **The folder open in DiskMosaic**, after a scan.
+- **Another folder**: **Choose Folder...** opens a folder picker. This is on Windows only.
+
+DiskMosaic compares files of 64 KB or more by their contents, not their names. It lists the files, sets aside any whose size is unique, reads the first 64 KB of the rest, and reads in full only the files whose start matches another file's. Files with the same contents but different names are found. Files with the same name but different contents are not. Reading is the slow part, so the progress bar counts the bytes it may have to read. **Cancel** stops the search.
+
+Each set shows the file's name, how many copies there are, the size of one copy, and how much keeping just one would free. The sets with the most to free come first. Inside a set, the copy that changed longest ago is listed first and marked **oldest**: usually the original.
+
+- **Show in Folder** opens the copy's folder in File Explorer with the file selected.
+- **Delete** asks once more in the row, then moves the copy to the Recycle Bin (or Trash). When only one copy is left, the set leaves the list.
+
+The kind buttons along the top work as in **Largest Files**. Nothing is deleted unless you click **Delete** twice, and deleted copies can be restored from the Recycle Bin. Rescan the drive afterwards to update the sizes in the main view.
+
+[Back to Top](#features)
+
 ## Exporting for an AI Assistant
 
 A scan can hold millions of files, which is too much to paste into a chat.
-**Export** saves a short summary of the open folder that an AI assistant can read and give cleanup advice on.
+**File > Export Folder...** saves a short summary of the open folder that an AI assistant can read and give cleanup advice on.
 
 1. Open the folder you want advice on, for example `C:\Users`.
-2. Wait for the scan to finish, then click **Export**.
+2. Wait for the scan to finish, then pick **File > Export Folder...**.
 3. The app saves `diskmosaic-export-<folder>-<date>.json` next to the app and shows it in File Explorer.
 4. Attach or paste the file into an AI assistant and ask what is safe to remove or move.
 
@@ -298,7 +341,7 @@ Refresh the folder before exporting if you changed files since the scan.
 - On macOS, it also lists the folders under `/Volumes`.
 - A banner along the bottom links to the author's Ko-fi page. It is taller for the first few seconds after the app starts, then shrinks.
 - The drive buttons grow when there are only a few drives and shrink when there are many, so they fit the window.
-- Each drive button shows a **Scan** icon on the right (or the word **Scan**, following **Button type** in **Settings**). Clicking anywhere on the button starts the scan.
+- Each drive button shows a **Scan** icon on the right (or the word **Scan**, following **Button type** in Settings). Clicking anywhere on the button starts the scan.
 - Under the drive letter, **Last scanned** says when that drive was last scanned all the way through: **Today, 3:05 PM**, **Yesterday, 9:12 AM**, a date such as **Dec 4, 2026**, or **Never**. A cancelled scan and **Rescan Folder** don't change it. On Windows the time is local time; on Linux and macOS it is UTC.
 
 [Back to Top](#features)

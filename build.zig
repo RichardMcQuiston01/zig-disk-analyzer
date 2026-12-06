@@ -42,6 +42,11 @@ pub fn build(b: *std.Build) void {
     });
     linkRaylib(exe.root_module, target, raylib_dirs);
 
+    // The version, for Help > About.
+    const options = b.addOptions();
+    options.addOption([]const u8, "version", package.version);
+    exe.root_module.addOptions("build_options", options);
+
     // The app icon, for the .exe in File Explorer and for the window's title
     // bar and taskbar button, plus the version details on the .exe's
     // Properties > Details tab. Other systems take these from elsewhere.
@@ -110,6 +115,7 @@ pub fn build(b: *std.Build) void {
         "src/apps.zig",
         "src/leftovers.zig",
         "src/largest.zig",
+        "src/duplicates.zig",
         "src/relocate.zig",
     }) |path| {
         const t = b.addTest(.{

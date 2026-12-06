@@ -35,6 +35,7 @@ pub const Icon = enum {
     apps,
     files,
     move_drive,
+    duplicates,
 
     pub fn shapes(self: Icon) []const Shape {
         return switch (self) {
@@ -64,6 +65,7 @@ pub const Icon = enum {
             .apps => &apps_shapes,
             .files => &files_shapes,
             .move_drive => &move_drive_shapes,
+            .duplicates => &duplicates_shapes,
             .spheres => &spheres_shapes,
         };
     }
@@ -192,6 +194,21 @@ const files_shapes = [_]Shape{
     line(0.32, 0.50, 0.68, 0.50),
     line(0.32, 0.66, 0.68, 0.66),
     line(0.32, 0.82, 0.56, 0.82),
+};
+
+// Two pages, one behind the other: duplicate files.
+const duplicates_shapes = [_]Shape{
+    line(0.10, 0.06, 0.56, 0.06),
+    line(0.10, 0.06, 0.10, 0.70),
+    line(0.10, 0.70, 0.28, 0.70),
+    line(0.56, 0.06, 0.56, 0.24),
+    line(0.30, 0.26, 0.72, 0.26),
+    line(0.72, 0.26, 0.90, 0.44),
+    line(0.90, 0.44, 0.90, 0.94),
+    line(0.90, 0.94, 0.30, 0.94),
+    line(0.30, 0.94, 0.30, 0.26),
+    line(0.44, 0.60, 0.76, 0.60),
+    line(0.44, 0.76, 0.76, 0.76),
 };
 
 // Four tiles in a grid: installed apps.
