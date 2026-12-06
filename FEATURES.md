@@ -2,7 +2,7 @@
 
 [Back to README](./README.md)
 
-| [Two Views](#two-views) | [Live Scanning](#live-scanning) | [Moving Around](#moving-around) | [Right-Click Menu](#right-click-menu) | [Deleting Items](#deleting-items) | [Cleanup Suggestions](#cleanup-suggestions) | [Exporting for an AI Assistant](#exporting-for-an-ai-assistant) | [How Sizes Are Counted](#how-sizes-are-counted) | [Drives](#drives) |
+| [Two Views](#two-views) | [Live Scanning](#live-scanning) | [Moving Around](#moving-around) | [Right-Click Menu](#right-click-menu) | [Deleting Items](#deleting-items) | [Cleanup Suggestions](#cleanup-suggestions) | [Installed Apps](#installed-apps) | [Exporting for an AI Assistant](#exporting-for-an-ai-assistant) | [How Sizes Are Counted](#how-sizes-are-counted) | [Drives](#drives) |
 
 ## Two Views
 
@@ -127,6 +127,30 @@ The top of the list says how much is safe to clear in total.
 Suggestions smaller than 100 MB are left out, except the Recycle Bin, temporary files, Temporary Internet Files and error reports, which show from 20 MB because Windows clears them in one click.
 After cleaning up, click **Rescan Drive** to update the sizes.
 DiskMosaic never deletes anything from this list itself.
+
+[Back to Top](#features)
+
+## Installed Apps
+
+Click **Apps** in the top bar after a scan finishes to see the installed apps, largest first.
+
+- **Windows**: the list is the one in **Settings > Apps > Installed apps**, read from the registry. System components and updates are left out.
+- **Linux**: the list is the installed packages from dpkg (Debian, Ubuntu and similar), titled **Installed Packages**.
+- **macOS**: the list is the `.app` folders in `/Applications`, when the scan includes it.
+
+Each row shows the app's name, version, publisher and folder, and its size with where the size came from:
+
+| Tag | Meaning |
+|---|---|
+| **measured** | The app's folder was in the scan, so the size is what is on the disk now |
+| **reported** | The installer's own figure, which can be missing or out of date |
+| **no size given** | The folder wasn't scanned and the installer gave no size |
+
+The bar under each row shows its size next to the largest app.
+
+- **Show** closes the list and opens the app's folder in the main view.
+- **Open Folder** opens the folder in File Explorer.
+- **Uninstall Apps** (Windows) opens **Installed apps** in Settings. Uninstall an app there instead of deleting its folder; deleting the folder leaves the app listed and can leave other files behind.
 
 [Back to Top](#features)
 

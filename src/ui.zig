@@ -27,6 +27,7 @@ const exporter = @import("export.zig");
 const layout = @import("layout.zig");
 const icons = @import("icons.zig");
 const advice = @import("advice.zig");
+const apps = @import("apps.zig");
 const palette_mod = @import("palette.zig");
 const calendar = @import("calendar.zig");
 
@@ -386,7 +387,7 @@ const weekday_names = [_][:0]const u8{ "Sunday", "Monday", "Tuesday", "Wednesday
 const nth_names = [_][:0]const u8{ "1st", "2nd", "3rd", "4th", "5th" };
 
 /// Which (if any) layer is on top of the main screen and owns input.
-const Overlay = enum { none, menu, confirm, deleting, palettes, settings, analysis };
+const Overlay = enum { none, menu, confirm, deleting, palettes, settings, analysis, apps };
 
 /// The right-click menu: what was clicked and where to draw the menu.
 const MenuState = struct {
@@ -524,6 +525,8 @@ pub const App = struct {
     menu: ?MenuState = null,
     /// Cleanup suggestions, while their dialog is open.
     analysis: ?AnalysisState = null,
+    /// Installed apps, while their dialog is open.
+    installed: ?AppsState = null,
     confirm: ?ConfirmState = null,
     delete_job: ?*DeleteJob = null,
     notice: ?Notice = null,
@@ -607,6 +610,7 @@ pub const App = struct {
         }
         self.closeConfirm();
         self.closeAnalysis();
+        self.closeApps();
         if (self.scan) |active| active.deinit();
         self.typo.deinit();
         self.nav.deinit(self.gpa);
@@ -912,6 +916,7 @@ pub const App = struct {
             .palettes => self.drawPaletteEditor(),
             .settings => self.drawSettings(),
             .analysis => self.drawAnalysis(),
+            .apps => self.drawApps(),
         }
         input_enabled = true;
 
@@ -980,6 +985,7 @@ pub const App = struct {
         if (self.editor != null) return .palettes;
         if (self.settings_open) return .settings;
         if (self.analysis != null) return .analysis;
+        if (self.installed != null) return .apps;
         if (self.menu != null) return .menu;
         return .none;
     }
@@ -1175,6 +1181,7 @@ pub const App = struct {
         const rescan = self.toolButton(&x, btn_y, .rescan, "Rescan Drive", "Rescan Drive");
         const refresh = self.toolButton(&x, btn_y, .refresh, "Rescan Folder", "Rescan Folder (F5)") or (input_enabled and rl.keyPressed(rl.key_f5));
         const analyze_clicked = self.toolButton(&x, btn_y, .analyze, "Analyze", "Analyze Drive");
+        const apps_clicked = self.toolButton(&x, btn_y, .apps, "Apps", "Installed Apps");
         const export_clicked = self.toolButton(&x, btn_y, .export_file, "Export", "Export Folder");
         const up = self.toolButton(&x, btn_y, .up, "Up", "Go Up");
         const open_settings = self.toolButton(&x, btn_y, .settings, "Settings", "Settings");
@@ -1195,6 +1202,8 @@ pub const App = struct {
             self.refreshFolder();
         } else if (analyze_clicked) {
             self.openAnalysis();
+        } else if (apps_clicked) {
+            self.openApps();
         } else if (export_clicked) {
             self.exportFolder();
         } else if (up) {
@@ -2268,6 +2277,199 @@ pub const App = struct {
         const escape = input_enabled and rl.keyPressed(rl.key_escape);
         const clicked_outside = clicked() and !rl.pointInRect(rl.mousePosition(), panel);
         if (close or escape or clicked_outside) self.closeAnalysis();
+    }
+
+    // --- installed apps --------------------------------------------------------
+
+    const AppsState = struct {
+        list: apps.List,
+        scroll: f32 = 0,
+    };
+
+    const apps_title = switch (builtin.os.tag) {
+        .windows, .macos => "Installed Apps",
+        else => "Installed Packages",
+    };
+
+    /// List the installed apps, largest first, measuring each from the scan.
+    fn openApps(self: *App) void {
+        const active = self.scan orelse return;
+        if (active.isScanning()) {
+            self.notify(.info, "A scan is still running", .{}, "List the apps once it finishes.", .{});
+            return;
+        }
+        if (self.nav.items.len == 0) return;
+        const root = self.nav.items[0];
+        var list = apps.List.init(self.gpa);
+        self.loadApps(&list, root) catch {
+            list.deinit();
+            self.notify(.failure, "Couldn't list the installed apps", .{}, "Out of memory.", .{});
+            return;
+        };
+        list.measure(root);
+        list.sortBySize();
+        self.installed = .{ .list = list };
+    }
+
+    fn loadApps(self: *App, list: *apps.List, root: *Node) !void {
+        switch (builtin.os.tag) {
+            .windows => try apps.addWindows(list),
+            .macos => if (apps.findPath(root, "/Applications")) |folder| try apps.addAppFolders(list, folder),
+            else => {
+                const text = file_dialog.readFile(self.gpa, "/var/lib/dpkg/status", 64 << 20) orelse return;
+                defer self.gpa.free(text);
+                try apps.addDpkg(list, text);
+            },
+        }
+    }
+
+    fn closeApps(self: *App) void {
+        if (self.installed) |*state| state.list.deinit();
+        self.installed = null;
+    }
+
+    const AppAction = enum { show, open };
+
+    fn drawApps(self: *App) void {
+        const state = &(self.installed orelse return);
+        const sw: f32 = @floatFromInt(rl.screenWidth());
+        const sh: f32 = @floatFromInt(rl.screenHeight());
+        rl.drawRectangle(0, 0, @intFromFloat(sw), @intFromFloat(sh), theme.overlay);
+
+        const pad = self.s(20);
+        const panel_w = @min(sw - self.s(40), self.s(820));
+        const panel_h = @min(sh - self.s(40), self.s(860));
+        const panel = rl.Rectangle{
+            .x = @round((sw - panel_w) / 2),
+            .y = @round((sh - panel_h) / 2),
+            .width = panel_w,
+            .height = panel_h,
+        };
+        rl.drawRectangleRounded(panel, 0.02, 8, theme.panel);
+        rl.drawRectangleLines(panel, 1, theme.border);
+
+        const x = panel.x + pad;
+        const content_w = panel.width - pad * 2;
+        var y = panel.y + pad;
+        var buf: [512]u8 = undefined;
+        var fit_buf: [512]u8 = undefined;
+
+        self.typo.draw(apps_title, x, y, text_heading, theme.text);
+        y += self.typo.pxF(text_heading) + self.s(8);
+
+        const items = state.list.items.items;
+        var total_buf: [32]u8 = undefined;
+        const total = format.bytesZ(&total_buf, state.list.total());
+        const summary = if (items.len == 0)
+            printZ(&buf, "No installed apps were found.", .{})
+        else switch (builtin.os.tag) {
+            .windows => printZ(&buf, "{d} apps, {s} in all. Measured sizes come from this scan; the rest are what the installer reported.", .{ items.len, total }),
+            .macos => printZ(&buf, "{d} apps in /Applications, {s} in all.", .{ items.len, total }),
+            else => printZ(&buf, "{d} packages, {s} in all, as dpkg reports them.", .{ items.len, total }),
+        };
+        self.typo.draw(self.typo.fit(&fit_buf, summary, content_w, text_status), x, y, text_status, theme.text_dim);
+        y += self.typo.pxF(text_status) + self.s(14);
+
+        // Footer first, so the list knows how much room it has.
+        const btn_h = self.typo.pxF(text_body) + self.s(16);
+        const footer_y = panel.y + panel.height - pad - btn_h;
+        const list = rl.Rectangle{ .x = panel.x + 1, .y = y, .width = panel.width - 2, .height = footer_y - self.s(12) - y };
+        rl.drawLine(.{ .x = panel.x + 1, .y = list.y }, .{ .x = panel.x + panel.width - 1, .y = list.y }, 1, theme.border);
+        rl.drawLine(.{ .x = panel.x + 1, .y = list.y + list.height }, .{ .x = panel.x + panel.width - 1, .y = list.y + list.height }, 1, theme.border);
+
+        var right = panel.x + panel.width - pad;
+        const close = self.toolButton(&right, footer_y, .close, "Close", "Close");
+        const uninstall = builtin.os.tag == .windows and self.toolButton(&right, footer_y, .apps, "Uninstall Apps", "Open Installed apps in Settings");
+        const hint = if (builtin.os.tag == .windows)
+            "Uninstall an app instead of deleting its folder."
+        else
+            "Remove an app with your package manager, not by deleting its files.";
+        self.typo.drawCentered(self.typo.fit(&fit_buf, hint, right - x - self.s(10), text_small), x, footer_y, btn_h, text_small, theme.text_dim);
+
+        // Scrollable rows, one per app.
+        const row_h = self.s(12) * 2 + @max(btn_h, self.typo.pxF(text_body) + self.s(4) + self.typo.pxF(text_small));
+        const max_scroll = @max(0, @as(f32, @floatFromInt(items.len)) * row_h - list.height);
+        if (hovering(list)) state.scroll -= wheel() * self.s(60);
+        state.scroll = std.math.clamp(state.scroll, 0, max_scroll);
+
+        const largest: f32 = if (items.len > 0) @floatFromInt(@max(1, items[0].size())) else 1;
+        const saved_input = input_enabled;
+        input_enabled = saved_input and rl.pointInRect(rl.mousePosition(), list);
+        rl.beginScissor(@intFromFloat(list.x), @intFromFloat(list.y + 1), @intFromFloat(list.width), @intFromFloat(@max(0, list.height - 1)));
+        var action: ?struct { kind: AppAction, app: apps.App } = null;
+        const first: usize = @intFromFloat(@floor(state.scroll / row_h));
+        var i = first;
+        while (i < items.len) : (i += 1) {
+            const ry = list.y + @as(f32, @floatFromInt(i)) * row_h - state.scroll;
+            if (ry > list.y + list.height) break;
+            const app = items[i];
+            const fraction = @as(f32, @floatFromInt(app.size())) / largest;
+            if (self.drawAppRow(app, fraction, x, ry, content_w, row_h)) |kind| action = .{ .kind = kind, .app = app };
+            if (i + 1 < items.len) rl.drawLine(.{ .x = x, .y = ry + row_h }, .{ .x = x + content_w, .y = ry + row_h }, 1, theme.border);
+        }
+        rl.endScissor();
+        input_enabled = saved_input;
+
+        if (action) |a| switch (a.kind) {
+            .show => if (a.app.node) |node| {
+                self.showNode(node);
+                self.closeApps();
+                return;
+            },
+            .open => shell.openFolder(self.gpa, a.app.location) catch {
+                self.notify(.failure, "Couldn't open the folder", .{}, "{s}", .{a.app.location});
+            },
+        };
+        if (uninstall) self.launchTool("ms-settings:appsfeatures", "Installed apps");
+
+        const escape = input_enabled and rl.keyPressed(rl.key_escape);
+        const clicked_outside = clicked() and !rl.pointInRect(rl.mousePosition(), panel);
+        if (close or escape or clicked_outside) self.closeApps();
+    }
+
+    /// One app: name and version, publisher and folder, size and buttons.
+    fn drawAppRow(self: *App, app: apps.App, fraction: f32, x: f32, y: f32, w: f32, h: f32) ?AppAction {
+        var buf: [512]u8 = undefined;
+        var fit_buf: [512]u8 = undefined;
+
+        // A bar along the bottom, as long as the app is large next to the largest.
+        rl.drawRectangleRec(.{ .x = x, .y = y + h - self.s(4), .width = @max(1, w * std.math.clamp(fraction, 0, 1)), .height = self.s(2) }, rl.fade(theme.accent, 0.6));
+
+        // Buttons on the right, centered.
+        const btn_h = self.typo.pxF(text_body) + self.s(16);
+        var right = x + w;
+        const btn_y = @round(y + (h - btn_h) / 2);
+        var result: ?AppAction = null;
+        if (app.location.len > 0 and self.toolButton(&right, btn_y, .open_folder, "Open Folder", "Open Folder")) result = .open;
+        if (app.node != null and self.toolButton(&right, btn_y, .show, "Show", "Show in DiskMosaic")) result = .show;
+
+        // Size, with where it came from underneath.
+        var size_buf: [32]u8 = undefined;
+        const size = if (app.size() > 0) format.bytesZ(&size_buf, app.size()) else "Unknown";
+        const source: [:0]const u8 = if (app.measured()) "measured" else if (app.reported > 0) "reported" else "no size given";
+        const size_col = self.s(110);
+        const size_right = right - self.s(4);
+        const text_h = self.typo.pxF(text_body) + self.s(4) + self.typo.pxF(text_small);
+        const ty = @round(y + (h - text_h) / 2);
+        self.typo.draw(size, size_right - self.typo.measure(size, text_body), ty, text_body, if (app.size() > 0) theme.accent else theme.text_dim);
+        const sub_y = ty + self.typo.pxF(text_body) + self.s(4);
+        self.typo.draw(source, size_right - self.typo.measure(source, text_small), sub_y, text_small, theme.text_dim);
+
+        // Name and version, then publisher and folder.
+        const text_w = size_right - size_col - self.s(12) - x;
+        const name = if (app.version.len > 0)
+            printZ(&buf, "{s}  {s}", .{ app.name, app.version })
+        else
+            printZ(&buf, "{s}", .{app.name});
+        self.typo.draw(self.typo.fit(&fit_buf, name, text_w, text_body), x, ty, text_body, theme.text);
+        const detail = if (app.publisher.len > 0 and app.location.len > 0)
+            printZ(&buf, "{s}  ·  {s}", .{ app.publisher, app.location })
+        else if (app.publisher.len > 0)
+            printZ(&buf, "{s}", .{app.publisher})
+        else
+            printZ(&buf, "{s}", .{app.location});
+        self.typo.draw(self.typo.fit(&fit_buf, detail, text_w, text_small), x, sub_y, text_small, theme.text_dim);
+        return result;
     }
 
     /// Start a Windows cleanup tool for a suggestion.

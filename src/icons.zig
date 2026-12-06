@@ -32,6 +32,7 @@ pub const Icon = enum {
     squares,
     circles,
     spheres,
+    apps,
 
     pub fn shapes(self: Icon) []const Shape {
         return switch (self) {
@@ -58,6 +59,7 @@ pub const Icon = enum {
             .system_theme => &system_theme_shapes,
             .squares => &squares_shapes,
             .circles => &circles_shapes,
+            .apps => &apps_shapes,
             .spheres => &spheres_shapes,
         };
     }
@@ -159,6 +161,19 @@ const export_shapes = [_]Shape{
     line(0.5, 0.08, 0.5, 0.64),
     head(0.5, 0.66, 90, 0.28),
 };
+
+// Four tiles in a grid: installed apps.
+const apps_shapes = squareOutline(0.10, 0.10, 0.36) ++ squareOutline(0.54, 0.10, 0.36) ++
+    squareOutline(0.10, 0.54, 0.36) ++ squareOutline(0.54, 0.54, 0.36);
+
+fn squareOutline(x: f32, y: f32, side: f32) [4]Shape {
+    return .{
+        line(x, y, x + side, y),
+        line(x + side, y, x + side, y + side),
+        line(x + side, y + side, x, y + side),
+        line(x, y + side, x, y),
+    };
+}
 
 // A magnifying glass: look for things to clean up.
 const analyze_shapes = [_]Shape{

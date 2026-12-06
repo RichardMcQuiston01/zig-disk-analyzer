@@ -44,6 +44,7 @@ The raylib copy in `vendor/raylib` uses the zlib license. Its terms are in `vend
 | `src/layout.zig` | The math that sizes the drive buttons to fit the window |
 | `src/export.zig` | Builds the JSON summary that **Export** saves |
 | `src/advice.zig` | The rules behind **Analyze**'s cleanup suggestions |
+| `src/apps.zig` | Lists the installed apps (registry, dpkg or `/Applications`) and finds each one's folder in the scan |
 | `src/icons.zig` | The button icons, drawn as lines and circles |
 | `src/shell.zig` | Opens folders, shows files, and moves items to the Recycle Bin |
 | `src/trash.zig` | Moves items to the Trash on Linux (the freedesktop.org layout) and macOS |
