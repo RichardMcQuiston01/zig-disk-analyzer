@@ -399,6 +399,14 @@ const Overlay = enum { none, menu, bar_menu, about, confirm, deleting, palettes,
 const BarMenu = enum { file, edit, tools, help };
 const bar_menu_titles = [_][:0]const u8{ "File", "Edit", "Tools", "Help" };
 
+/// The key menu shortcuts use: Cmd on macOS, Ctrl elsewhere.
+const command_key = if (builtin.os.tag == .macos) "Cmd" else "Ctrl";
+
+fn commandKeyDown() bool {
+    if (builtin.os.tag == .macos) return rl.keyDown(rl.key_left_super) or rl.keyDown(rl.key_right_super);
+    return rl.keyDown(rl.key_left_control) or rl.keyDown(rl.key_right_control);
+}
+
 /// What a menu bar item does.
 const BarAction = enum { export_folder, quit, settings, analyze, changes, apps, files, dupes, about };
 
@@ -499,6 +507,8 @@ pub const App = struct {
     settings_tab: SettingsTab = .general,
     /// The menu bar menu that is open, if any.
     bar_menu: ?BarMenu = null,
+    /// The item picked with the arrow keys in the open menu, if any.
+    bar_highlight: ?usize = null,
     about_open: bool = false,
     /// Set by File > Quit; the main loop ends after this frame.
     quit: bool = false,
@@ -951,6 +961,7 @@ pub const App = struct {
             .browsing => self.drawBrowser(),
         }
         self.drawMenuBar();
+        self.takeShortcuts(top_at_start);
 
         self.drawFooter();
 
@@ -1243,8 +1254,60 @@ pub const App = struct {
             const hovered = hovering(r);
             if (hovered) rl.drawRectangleRec(r, theme.panel_alt);
             self.typo.drawCentered(title, r.x + self.s(10), r.y, r.height, text_body, theme.text);
-            if (hovered and clicked()) self.bar_menu = @enumFromInt(i);
+            if (hovered and clicked()) self.openBarMenu(@enumFromInt(i), false);
         }
+    }
+
+    /// Open `menu`. From the keyboard, its first usable item is picked so
+    /// the arrow keys and Enter work at once.
+    fn openBarMenu(self: *App, menu: BarMenu, from_keyboard: bool) void {
+        self.bar_menu = menu;
+        self.bar_highlight = null;
+        if (from_keyboard) {
+            var buf: [6]BarItem = undefined;
+            self.bar_highlight = stepHighlight(self.barItems(menu, &buf), null, 1);
+        }
+    }
+
+    /// The next usable item after `from` in direction `dir` (1 or -1),
+    /// wrapping around. With no `from`, the first (or last) usable item.
+    fn stepHighlight(items: []const BarItem, from: ?usize, dir: i2) ?usize {
+        const n = items.len;
+        if (n == 0) return null;
+        var i: usize = if (from) |f| f else if (dir > 0) n - 1 else 0;
+        for (0..n) |_| {
+            i = if (dir > 0) (i + 1) % n else (i + n - 1) % n;
+            if (items[i].enabled) return i;
+        }
+        return null;
+    }
+
+    /// Ctrl (Cmd on macOS) shortcuts, and Alt plus a menu's first letter.
+    /// They work on the main screen and while a menu is open, not over
+    /// dialogs.
+    fn takeShortcuts(self: *App, top_at_start: Overlay) void {
+        if (top_at_start != .none and top_at_start != .bar_menu) return;
+        const command = commandKeyDown();
+        const alt = rl.keyDown(rl.key_left_alt) or rl.keyDown(rl.key_right_alt);
+        // Ctrl+Alt is AltGr on many keyboards, so it means neither.
+        if (command and !alt) {
+            if (rl.keyPressed(rl.key_q)) return self.runBarAction(.quit);
+            if (rl.keyPressed(rl.key_comma)) return self.runBarAction(.settings);
+            if (rl.keyPressed(rl.key_e) and self.canExport()) return self.runBarAction(.export_folder);
+        }
+        if (alt and !command) {
+            const keys = [_]c_int{ rl.key_f, rl.key_e, rl.key_t, rl.key_h };
+            for (keys, 0..) |key, i| {
+                if (!rl.keyPressed(key)) continue;
+                const menu: BarMenu = @enumFromInt(i);
+                if (self.bar_menu == menu) self.bar_menu = null else self.openBarMenu(menu, true);
+                return;
+            }
+        }
+    }
+
+    fn canExport(self: *const App) bool {
+        return self.mode == .browsing and self.hasFinishedScan();
     }
 
     const BarItem = struct {
@@ -1253,18 +1316,24 @@ pub const App = struct {
         enabled: bool = true,
         /// Shown on the right, e.g. why the item is off.
         hint: [:0]const u8 = "",
+        /// Shown on the right while the item is on.
+        shortcut: [:0]const u8 = "",
         separator_before: bool = false,
+
+        fn rightText(item: BarItem) [:0]const u8 {
+            return if (item.enabled) item.shortcut else item.hint;
+        }
     };
 
     fn barItems(self: *const App, menu: BarMenu, buf: *[6]BarItem) []const BarItem {
         const scanned = self.hasFinishedScan();
         const items: []const BarItem = switch (menu) {
             .file => &.{
-                .{ .label = "Export Folder...", .action = .export_folder, .enabled = self.mode == .browsing and scanned, .hint = if (self.mode == .browsing and scanned) "" else "Open a folder first" },
-                .{ .label = "Quit", .action = .quit, .separator_before = true },
+                .{ .label = "Export Folder...", .action = .export_folder, .enabled = self.canExport(), .hint = "Open a folder first", .shortcut = command_key ++ "+E" },
+                .{ .label = "Quit", .action = .quit, .separator_before = true, .shortcut = command_key ++ "+Q" },
             },
             .edit => &.{
-                .{ .label = "Settings...", .action = .settings },
+                .{ .label = "Settings...", .action = .settings, .shortcut = command_key ++ "+," },
             },
             .tools => &.{
                 .{ .label = "Analyze Drive", .action = .analyze, .enabled = scanned, .hint = if (scanned) "" else "Scan a drive first" },
@@ -1284,15 +1353,26 @@ pub const App = struct {
     /// The open menu's items, under its title. Moving to another title
     /// opens that menu instead.
     fn drawBarMenu(self: *App) void {
-        const menu = self.bar_menu orelse return;
+        var menu = self.bar_menu orelse return;
         const sw: f32 = @floatFromInt(rl.screenWidth());
+        const menu_count = bar_menu_titles.len;
+
+        // Left and Right move to the next menu.
+        if (input_enabled and (rl.keyPressedOrRepeat(rl.key_left) or rl.keyPressedOrRepeat(rl.key_right))) {
+            const step: usize = if (rl.keyPressedOrRepeat(rl.key_right)) 1 else menu_count - 1;
+            menu = @enumFromInt((@intFromEnum(menu) + step) % menu_count);
+            self.openBarMenu(menu, true);
+        }
 
         // The titles again, so the open one shows and the others respond.
+        // Only a mouse that moves switches menus, so a resting pointer does
+        // not undo a switch made with the keyboard.
+        const mouse_moved = rl.mouseMoved();
         for (bar_menu_titles, 0..) |title, i| {
             const r = self.barTitleRect(i);
             const is_open = i == @intFromEnum(menu);
-            if (hovering(r) and !is_open) {
-                self.bar_menu = @enumFromInt(i);
+            if (hovering(r) and !is_open and mouse_moved) {
+                self.openBarMenu(@enumFromInt(i), false);
                 return;
             }
             if (is_open) {
@@ -1312,8 +1392,21 @@ pub const App = struct {
         const sep_h = self.s(9);
         var w = self.s(220);
         for (items) |item| {
-            const hint_w = if (item.hint.len > 0) self.typo.measure(item.hint, text_small) + self.s(24) else 0;
-            w = @max(w, self.typo.measure(item.label, text_body) + hint_w + pad_x * 2);
+            const right = item.rightText();
+            const right_w = if (right.len > 0) self.typo.measure(right, text_small) + self.s(24) else 0;
+            w = @max(w, self.typo.measure(item.label, text_body) + right_w + pad_x * 2);
+        }
+
+        // Up and Down pick an item, Enter runs it.
+        var chosen: ?BarAction = null;
+        if (input_enabled) {
+            if (rl.keyPressedOrRepeat(rl.key_down)) self.bar_highlight = stepHighlight(items, self.bar_highlight, 1);
+            if (rl.keyPressedOrRepeat(rl.key_up)) self.bar_highlight = stepHighlight(items, self.bar_highlight, -1);
+            if (rl.keyPressed(rl.key_enter) or rl.keyPressed(rl.key_kp_enter)) {
+                if (self.bar_highlight) |i| {
+                    if (i < items.len and items[i].enabled) chosen = items[i].action;
+                }
+            }
         }
         var h = self.s(8);
         for (items) |item| h += item_h + (if (item.separator_before) sep_h else 0);
@@ -1323,9 +1416,8 @@ pub const App = struct {
         rl.drawRectangleRec(panel, theme.tooltip);
         rl.drawRectangleLines(panel, 1, theme.border);
 
-        var chosen: ?BarAction = null;
         var iy = panel.y + self.s(4);
-        for (items) |item| {
+        for (items, 0..) |item, index| {
             if (item.separator_before) {
                 const ly = iy + sep_h / 2;
                 rl.drawLine(.{ .x = x + self.s(8), .y = ly }, .{ .x = x + w - self.s(8), .y = ly }, 1, theme.border);
@@ -1333,11 +1425,13 @@ pub const App = struct {
             }
             const r = rl.Rectangle{ .x = x + self.s(4), .y = iy, .width = w - self.s(8), .height = item_h };
             const hovered = item.enabled and hovering(r);
-            if (hovered) rl.drawRectangleRounded(r, 0.2, 4, theme.panel_alt);
+            if (hovered and mouse_moved) self.bar_highlight = index;
+            if (self.bar_highlight == index) rl.drawRectangleRounded(r, 0.2, 4, theme.panel_alt);
             self.typo.drawCentered(item.label, x + pad_x, iy, item_h, text_body, if (item.enabled) theme.text else rl.fade(theme.text_dim, 0.7));
-            if (item.hint.len > 0) {
-                const hint_x = x + w - pad_x - self.typo.measure(item.hint, text_small);
-                self.typo.drawCentered(item.hint, hint_x, iy, item_h, text_small, theme.text_dim);
+            const right = item.rightText();
+            if (right.len > 0) {
+                const right_x = x + w - pad_x - self.typo.measure(right, text_small);
+                self.typo.drawCentered(right, right_x, iy, item_h, text_small, theme.text_dim);
             }
             if (hovered and clicked()) chosen = item.action;
             iy += item_h;
@@ -1352,6 +1446,7 @@ pub const App = struct {
 
     fn runBarAction(self: *App, action: BarAction) void {
         self.bar_menu = null;
+        self.bar_highlight = null;
         switch (action) {
             .export_folder => self.exportFolder(),
             .quit => self.quit = true,

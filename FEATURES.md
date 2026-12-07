@@ -66,6 +66,22 @@ The menu bar along the top of the window holds what isn't needed all the time:
 
 Click a menu's name to open it, then move along the bar to open the others. An item that can't be used yet is grayed out and says why. Esc or a click elsewhere closes the menu.
 
+#### Keyboard Shortcuts
+
+| Keys | Does |
+|---|---|
+| Ctrl+Q | Quit |
+| Ctrl+, | Open Settings |
+| Ctrl+E | Export the open folder |
+| F5 | Rescan the open folder |
+| Alt+F, Alt+E, Alt+T, Alt+H | Open the File, Edit, Tools or Help menu |
+| Up, Down | Move between a menu's items |
+| Left, Right | Move to the next menu |
+| Enter | Run the picked item |
+| Esc | Close the menu |
+
+On macOS, use Cmd in place of Ctrl. A menu item shows its shortcut on the right. The shortcuts work on the main screen, not while a window such as Settings is open.
+
 The drive list has the same tools as cards under the drives, under **Tools**, so you can use them without scanning first.
 
 [Back to Top](#features)
