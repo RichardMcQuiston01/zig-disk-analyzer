@@ -395,7 +395,7 @@ const weekday_names = [_][:0]const u8{ "Sunday", "Monday", "Tuesday", "Wednesday
 const nth_names = [_][:0]const u8{ "1st", "2nd", "3rd", "4th", "5th" };
 
 /// Which (if any) layer is on top of the main screen and owns input.
-const Overlay = enum { none, menu, bar_menu, about, confirm, deleting, palettes, settings, analysis, apps, files, old, find, dupes, changes, move, move_back, moving };
+const Overlay = enum { none, menu, bar_menu, about, confirm, deleting, palettes, settings, analysis, apps, files, types, old, find, dupes, changes, move, move_back, moving };
 
 /// The menus along the top of the window.
 const BarMenu = enum { file, edit, tools, help };
@@ -410,7 +410,7 @@ fn commandKeyDown() bool {
 }
 
 /// What a menu bar item does.
-const BarAction = enum { export_folder, quit, settings, analyze, changes, apps, files, old, find, dupes, about };
+const BarAction = enum { export_folder, quit, settings, analyze, changes, apps, files, types, old, find, dupes, about };
 
 /// The tabs of the Settings dialog.
 const SettingsTab = enum { general, visualization, theme };
@@ -570,6 +570,8 @@ pub const App = struct {
     /// The largest files, while their dialog is open.
     largest_files: ?FilesState = null,
     old_files: ?OldState = null,
+    /// File Types: how much space each kind of file takes.
+    file_types: ?largest_mod.Report = null,
     /// Find by Name, while open.
     find: ?FindState = null,
     /// What was last searched for, kept so reopening Find shows it again.
@@ -678,6 +680,7 @@ pub const App = struct {
         self.closeFiles();
         self.closeFind();
         self.closeOld();
+        self.closeTypes();
         self.closeDupes();
         self.clearChanges();
         if (self.scan) |active| active.deinit();
@@ -1002,6 +1005,7 @@ pub const App = struct {
             .analysis => self.drawAnalysis(),
             .apps => self.drawApps(),
             .files => self.drawFiles(),
+            .types => self.drawTypes(),
             .old => self.drawOld(),
             .find => self.drawFind(),
             .dupes => self.drawDupes(),
@@ -1082,6 +1086,7 @@ pub const App = struct {
         if (self.analysis != null) return .analysis;
         if (self.installed != null) return .apps;
         if (self.largest_files != null) return .files;
+        if (self.file_types != null) return .types;
         if (self.old_files != null) return .old;
         if (self.find != null) return .find;
         if (self.dupes != null) return .dupes;
@@ -1366,6 +1371,7 @@ pub const App = struct {
                 .{ .label = "What Changed", .action = .changes, .enabled = self.hasComparison(), .hint = self.changesHint() },
                 .{ .label = "Installed Apps", .action = .apps },
                 .{ .label = "Largest Files", .action = .files, .enabled = scanned, .hint = if (scanned) "" else "Scan a drive first" },
+                .{ .label = "File Types", .action = .types, .enabled = scanned, .hint = "Scan a drive first" },
                 .{ .label = "Old Files", .action = .old, .enabled = scanned, .hint = "Scan a drive first" },
                 .{ .label = "Find by Name...", .action = .find, .enabled = scanned, .hint = "Scan a drive first", .shortcut = command_key ++ "+F" },
                 .{ .label = "Duplicate Finder", .action = .dupes },
@@ -1483,6 +1489,7 @@ pub const App = struct {
             .changes => self.changes_open = self.hasComparison(),
             .apps => self.openApps(),
             .files => self.openFiles(),
+            .types => self.openTypes(),
             .old => self.openOld(),
             .find => self.openFind(),
             .dupes => self.openDupes(),
@@ -4318,6 +4325,155 @@ pub const App = struct {
     fn closeFiles(self: *App) void {
         if (self.largest_files) |*state| state.report.deinit(self.gpa);
         self.largest_files = null;
+    }
+
+    // --- file types -----------------------------------------------------------
+
+    /// One walk gives both this view and Largest Files, so picking a kind
+    /// here hands the same report over with that kind chosen.
+    fn openTypes(self: *App) void {
+        const active = self.scan orelse return;
+        if (active.isScanning()) {
+            self.notify(.info, "A scan is still running", .{}, "See file types once it finishes.", .{});
+            return;
+        }
+        if (self.nav.items.len == 0) return;
+        self.file_types = largest_mod.find(self.gpa, self.nav.items[0]) catch {
+            self.notify(.failure, "Couldn't count file types", .{}, "Out of memory.", .{});
+            return;
+        };
+    }
+
+    fn closeTypes(self: *App) void {
+        if (self.file_types) |*report| report.deinit(self.gpa);
+        self.file_types = null;
+    }
+
+    fn drawTypes(self: *App) void {
+        const report = &(self.file_types orelse return);
+        const sw: f32 = @floatFromInt(rl.screenWidth());
+        const sh: f32 = @floatFromInt(rl.screenHeight());
+        rl.drawRectangle(0, 0, @intFromFloat(sw), @intFromFloat(sh), theme.overlay);
+
+        const pad = self.s(20);
+        const btn_h = self.typo.pxF(text_body) + self.s(16);
+        const row_h = self.typo.pxF(text_body) + self.typo.pxF(text_small) + self.s(22);
+
+        // The kinds that have files, most space first.
+        var order: [file_types.kind_count]file_types.Kind = undefined;
+        var shown: usize = 0;
+        for (std.enums.values(file_types.Kind)) |kind| {
+            if (report.get(kind).count > 0) {
+                order[shown] = kind;
+                shown += 1;
+            }
+        }
+        const Sort = struct {
+            fn bigger(r: *const largest_mod.Report, a: file_types.Kind, b: file_types.Kind) bool {
+                return r.get(a).bytes > r.get(b).bytes;
+            }
+        };
+        std.mem.sort(file_types.Kind, order[0..shown], report, Sort.bigger);
+
+        const panel_w = @min(sw - self.s(40), self.s(680));
+        const content_h = self.typo.pxF(text_heading) + self.s(10) + self.typo.pxF(text_status) + self.s(14) +
+            @as(f32, @floatFromInt(@max(shown, 1))) * row_h + self.s(14) + btn_h;
+        const panel_h = @min(sh - self.s(40), content_h + pad * 2);
+        const panel = rl.Rectangle{
+            .x = @round((sw - panel_w) / 2),
+            .y = @round((sh - panel_h) / 2),
+            .width = panel_w,
+            .height = panel_h,
+        };
+        rl.drawRectangleRounded(panel, 0.02, 8, theme.panel);
+        rl.drawRectangleLines(panel, 1, theme.border);
+
+        const x = panel.x + pad;
+        const content_w = panel.width - pad * 2;
+        var y = panel.y + pad;
+        var buf: [256]u8 = undefined;
+        var fit_buf: [256]u8 = undefined;
+
+        self.typo.draw("File Types", x, y, text_heading, theme.text);
+        y += self.typo.pxF(text_heading) + self.s(10);
+
+        const all = report.get(null);
+        var total_buf: [32]u8 = undefined;
+        const summary = printZ(&buf, "{d} files in {s}, {s} in all.", .{ all.count, self.nav.items[0].name, format.bytes(&total_buf, all.bytes) });
+        self.typo.draw(self.typo.fit(&fit_buf, summary, content_w, text_status), x, y, text_status, theme.text_dim);
+        y += self.typo.pxF(text_status) + self.s(14);
+
+        // One row per kind: a color swatch, name and count, a bar, size and share.
+        const tiles = self.tilePalette();
+        const biggest: f64 = if (shown == 0) 1 else @floatFromInt(@max(1, report.get(order[0]).bytes));
+        const footer_y = panel.y + panel.height - pad - btn_h;
+        var picked: ?file_types.Kind = null;
+        for (order[0..shown]) |kind| {
+            if (y + row_h > footer_y - self.s(8)) break;
+            const top = report.get(kind);
+            const row = rl.Rectangle{ .x = x - self.s(8), .y = y, .width = content_w + self.s(16), .height = row_h };
+            const hovered = hovering(row);
+            if (hovered) rl.drawRectangleRounded(row, 0.15, 6, theme.panel_alt);
+            if (hovered and clicked()) picked = kind;
+
+            const color = toColor(kindColor(tiles, kind));
+            const box = @round(self.typo.pxF(text_body) * 0.9);
+            const swatch = rl.Rectangle{ .x = x, .y = @round(y + self.s(10)), .width = box, .height = box };
+            rl.drawRectangleRec(swatch, color);
+            rl.drawRectangleLines(swatch, 1, theme.border);
+
+            const text_x = x + box + self.s(10);
+            var label_buf: [32]u8 = undefined;
+            self.typo.draw(printZ(&label_buf, "{s}", .{kind.label()}), text_x, y + self.s(8), text_body, theme.text);
+            var count_buf: [48]u8 = undefined;
+            const count = printZ(&count_buf, "{d} file{s}", .{ top.count, if (top.count == 1) "" else "s" });
+            self.typo.draw(count, text_x, y + self.s(10) + self.typo.pxF(text_body), text_small, theme.text_dim);
+
+            // Size and share on the right, the bar between.
+            var size_buf: [32]u8 = undefined;
+            const pct: f64 = if (all.bytes == 0) 0 else @as(f64, @floatFromInt(top.bytes)) * 100 / @as(f64, @floatFromInt(all.bytes));
+            var right_buf: [64]u8 = undefined;
+            const right_text = if (pct > 0 and pct < 1)
+                printZ(&right_buf, "{s}  ·  <1%", .{format.bytes(&size_buf, top.bytes)})
+            else
+                printZ(&right_buf, "{s}  ·  {d:.0}%", .{ format.bytes(&size_buf, top.bytes), pct });
+            self.typo.drawCentered(right_text, x + content_w - self.typo.measure(right_text, text_body), y, row_h, text_body, theme.text);
+            // The widest this column gets, so every bar ends at the same place.
+            const right_w = self.typo.measure("999.9 MB  ·  100%", text_body);
+
+            const bar_x = text_x + self.s(130);
+            const bar_room = x + content_w - right_w - self.s(16) - bar_x;
+            if (bar_room > self.s(20)) {
+                const bar_h = self.s(8);
+                const bar_y = @round(y + (row_h - bar_h) / 2);
+                rl.drawRectangleRounded(.{ .x = bar_x, .y = bar_y, .width = bar_room, .height = bar_h }, 0.5, 4, theme.bar);
+                const frac: f32 = @floatCast(@as(f64, @floatFromInt(top.bytes)) / biggest);
+                rl.drawRectangleRounded(.{ .x = bar_x, .y = bar_y, .width = @max(bar_h, bar_room * frac), .height = bar_h }, 0.5, 4, color);
+            }
+            y += row_h;
+        }
+        if (shown == 0) self.typo.draw("No files.", x, y, text_body, theme.text_dim);
+
+        var right = panel.x + panel.width - pad;
+        const close = self.toolButton(&right, footer_y, .close, "Close", "Close");
+        self.typo.drawCentered(
+            self.typo.fit(&fit_buf, "Click a kind to list its largest files. The kind comes from the extension.", right - x - self.s(10), text_small),
+            x,
+            footer_y,
+            btn_h,
+            text_small,
+            theme.text_dim,
+        );
+
+        if (picked) |kind| {
+            // Hand the report to Largest Files, which now owns it.
+            self.largest_files = .{ .report = report.*, .filter = kind };
+            self.file_types = null;
+            return;
+        }
+        const escape = input_enabled and rl.keyPressed(rl.key_escape);
+        const clicked_outside = clicked() and !rl.pointInRect(rl.mousePosition(), panel);
+        if (close or escape or clicked_outside) self.closeTypes();
     }
 
     // --- old files ------------------------------------------------------------
