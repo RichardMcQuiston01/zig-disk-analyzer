@@ -2,7 +2,7 @@
 
 [Back to README](./README.md)
 
-| [Two Views](#two-views) | [Live Scanning](#live-scanning) | [Moving Around](#moving-around) | [Right-Click Menu](#right-click-menu) | [Deleting Items](#deleting-items) | [Cleanup Suggestions](#cleanup-suggestions) | [Installed Apps](#installed-apps) | [Moving Apps to Another Drive](#moving-apps-to-another-drive) | [Largest Files](#largest-files) | [Find by Name](#find-by-name) | [What Changed](#what-changed) | [Duplicate Finder](#duplicate-finder) | [Exporting for an AI Assistant](#exporting-for-an-ai-assistant) | [How Sizes Are Counted](#how-sizes-are-counted) | [Drives](#drives) |
+| [Two Views](#two-views) | [Live Scanning](#live-scanning) | [Moving Around](#moving-around) | [Right-Click Menu](#right-click-menu) | [Deleting Items](#deleting-items) | [Cleanup Suggestions](#cleanup-suggestions) | [Installed Apps](#installed-apps) | [Moving Apps to Another Drive](#moving-apps-to-another-drive) | [Largest Files](#largest-files) | [Old Files](#old-files) | [Find by Name](#find-by-name) | [What Changed](#what-changed) | [Duplicate Finder](#duplicate-finder) | [Exporting for an AI Assistant](#exporting-for-an-ai-assistant) | [How Sizes Are Counted](#how-sizes-are-counted) | [Drives](#drives) |
 
 ## Two Views
 
@@ -61,7 +61,7 @@ The menu bar along the top of the window holds what isn't needed all the time:
 |---|---|
 | **File** | **Export Folder...** (while a folder is open), **Quit** |
 | **Edit** | **Settings...** |
-| **Tools** | **Analyze Drive**, **Largest Files** and **Find by Name...** (after a scan), **What Changed** (after a second scan of a drive), **Installed Apps**, **Duplicate Finder** |
+| **Tools** | **Analyze Drive**, **Largest Files**, **Old Files** and **Find by Name...** (after a scan), **What Changed** (after a second scan of a drive), **Installed Apps**, **Duplicate Finder** |
 | **Help** | **About DiskMosaic**: the version, and a **GitHub** link that opens this project's page in your browser |
 
 Click a menu's name to open it, then move along the bar to open the others. An item that can't be used yet is grayed out and says why. Esc or a click elsewhere closes the menu.
@@ -299,6 +299,19 @@ Each row shows the file's name, its folder, when it last changed, its size and i
 - **Show** closes the list and opens the file's folder in the main view.
 - **Show in Folder** opens its folder in File Explorer with the file selected.
 - **Delete** moves it to the Recycle Bin (or Trash), after the usual confirmation.
+
+[Back to Top](#features)
+
+## Old Files
+
+Pick **Tools > Old Files** after a scan finishes to see the largest files that haven't changed in a long time. Forgotten installers, old videos and disk images often turn up here.
+
+The buttons along the top pick how old: **1 year or more**, **2 years or more** (the default) or **5 years or more**. The line under them gives how many files that old there are and their total size. The 500 largest are listed.
+
+- A file's age is the time since it was last changed, as File Explorer shows under *Date modified*. Old doesn't mean unused, so check before deleting.
+- Files dated before 1981 are left out. Files unpacked from zip files, such as Python packages, often carry the zip format's earliest date, January 1980, which says nothing about their real age.
+
+The rows and their **Show**, **Show in Folder** and **Delete** buttons work as in [Largest Files](#largest-files).
 
 [Back to Top](#features)
 

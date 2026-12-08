@@ -134,6 +134,7 @@ The buttons along the top show icons. Rest the mouse on one to see its name.
 | See what is safe to clean up | Pick **Tools > Analyze Drive** after a scan |
 | See which apps take the most space | Pick **Tools > Installed Apps**, or click it under **Tools** on the drive list |
 | Find the largest files on the drive | Pick **Tools > Largest Files** after a scan |
+| Find large files you haven't touched in years | Pick **Tools > Old Files** after a scan |
 | Find files or folders by name | Press Ctrl+F (or pick **Tools > Find by Name...**) after a scan, then type part of a name or a pattern like `*.iso` |
 | See what grew since the last scan | Scan the drive again, then pick **Tools > What Changed** |
 | Find photos, videos and other files saved twice | Pick **Tools > Duplicate Finder**, or click it under **Tools** on the drive list |

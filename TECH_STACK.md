@@ -47,6 +47,7 @@ The raylib copy in `vendor/raylib` uses the zlib license. Its terms are in `vend
 | `src/apps.zig` | Lists the installed apps (registry, dpkg or `/Applications`) and finds each one's folder in the scan |
 | `src/largest.zig` | Finds the largest files in the scan, overall and by kind, for **Largest Files** |
 | `src/search.zig` | Matches names against a search or `*`/`?` pattern and lists the matches, for **Find by Name** |
+| `src/old_files.zig` | Lists the largest files not changed in 1, 2 or 5 years, for **Old Files** |
 | `src/changes.zig` | Saves folder sizes after each whole-drive scan and compares them with the scan before, for **What Changed** |
 | `src/duplicates.zig` | Finds files with the same contents in a folder, by size, then a hash of the first 64 KB, then a hash of the whole file (BLAKE3), for **Duplicate Finder** |
 | `src/relocate.zig` | Moves a folder to another drive and leaves a directory junction in its place, keeps the list of moved folders, and moves them back (Windows) |

@@ -31,6 +31,7 @@ const apps = @import("apps.zig");
 const leftovers = @import("leftovers.zig");
 const largest_mod = @import("largest.zig");
 const search_mod = @import("search.zig");
+const old_mod = @import("old_files.zig");
 const duplicates = @import("duplicates.zig");
 const changes_mod = @import("changes.zig");
 const build_options = @import("build_options");
@@ -394,7 +395,7 @@ const weekday_names = [_][:0]const u8{ "Sunday", "Monday", "Tuesday", "Wednesday
 const nth_names = [_][:0]const u8{ "1st", "2nd", "3rd", "4th", "5th" };
 
 /// Which (if any) layer is on top of the main screen and owns input.
-const Overlay = enum { none, menu, bar_menu, about, confirm, deleting, palettes, settings, analysis, apps, files, find, dupes, changes, move, move_back, moving };
+const Overlay = enum { none, menu, bar_menu, about, confirm, deleting, palettes, settings, analysis, apps, files, old, find, dupes, changes, move, move_back, moving };
 
 /// The menus along the top of the window.
 const BarMenu = enum { file, edit, tools, help };
@@ -409,7 +410,7 @@ fn commandKeyDown() bool {
 }
 
 /// What a menu bar item does.
-const BarAction = enum { export_folder, quit, settings, analyze, changes, apps, files, find, dupes, about };
+const BarAction = enum { export_folder, quit, settings, analyze, changes, apps, files, old, find, dupes, about };
 
 /// The tabs of the Settings dialog.
 const SettingsTab = enum { general, visualization, theme };
@@ -568,6 +569,7 @@ pub const App = struct {
     installed: ?AppsState = null,
     /// The largest files, while their dialog is open.
     largest_files: ?FilesState = null,
+    old_files: ?OldState = null,
     /// Find by Name, while open.
     find: ?FindState = null,
     /// What was last searched for, kept so reopening Find shows it again.
@@ -675,6 +677,7 @@ pub const App = struct {
         self.closeApps();
         self.closeFiles();
         self.closeFind();
+        self.closeOld();
         self.closeDupes();
         self.clearChanges();
         if (self.scan) |active| active.deinit();
@@ -999,6 +1002,7 @@ pub const App = struct {
             .analysis => self.drawAnalysis(),
             .apps => self.drawApps(),
             .files => self.drawFiles(),
+            .old => self.drawOld(),
             .find => self.drawFind(),
             .dupes => self.drawDupes(),
             .changes => self.drawChanges(),
@@ -1078,6 +1082,7 @@ pub const App = struct {
         if (self.analysis != null) return .analysis;
         if (self.installed != null) return .apps;
         if (self.largest_files != null) return .files;
+        if (self.old_files != null) return .old;
         if (self.find != null) return .find;
         if (self.dupes != null) return .dupes;
         if (self.changes_open) return .changes;
@@ -1284,7 +1289,7 @@ pub const App = struct {
         self.bar_menu = menu;
         self.bar_highlight = null;
         if (from_keyboard) {
-            var buf: [6]BarItem = undefined;
+            var buf: [8]BarItem = undefined;
             self.bar_highlight = stepHighlight(self.barItems(menu, &buf), null, 1);
         }
     }
@@ -1346,7 +1351,7 @@ pub const App = struct {
         }
     };
 
-    fn barItems(self: *const App, menu: BarMenu, buf: *[6]BarItem) []const BarItem {
+    fn barItems(self: *const App, menu: BarMenu, buf: *[8]BarItem) []const BarItem {
         const scanned = self.hasFinishedScan();
         const items: []const BarItem = switch (menu) {
             .file => &.{
@@ -1361,6 +1366,7 @@ pub const App = struct {
                 .{ .label = "What Changed", .action = .changes, .enabled = self.hasComparison(), .hint = self.changesHint() },
                 .{ .label = "Installed Apps", .action = .apps },
                 .{ .label = "Largest Files", .action = .files, .enabled = scanned, .hint = if (scanned) "" else "Scan a drive first" },
+                .{ .label = "Old Files", .action = .old, .enabled = scanned, .hint = "Scan a drive first" },
                 .{ .label = "Find by Name...", .action = .find, .enabled = scanned, .hint = "Scan a drive first", .shortcut = command_key ++ "+F" },
                 .{ .label = "Duplicate Finder", .action = .dupes },
             },
@@ -1407,7 +1413,7 @@ pub const App = struct {
             }
         }
 
-        var buf: [6]BarItem = undefined;
+        var buf: [8]BarItem = undefined;
         const items = self.barItems(menu, &buf);
         const pad_x = self.s(14);
         const item_h = self.typo.pxF(text_body) + self.s(12);
@@ -1477,6 +1483,7 @@ pub const App = struct {
             .changes => self.changes_open = self.hasComparison(),
             .apps => self.openApps(),
             .files => self.openFiles(),
+            .old => self.openOld(),
             .find => self.openFind(),
             .dupes => self.openDupes(),
             .about => self.about_open = true,
@@ -4311,6 +4318,156 @@ pub const App = struct {
     fn closeFiles(self: *App) void {
         if (self.largest_files) |*state| state.report.deinit(self.gpa);
         self.largest_files = null;
+    }
+
+    // --- old files ------------------------------------------------------------
+
+    const OldState = struct {
+        report: old_mod.Report,
+        /// Index into `old_mod.ages`.
+        age: usize = 1,
+        scroll: f32 = 0,
+    };
+
+    const old_age_labels = blk: {
+        var labels: [old_mod.ages.len][:0]const u8 = undefined;
+        for (old_mod.ages, 0..) |years, i| {
+            labels[i] = std.fmt.comptimePrint("{d} year{s} or more", .{ years, if (years == 1) "" else "s" });
+        }
+        break :blk labels;
+    };
+
+    fn openOld(self: *App) void {
+        const active = self.scan orelse return;
+        if (active.isScanning()) {
+            self.notify(.info, "A scan is still running", .{}, "List old files once it finishes.", .{});
+            return;
+        }
+        if (self.nav.items.len == 0) return;
+        const now = Io.Timestamp.now(self.io, .real).toSeconds();
+        const report = old_mod.find(self.gpa, self.nav.items[0], now) catch {
+            self.notify(.failure, "Couldn't list old files", .{}, "Out of memory.", .{});
+            return;
+        };
+        self.old_files = .{ .report = report };
+    }
+
+    fn closeOld(self: *App) void {
+        if (self.old_files) |*state| state.report.deinit(self.gpa);
+        self.old_files = null;
+    }
+
+    fn drawOld(self: *App) void {
+        const state = &(self.old_files orelse return);
+        const sw: f32 = @floatFromInt(rl.screenWidth());
+        const sh: f32 = @floatFromInt(rl.screenHeight());
+        rl.drawRectangle(0, 0, @intFromFloat(sw), @intFromFloat(sh), theme.overlay);
+
+        const pad = self.s(20);
+        const panel_w = @min(sw - self.s(40), self.s(820));
+        const panel_h = @min(sh - self.s(40), self.s(860));
+        const panel = rl.Rectangle{
+            .x = @round((sw - panel_w) / 2),
+            .y = @round((sh - panel_h) / 2),
+            .width = panel_w,
+            .height = panel_h,
+        };
+        rl.drawRectangleRounded(panel, 0.02, 8, theme.panel);
+        rl.drawRectangleLines(panel, 1, theme.border);
+
+        const x = panel.x + pad;
+        const content_w = panel.width - pad * 2;
+        var y = panel.y + pad;
+        var buf: [512]u8 = undefined;
+        var fit_buf: [512]u8 = undefined;
+        const btn_h = self.typo.pxF(text_body) + self.s(16);
+
+        self.typo.draw("Old Files", x, y, text_heading, theme.text);
+        y += self.typo.pxF(text_heading) + self.s(10);
+
+        // How long since a file last changed.
+        const chips = self.drawChips(x, y, content_w, &old_age_labels, state.age);
+        if (chips.picked) |index| {
+            state.age = index;
+            state.scroll = 0;
+        }
+        y += chips.height + self.s(10);
+
+        const top = &state.report.by_age[state.age];
+        const items = top.items.items;
+        const years = old_mod.ages[state.age];
+        const plural: []const u8 = if (years == 1) "" else "s";
+        var total_buf: [32]u8 = undefined;
+        const total = format.bytesZ(&total_buf, top.bytes);
+        const summary = if (top.count == 0)
+            printZ(&buf, "No file in {s} is that old.", .{self.nav.items[0].name})
+        else if (top.count > items.len)
+            printZ(&buf, "{d} files not changed in {d} year{s}, {s} in all. The largest {d} are listed.", .{ top.count, years, plural, total, items.len })
+        else
+            printZ(&buf, "{d} file{s} not changed in {d} year{s}, {s} in all.", .{ top.count, if (top.count == 1) "" else "s", years, plural, total });
+        self.typo.draw(self.typo.fit(&fit_buf, summary, content_w, text_status), x, y, text_status, theme.text_dim);
+        y += self.typo.pxF(text_status) + self.s(14);
+
+        // Footer first, so the list knows how much room it has.
+        const footer_y = panel.y + panel.height - pad - btn_h;
+        const list = rl.Rectangle{ .x = panel.x + 1, .y = y, .width = panel.width - 2, .height = footer_y - self.s(12) - y };
+        rl.drawLine(.{ .x = panel.x + 1, .y = list.y }, .{ .x = panel.x + panel.width - 1, .y = list.y }, 1, theme.border);
+        rl.drawLine(.{ .x = panel.x + 1, .y = list.y + list.height }, .{ .x = panel.x + panel.width - 1, .y = list.y + list.height }, 1, theme.border);
+
+        var right = panel.x + panel.width - pad;
+        const close = self.toolButton(&right, footer_y, .close, "Close", "Close");
+        self.typo.drawCentered(
+            self.typo.fit(&fit_buf, "Age is when a file last changed. Old isn't always unused, so check before deleting.", right - x - self.s(10), text_small),
+            x,
+            footer_y,
+            btn_h,
+            text_small,
+            theme.text_dim,
+        );
+
+        // Scrollable rows.
+        const row_h = self.s(12) * 2 + @max(btn_h, self.typo.pxF(text_body) + self.s(4) + self.typo.pxF(text_small));
+        const max_scroll = @max(0, @as(f32, @floatFromInt(items.len)) * row_h - list.height);
+        if (hovering(list)) state.scroll -= wheel() * self.s(60);
+        state.scroll = std.math.clamp(state.scroll, 0, max_scroll);
+
+        const biggest: f32 = if (items.len == 0) 1 else @floatFromInt(@max(1, items[0].size));
+        const saved_input = input_enabled;
+        input_enabled = saved_input and rl.pointInRect(rl.mousePosition(), list);
+        rl.beginScissor(@intFromFloat(list.x), @intFromFloat(list.y + 1), @intFromFloat(list.width), @intFromFloat(@max(0, list.height - 1)));
+        var action: ?struct { kind: RowAction, node: *Node } = null;
+        var i: usize = @intFromFloat(@floor(state.scroll / row_h));
+        while (i < items.len) : (i += 1) {
+            const ry = list.y + @as(f32, @floatFromInt(i)) * row_h - state.scroll;
+            if (ry > list.y + list.height) break;
+            const row = rl.Rectangle{ .x = x, .y = ry, .width = content_w, .height = row_h };
+            if (self.drawFileRow(items[i], biggest, row)) |kind| action = .{ .kind = kind, .node = items[i] };
+            if (i + 1 < items.len) rl.drawLine(.{ .x = x, .y = ry + row_h }, .{ .x = x + content_w, .y = ry + row_h }, 1, theme.border);
+        }
+        rl.endScissor();
+        input_enabled = saved_input;
+
+        if (action) |a| {
+            switch (a.kind) {
+                .show => {
+                    self.showNode(a.node);
+                    self.closeOld();
+                },
+                .open => self.runOpen(.{ .node = a.node, .size = a.node.size }),
+                // The list holds files from the scan, which a delete
+                // changes, so close it first.
+                .delete => {
+                    self.closeOld();
+                    self.askDelete(.{ .node = a.node, .size = a.node.size });
+                },
+                .move, .move_back => {},
+            }
+            return;
+        }
+
+        const escape = input_enabled and rl.keyPressed(rl.key_escape);
+        const clicked_outside = clicked() and !rl.pointInRect(rl.mousePosition(), panel);
+        if (close or escape or clicked_outside) self.closeOld();
     }
 
     // --- find by name --------------------------------------------------------
