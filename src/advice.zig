@@ -132,7 +132,7 @@ pub const rules = [_]Rule{
         .title = "pnpm store",
         .paths = &.{&.{ "AppData", "Local", "pnpm", "store" }},
         .safety = .safe,
-        .how = "Removes packages no project uses any more.",
+        .how = "Removes packages no project uses any more. If pnpm no longer runs, delete this folder instead.",
         .command = "pnpm store prune",
     },
     .{
