@@ -1,0 +1,690 @@
+//! The File Manager: list a folder, and copy, move, delete, rename and
+//! create items, on worker threads where the work can take a while.
+//!
+//! Listing, rename, new folder and delete work everywhere. Copy and move
+//! use the Win32 copy functions and run on Windows only for now.
+
+const std = @import("std");
+const builtin = @import("builtin");
+const Io = std.Io;
+const relocate = @import("relocate.zig");
+const shell = @import("shell.zig");
+
+const is_windows = builtin.os.tag == .windows;
+
+/// Whether this build can copy and move files.
+pub const transfer_supported = is_windows;
+
+// --- listing --------------------------------------------------------------------
+
+pub const Entry = struct {
+    name: []const u8,
+    is_dir: bool,
+    /// A link (or junction); `is_dir` says what it points to.
+    is_link: bool = false,
+    /// Bytes, for files. Folders show no size.
+    size: u64 = 0,
+    /// Unix seconds, 0 when unknown.
+    modified: i64 = 0,
+};
+
+/// One folder's contents, folders first, then by name.
+pub const Folder = struct {
+    arena: std.heap.ArenaAllocator,
+    path: []const u8,
+    entries: []Entry,
+
+    pub fn deinit(self: *Folder) void {
+        self.arena.deinit();
+    }
+};
+
+pub const ListError = error{ OutOfMemory, Unreadable };
+
+/// Read the folder at `path`. Links are listed, not followed, except to
+/// learn whether they point to a folder.
+pub fn list(gpa: std.mem.Allocator, io: Io, path: []const u8) ListError!Folder {
+    var folder: Folder = .{ .arena = .init(gpa), .path = "", .entries = &.{} };
+    errdefer folder.arena.deinit();
+    const a = folder.arena.allocator();
+    folder.path = try a.dupe(u8, path);
+
+    var dir = Io.Dir.openDirAbsolute(io, path, .{ .iterate = true, .follow_symlinks = false }) catch return error.Unreadable;
+    defer dir.close(io);
+    var entries: std.ArrayList(Entry) = .empty;
+    var it = dir.iterate();
+    while (true) {
+        const item = (it.next(io) catch break) orelse break;
+        var entry: Entry = .{ .name = try a.dupe(u8, item.name), .is_dir = item.kind == .directory };
+        switch (item.kind) {
+            .directory => {},
+            .sym_link => {
+                entry.is_link = true;
+                if (dir.statFile(io, item.name, .{ .follow_symlinks = true })) |st| {
+                    entry.is_dir = st.kind == .directory;
+                } else |_| {}
+            },
+            else => {},
+        }
+        if (dir.statFile(io, item.name, .{ .follow_symlinks = false })) |st| {
+            if (!entry.is_dir) entry.size = st.size;
+            entry.modified = st.mtime.toSeconds();
+        } else |_| {}
+        try entries.append(a, entry);
+    }
+    folder.entries = entries.items;
+    std.mem.sort(Entry, folder.entries, {}, entryLessThan);
+    return folder;
+}
+
+fn entryLessThan(_: void, x: Entry, y: Entry) bool {
+    if (x.is_dir != y.is_dir) return x.is_dir;
+    return std.ascii.lessThanIgnoreCase(x.name, y.name);
+}
+
+test "folders come first, then names in any case" {
+    var entries = [_]Entry{
+        .{ .name = "b.txt", .is_dir = false },
+        .{ .name = "Zeta", .is_dir = true },
+        .{ .name = "A.txt", .is_dir = false },
+        .{ .name = "alpha", .is_dir = true },
+    };
+    std.mem.sort(Entry, &entries, {}, entryLessThan);
+    try std.testing.expectEqualStrings("alpha", entries[0].name);
+    try std.testing.expectEqualStrings("Zeta", entries[1].name);
+    try std.testing.expectEqualStrings("A.txt", entries[2].name);
+    try std.testing.expectEqualStrings("b.txt", entries[3].name);
+}
+
+// --- paths and names -------------------------------------------------------------
+
+fn isSep(c: u8) bool {
+    return c == '/' or c == '\\';
+}
+
+/// True for `/`, `C:`, and `C:\`.
+pub fn isRoot(path: []const u8) bool {
+    if (path.len == 1 and isSep(path[0])) return true;
+    if (path.len >= 2 and path.len <= 3 and path[1] == ':') return path.len == 2 or isSep(path[2]);
+    return false;
+}
+
+/// The folder holding `path`, or null at the top of a drive.
+pub fn parent(path: []const u8) ?[]const u8 {
+    if (isRoot(path)) return null;
+    var end = path.len;
+    while (end > 1 and isSep(path[end - 1])) end -= 1;
+    const trimmed = path[0..end];
+    var i = trimmed.len;
+    while (i > 0) : (i -= 1) {
+        if (!isSep(trimmed[i - 1])) continue;
+        const cut = i - 1;
+        if (cut == 0) return path[0..1]; // "/home" -> "/"
+        if (cut == 2 and trimmed[1] == ':') return path[0..3]; // "C:\Users" -> "C:\"
+        return trimmed[0..cut];
+    }
+    return null;
+}
+
+test "the folder above a path" {
+    try std.testing.expectEqualStrings("C:\\Users", parent("C:\\Users\\me").?);
+    try std.testing.expectEqualStrings("C:\\", parent("C:\\Users").?);
+    try std.testing.expectEqualStrings("C:\\", parent("C:\\Users\\").?);
+    try std.testing.expectEqualStrings("/", parent("/home").?);
+    try std.testing.expectEqualStrings("/home", parent("/home/me").?);
+    try std.testing.expect(parent("C:\\") == null);
+    try std.testing.expect(parent("/") == null);
+}
+
+/// The separator `dir` already uses, or this system's.
+fn sepFor(dir: []const u8) u8 {
+    if (std.mem.indexOfScalar(u8, dir, '\\') != null) return '\\';
+    if (std.mem.indexOfScalar(u8, dir, '/') != null) return '/';
+    return std.fs.path.sep;
+}
+
+/// `dir` and `name` joined with one separator.
+pub fn join(gpa: std.mem.Allocator, dir: []const u8, name: []const u8) error{OutOfMemory}![]u8 {
+    if (dir.len > 0 and isSep(dir[dir.len - 1])) return std.fmt.allocPrint(gpa, "{s}{s}", .{ dir, name });
+    return std.fmt.allocPrint(gpa, "{s}{c}{s}", .{ dir, sepFor(dir), name });
+}
+
+test "joining a folder and a name" {
+    const gpa = std.testing.allocator;
+    const cases = [_][3][]const u8{
+        .{ "C:\\", "a.txt", "C:\\a.txt" },
+        .{ "C:\\Users", "me", "C:\\Users\\me" },
+        .{ "/", "home", "/home" },
+        .{ "/home", "me", "/home/me" },
+    };
+    for (cases) |c| {
+        const joined = try join(gpa, c[0], c[1]);
+        defer gpa.free(joined);
+        try std.testing.expectEqualStrings(c[2], joined);
+    }
+}
+
+/// True when `path` is `folder` or somewhere inside it, so copying
+/// `folder` to `path` would copy it into itself.
+pub fn isInside(path: []const u8, folder: []const u8) bool {
+    var end = folder.len;
+    while (end > 0 and isSep(folder[end - 1]) and !isRoot(folder[0..end])) end -= 1;
+    const f = folder[0..end];
+    if (path.len < f.len or !namesEqual(path[0..f.len], f)) return false;
+    if (path.len == f.len) return true;
+    return isSep(path[f.len]) or (f.len > 0 and isSep(f[f.len - 1]));
+}
+
+test "a path inside a folder" {
+    try std.testing.expect(isInside("C:\\Photos\\2024", "C:\\Photos"));
+    // Windows ignores case in names.
+    try std.testing.expectEqual(is_windows, isInside("C:\\photos", "C:\\Photos"));
+    try std.testing.expect(isInside("C:\\Photos", "C:\\Photos\\"));
+    try std.testing.expect(!isInside("C:\\Photos2", "C:\\Photos"));
+    try std.testing.expect(!isInside("D:\\Photos", "C:\\Photos"));
+    try std.testing.expect(isInside("/home/me", "/"));
+}
+
+/// Names compare without case on Windows, as its file systems do.
+pub fn namesEqual(a: []const u8, b: []const u8) bool {
+    return if (is_windows) std.ascii.eqlIgnoreCase(a, b) else std.mem.eql(u8, a, b);
+}
+
+/// `name` with ` (n)` added before its extension: `report (2).txt`.
+/// Folders, and names starting with a dot, get it at the end.
+pub fn numberedName(buf: []u8, name: []const u8, is_dir: bool, n: usize) ?[]const u8 {
+    const dot = if (is_dir) null else std.mem.lastIndexOfScalar(u8, name, '.');
+    const split = if (dot) |d| (if (d == 0) name.len else d) else name.len;
+    return std.fmt.bufPrint(buf, "{s} ({d}){s}", .{ name[0..split], n, name[split..] }) catch null;
+}
+
+test "numbered names for Keep both" {
+    var buf: [64]u8 = undefined;
+    try std.testing.expectEqualStrings("report (2).txt", numberedName(&buf, "report.txt", false, 2).?);
+    try std.testing.expectEqualStrings("archive.tar (3).gz", numberedName(&buf, "archive.tar.gz", false, 3).?);
+    try std.testing.expectEqualStrings(".gitignore (2)", numberedName(&buf, ".gitignore", false, 2).?);
+    try std.testing.expectEqualStrings("v1.2 (2)", numberedName(&buf, "v1.2", true, 2).?);
+    try std.testing.expectEqualStrings("Notes (2)", numberedName(&buf, "Notes", false, 2).?);
+}
+
+/// Why a typed name can't be used, or null if it can.
+pub fn nameProblem(name: []const u8) ?[]const u8 {
+    if (name.len == 0) return "Type a name.";
+    if (std.mem.eql(u8, name, ".") or std.mem.eql(u8, name, "..")) return "That name is reserved.";
+    if (name.len > 255) return "The name is too long.";
+    for (name) |c| {
+        if (c < 0x20 or std.mem.indexOfScalar(u8, "\\/:*?\"<>|", c) != null) return "A name can't contain \\ / : * ? \" < > |";
+    }
+    if (name[name.len - 1] == ' ' or name[name.len - 1] == '.') return "A name can't end with a space or a dot.";
+    const stem = name[0 .. std.mem.indexOfScalar(u8, name, '.') orelse name.len];
+    const reserved = [_][]const u8{ "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9" };
+    for (reserved) |r| {
+        if (std.ascii.eqlIgnoreCase(stem, r)) return "Windows keeps that name for itself.";
+    }
+    return null;
+}
+
+test "names that can't be used" {
+    try std.testing.expect(nameProblem("Report 2024.docx") == null);
+    try std.testing.expect(nameProblem(".gitignore") == null);
+    try std.testing.expect(nameProblem("") != null);
+    try std.testing.expect(nameProblem("..") != null);
+    try std.testing.expect(nameProblem("a/b") != null);
+    try std.testing.expect(nameProblem("what?") != null);
+    try std.testing.expect(nameProblem("trailing.") != null);
+    try std.testing.expect(nameProblem("trailing ") != null);
+    try std.testing.expect(nameProblem("con") != null);
+    try std.testing.expect(nameProblem("Com1.txt") != null);
+    try std.testing.expect(nameProblem("console") == null);
+}
+
+/// Whether something exists at `path`.
+pub fn exists(io: Io, path: []const u8) bool {
+    if (Io.Dir.cwd().access(io, path, .{})) |_| return true else |_| return false;
+}
+
+pub const ChangeError = error{ OutOfMemory, BadName, Exists, Failed };
+
+/// Rename the item `old_name` in `dir` to `new_name`.
+pub fn rename(gpa: std.mem.Allocator, io: Io, dir: []const u8, old_name: []const u8, new_name: []const u8) ChangeError!void {
+    if (nameProblem(new_name) != null) return error.BadName;
+    if (std.mem.eql(u8, old_name, new_name)) return;
+    const from = try join(gpa, dir, old_name);
+    defer gpa.free(from);
+    const to = try join(gpa, dir, new_name);
+    defer gpa.free(to);
+    // A change of case only is the same item on Windows, so it "exists".
+    if (!namesEqual(old_name, new_name) and exists(io, to)) return error.Exists;
+    const cwd = Io.Dir.cwd();
+    Io.Dir.rename(cwd, from, cwd, to, io) catch return error.Failed;
+}
+
+/// Make a folder called `name` in `dir`.
+pub fn makeFolder(gpa: std.mem.Allocator, io: Io, dir: []const u8, name: []const u8) ChangeError!void {
+    if (nameProblem(name) != null) return error.BadName;
+    const path = try join(gpa, dir, name);
+    defer gpa.free(path);
+    if (exists(io, path)) return error.Exists;
+    Io.Dir.cwd().createDirPath(io, path) catch return error.Failed;
+}
+
+/// `base`, or `base (2)`, `base (3)` and so on: the first name not in `dir`.
+pub fn freeName(gpa: std.mem.Allocator, io: Io, buf: []u8, dir: []const u8, base: []const u8, is_dir: bool) ?[]const u8 {
+    var n: usize = 1;
+    while (n < 1000) : (n += 1) {
+        const name = if (n == 1) base else numberedName(buf, base, is_dir, n) orelse return null;
+        const path = join(gpa, dir, name) catch return null;
+        defer gpa.free(path);
+        if (!exists(io, path)) return name;
+    }
+    return null;
+}
+
+// --- delete -----------------------------------------------------------------------
+
+/// Moves items to the Recycle Bin (the Trash elsewhere) on its own thread.
+pub const RecycleJob = struct {
+    gpa: std.mem.Allocator,
+    io: Io,
+    arena: std.heap.ArenaAllocator,
+    paths: []const []const u8,
+    owner: ?*anyopaque,
+    local_seconds: i64,
+    thread: std.Thread = undefined,
+    done: std.atomic.Value(bool) = .init(false),
+    recycled: u32 = 0,
+    cancelled: bool = false,
+    failed: u32 = 0,
+    first_code: u32 = 0,
+    /// Whether this system has a Recycle Bin or Trash at all.
+    unsupported: bool = false,
+
+    pub fn run(self: *RecycleJob) void {
+        defer self.done.store(true, .release);
+        for (self.paths) |path| {
+            switch (shell.moveToRecycleBin(self.gpa, self.io, path, self.owner, self.local_seconds)) {
+                .recycled => self.recycled += 1,
+                .cancelled => {
+                    self.cancelled = true;
+                    return;
+                },
+                .partial => |code| self.fail(code),
+                .failed => |code| self.fail(code),
+                .unsupported => {
+                    self.unsupported = true;
+                    return;
+                },
+            }
+        }
+    }
+
+    fn fail(self: *RecycleJob, code: u32) void {
+        if (self.failed == 0) self.first_code = code;
+        self.failed += 1;
+    }
+
+    pub fn deinit(self: *RecycleJob) void {
+        self.arena.deinit();
+    }
+};
+
+// --- copy and move ------------------------------------------------------------------
+
+pub const Op = enum { copy, move };
+
+/// What to do when an item's name is already taken where it goes.
+pub const Resolution = enum {
+    /// The name is free.
+    none,
+    /// The name is taken, and the user hasn't answered yet.
+    ask,
+    /// Overwrite files; merge folders into the one already there.
+    replace,
+    /// Add a number to the name.
+    keep_both,
+    skip,
+};
+
+pub const Item = struct {
+    source: []const u8,
+    name: []const u8,
+    is_dir: bool,
+    is_link: bool,
+    /// Bytes, from the listing for a file; counted before starting for a
+    /// folder.
+    bytes: u64 = 0,
+    resolution: Resolution = .none,
+};
+
+pub const Phase = enum(u8) { counting, working };
+
+/// Copies or moves items into one folder on its own thread. The UI reads
+/// the progress fields while it runs and the totals once `done` is set.
+pub const Transfer = struct {
+    gpa: std.mem.Allocator,
+    io: Io,
+    op: Op,
+    items: []Item,
+    destination: []const u8,
+    thread: std.Thread = undefined,
+
+    phase: std.atomic.Value(u8) = .init(@intFromEnum(Phase.counting)),
+    expected_bytes: std.atomic.Value(u64) = .init(0),
+    expected_files: std.atomic.Value(u64) = .init(0),
+    bytes_done: std.atomic.Value(u64) = .init(0),
+    current_bytes: std.atomic.Value(u64) = .init(0),
+    files_done: std.atomic.Value(u64) = .init(0),
+    /// The item being worked on, for the progress dialog.
+    current_item: std.atomic.Value(usize) = .init(0),
+    /// Set to 1 to cancel; Windows reads it during each file.
+    cancel: i32 = 0,
+    done: std.atomic.Value(bool) = .init(false),
+
+    /// Items finished, skipped by choice, and with at least one failure.
+    finished: u32 = 0,
+    skipped: u32 = 0,
+    failed: u32 = 0,
+    /// Links inside folders, which aren't copied.
+    links_skipped: u32 = 0,
+    /// Files a move copied but couldn't delete from where they were.
+    leftovers: u64 = 0,
+    cancelled: bool = false,
+    /// The first Win32 error, and the item it happened on.
+    first_code: u32 = 0,
+    first_failed: usize = 0,
+
+    pub fn requestCancel(self: *Transfer) void {
+        @atomicStore(i32, &self.cancel, 1, .release);
+    }
+
+    pub fn isCancelled(self: *Transfer) bool {
+        return @atomicLoad(i32, &self.cancel, .acquire) != 0;
+    }
+
+    pub fn currentPhase(self: *const Transfer) Phase {
+        return @enumFromInt(self.phase.load(.acquire));
+    }
+
+    pub fn progressBytes(self: *const Transfer) u64 {
+        return self.bytes_done.load(.acquire) + self.current_bytes.load(.acquire);
+    }
+
+    pub fn run(self: *Transfer) void {
+        defer self.done.store(true, .release);
+        if (!is_windows) {
+            self.failed = @intCast(self.items.len);
+            self.first_code = 50;
+            return;
+        }
+        windows.run(self);
+    }
+
+    fn fail(self: *Transfer, index: usize, code: u32) void {
+        if (self.failed == 0) {
+            self.first_code = code;
+            self.first_failed = index;
+        }
+        self.failed += 1;
+    }
+};
+
+/// What a Win32 error code means, after a copy or move.
+pub fn describeError(code: u32) []const u8 {
+    return switch (code) {
+        17 => "it can't be moved to another drive this way",
+        else => relocate.describeError(code),
+    };
+}
+
+const windows = struct {
+    const w = struct {
+        const attr_readonly: u32 = 0x1;
+        const attr_directory: u32 = 0x10;
+        const attr_normal: u32 = 0x80;
+        const attr_reparse_point: u32 = 0x400;
+        const invalid_attributes: u32 = 0xFFFFFFFF;
+        const copy_file_fail_if_exists: u32 = 0x1;
+        const movefile_replace_existing: u32 = 0x1;
+        const error_not_same_device: u32 = 17;
+        const error_already_exists: u32 = 183;
+        const error_request_aborted: u32 = 1235;
+        const cancelled_code: u32 = 1223;
+
+        extern "kernel32" fn GetLastError() callconv(.winapi) u32;
+        extern "kernel32" fn GetFileAttributesW(path: [*:0]const u16) callconv(.winapi) u32;
+        extern "kernel32" fn SetFileAttributesW(path: [*:0]const u16, attributes: u32) callconv(.winapi) i32;
+        extern "kernel32" fn CreateDirectoryW(path: [*:0]const u16, security: ?*anyopaque) callconv(.winapi) i32;
+        extern "kernel32" fn DeleteFileW(path: [*:0]const u16) callconv(.winapi) i32;
+        extern "kernel32" fn MoveFileExW(from: [*:0]const u16, to: [*:0]const u16, flags: u32) callconv(.winapi) i32;
+        extern "kernel32" fn CopyFileExW(
+            from: [*:0]const u16,
+            to: [*:0]const u16,
+            progress: ?*const fn (i64, i64, i64, i64, u32, u32, ?*anyopaque, ?*anyopaque, ?*anyopaque) callconv(.winapi) u32,
+            data: ?*anyopaque,
+            cancel: ?*i32,
+            flags: u32,
+        ) callconv(.winapi) i32;
+    };
+
+    fn run(t: *Transfer) void {
+        const units = t.gpa.alloc(u16, (relocate.max_path_units + 1) * 2) catch {
+            t.fail(0, 8);
+            return;
+        };
+        defer t.gpa.free(units);
+        var from: relocate.PathBuf = .{ .units = units[0 .. relocate.max_path_units + 1] };
+        var to: relocate.PathBuf = .{ .units = units[relocate.max_path_units + 1 ..] };
+
+        // Count first, for the progress bar.
+        for (t.items) |*item| {
+            if (item.resolution == .skip) continue;
+            if (item.is_dir and !item.is_link and from.set(item.source)) {
+                var count: relocate.Count = .{};
+                count.walk(&from) catch {};
+                item.bytes = count.bytes;
+                _ = t.expected_files.fetchAdd(count.files, .acq_rel);
+            } else {
+                _ = t.expected_files.fetchAdd(1, .acq_rel);
+            }
+            _ = t.expected_bytes.fetchAdd(item.bytes, .acq_rel);
+            if (t.isCancelled()) break;
+        }
+        t.phase.store(@intFromEnum(Phase.working), .release);
+
+        var name_buf: [512]u8 = undefined;
+        for (t.items, 0..) |item, index| {
+            if (t.isCancelled()) {
+                t.cancelled = true;
+                return;
+            }
+            t.current_item.store(index, .release);
+            if (item.resolution == .skip) {
+                t.skipped += 1;
+                continue;
+            }
+            const name = if (item.resolution == .keep_both)
+                freeName(t.gpa, t.io, &name_buf, t.destination, item.name, item.is_dir) orelse {
+                    t.fail(index, 206);
+                    continue;
+                }
+            else
+                item.name;
+            const target = join(t.gpa, t.destination, name) catch {
+                t.fail(index, 8);
+                continue;
+            };
+            defer t.gpa.free(target);
+            if (!from.set(item.source) or !to.set(target)) {
+                t.fail(index, 206);
+                continue;
+            }
+            const replace = item.resolution == .replace;
+            const failures_before = t.failed;
+            if (t.op == .move and moveInPlace(t, &from, &to, item, replace)) {
+                t.finished += 1;
+                continue;
+            }
+            if (item.is_link) {
+                // A link to a folder can't be copied safely.
+                t.fail(index, 4390);
+                continue;
+            }
+            const ok = if (item.is_dir) copyFolder(t, index, &from, &to, replace) else copyFile(t, index, &from, &to, replace);
+            if (t.isCancelled()) {
+                t.cancelled = true;
+                return;
+            }
+            if (!ok or t.failed != failures_before) continue;
+            if (t.op == .move) {
+                if (item.is_dir) {
+                    var remover: relocate.Remover = .{};
+                    remover.removeTree(&from);
+                    t.leftovers += remover.failures;
+                } else {
+                    _ = w.SetFileAttributesW(from.z(), w.attr_normal);
+                    if (w.DeleteFileW(from.z()) == 0) t.leftovers += 1;
+                }
+            }
+            t.finished += 1;
+        }
+    }
+
+    /// A move on the same drive is a rename. Returns false to copy instead:
+    /// across drives, or a folder that merges into one already there.
+    fn moveInPlace(t: *Transfer, from: *relocate.PathBuf, to: *relocate.PathBuf, item: Item, replace: bool) bool {
+        const flags: u32 = if (replace and !item.is_dir) w.movefile_replace_existing else 0;
+        if (replace and !item.is_dir) clearReadOnly(to);
+        if (w.MoveFileExW(from.z(), to.z(), flags) != 0) {
+            _ = t.files_done.fetchAdd(1, .acq_rel);
+            _ = t.bytes_done.fetchAdd(item.bytes, .acq_rel);
+            return true;
+        }
+        return false;
+    }
+
+    fn clearReadOnly(path: *relocate.PathBuf) void {
+        const attributes = w.GetFileAttributesW(path.z());
+        if (attributes != w.invalid_attributes and attributes & w.attr_readonly != 0) {
+            _ = w.SetFileAttributesW(path.z(), attributes & ~w.attr_readonly);
+        }
+    }
+
+    fn copyFile(t: *Transfer, index: usize, from: *relocate.PathBuf, to: *relocate.PathBuf, replace: bool) bool {
+        if (replace) clearReadOnly(to);
+        t.current_bytes.store(0, .release);
+        const flags: u32 = if (replace) 0 else w.copy_file_fail_if_exists;
+        if (w.CopyFileExW(from.z(), to.z(), progress, t, &t.cancel, flags) == 0) {
+            const code = w.GetLastError();
+            t.current_bytes.store(0, .release);
+            if (code == w.error_request_aborted or t.isCancelled()) return false;
+            t.fail(index, code);
+            return false;
+        }
+        const done = t.current_bytes.swap(0, .acq_rel);
+        _ = t.bytes_done.fetchAdd(done, .acq_rel);
+        _ = t.files_done.fetchAdd(1, .acq_rel);
+        return true;
+    }
+
+    /// Copy the folder at `from` to `to`, merging into a folder already
+    /// there. Carries on past files that fail, counting them.
+    fn copyFolder(t: *Transfer, index: usize, from: *relocate.PathBuf, to: *relocate.PathBuf, replace: bool) bool {
+        if (w.CreateDirectoryW(to.z(), null) == 0) {
+            const code = w.GetLastError();
+            if (!(replace and code == w.error_already_exists)) {
+                t.fail(index, code);
+                return false;
+            }
+        }
+        var code: u32 = 0;
+        var listing = relocate.Listing.open(from, &code) orelse {
+            t.fail(index, code);
+            return false;
+        };
+        defer listing.close();
+        while (listing.next() catch {
+            t.fail(index, listing.code);
+            return false;
+        }) |entry| {
+            if (t.isCancelled()) return false;
+            const from_len = from.len;
+            const to_len = to.len;
+            defer {
+                from.truncate(from_len);
+                to.truncate(to_len);
+            }
+            if (!from.push(entry.name) or !to.push(entry.name)) {
+                t.fail(index, 206);
+                continue;
+            }
+            const is_dir = entry.attributes & w.attr_directory != 0;
+            if (is_dir and entry.attributes & w.attr_reparse_point != 0) {
+                t.links_skipped += 1;
+                continue;
+            }
+            if (is_dir) {
+                _ = copyFolder(t, index, from, to, replace);
+            } else {
+                _ = copyFile(t, index, from, to, replace);
+            }
+        }
+        return true;
+    }
+
+    fn progress(
+        _: i64,
+        transferred: i64,
+        _: i64,
+        _: i64,
+        _: u32,
+        _: u32,
+        _: ?*anyopaque,
+        _: ?*anyopaque,
+        data: ?*anyopaque,
+    ) callconv(.winapi) u32 {
+        const t: *Transfer = @ptrCast(@alignCast(data orelse return 0));
+        t.current_bytes.store(@intCast(@max(0, transferred)), .release);
+        return 0; // PROGRESS_CONTINUE
+    }
+};
+
+test "list, rename and make a folder on disk" {
+    const gpa = std.testing.allocator;
+    var threaded = Io.Threaded.init(gpa, .{});
+    defer threaded.deinit();
+    const io = threaded.io();
+
+    const base = "ztmp_filemgr_test";
+    var cwd = Io.Dir.cwd();
+    cwd.deleteTree(io, base) catch {};
+    try cwd.createDirPath(io, base ++ "/Photos");
+    defer cwd.deleteTree(io, base) catch {};
+    try cwd.writeFile(io, .{ .sub_path = base ++ "/notes.txt", .data = "hello" });
+
+    var path_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const abs_len = try cwd.realPathFile(io, base, &path_buf);
+    const abs = path_buf[0..abs_len];
+
+    var folder = try list(gpa, io, abs);
+    try std.testing.expectEqual(@as(usize, 2), folder.entries.len);
+    try std.testing.expectEqualStrings("Photos", folder.entries[0].name);
+    try std.testing.expect(folder.entries[0].is_dir);
+    try std.testing.expectEqualStrings("notes.txt", folder.entries[1].name);
+    try std.testing.expectEqual(@as(u64, 5), folder.entries[1].size);
+    folder.deinit();
+
+    try rename(gpa, io, abs, "notes.txt", "todo.txt");
+    try std.testing.expectError(error.Exists, rename(gpa, io, abs, "todo.txt", "Photos"));
+    try std.testing.expectError(error.BadName, rename(gpa, io, abs, "todo.txt", "a/b"));
+
+    try makeFolder(gpa, io, abs, "New folder");
+    try std.testing.expectError(error.Exists, makeFolder(gpa, io, abs, "New folder"));
+    var buf: [64]u8 = undefined;
+    try std.testing.expectEqualStrings("New folder (2)", freeName(gpa, io, &buf, abs, "New folder", true).?);
+
+    folder = try list(gpa, io, abs);
+    defer folder.deinit();
+    try std.testing.expectEqual(@as(usize, 3), folder.entries.len);
+    try std.testing.expectEqualStrings("New folder", folder.entries[0].name);
+    try std.testing.expectEqualStrings("todo.txt", folder.entries[2].name);
+}

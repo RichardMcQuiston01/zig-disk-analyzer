@@ -2,7 +2,7 @@
 
 [Back to README](../README.md)
 
-| [Two Views](#two-views) | [Live Scanning](#live-scanning) | [Moving Around](#moving-around) | [Right-Click Menu](#right-click-menu) | [Deleting Items](#deleting-items) | [Cleanup Suggestions](#cleanup-suggestions) | [Installed Apps](#installed-apps) | [Moving Apps to Another Drive](#moving-apps-to-another-drive) | [Largest Files](#largest-files) | [File Types](#file-types) | [Old Files](#old-files) | [Find by Name](#find-by-name) | [What Changed](#what-changed) | [Duplicate Finder](#duplicate-finder) | [Exporting for an AI Assistant](#exporting-for-an-ai-assistant) | [How Sizes Are Counted](#how-sizes-are-counted) | [Drives](#drives) |
+| [Two Views](#two-views) | [Live Scanning](#live-scanning) | [Moving Around](#moving-around) | [Right-Click Menu](#right-click-menu) | [Deleting Items](#deleting-items) | [Cleanup Suggestions](#cleanup-suggestions) | [Installed Apps](#installed-apps) | [Moving Apps to Another Drive](#moving-apps-to-another-drive) | [Largest Files](#largest-files) | [File Types](#file-types) | [Old Files](#old-files) | [Find by Name](#find-by-name) | [What Changed](#what-changed) | [Duplicate Finder](#duplicate-finder) | [File Manager](#file-manager) | [Exporting for an AI Assistant](#exporting-for-an-ai-assistant) | [How Sizes Are Counted](#how-sizes-are-counted) | [Drives](#drives) |
 
 ## Two Views
 
@@ -61,7 +61,7 @@ The menu bar along the top of the window holds what isn't needed all the time:
 |---|---|
 | **File** | **Export Folder...** (while a folder is open), **Quit** |
 | **Edit** | **Settings...** |
-| **Tools** | **Analyze Drive**, **Largest Files**, **File Types**, **Old Files** and **Find by Name...** (after a scan), **What Changed** (after a second scan of a drive), **Installed Apps**, **Duplicate Finder** |
+| **Tools** | **Analyze Drive**, **Largest Files**, **File Types**, **Old Files** and **Find by Name...** (after a scan), **What Changed** (after a second scan of a drive), **Installed Apps**, **Duplicate Finder**, **File Manager** |
 | **Help** | **About DiskMosaic**: the version, and a **GitHub** link that opens this project's page in your browser |
 
 Click a menu's name to open it, then move along the bar to open the others. Each menu's first letter is underlined, since Alt plus that letter opens it. An item that can't be used yet is grayed out and says why. Esc or a click elsewhere closes the menu.
@@ -90,9 +90,11 @@ Click a menu's name to open it, then move along the bar to open the others. Each
 | Enter | Run the picked menu item |
 | Esc | Close the menu |
 
+The [File Manager](#file-manager) has its own keys: F2, F5, F6, F7, Delete, Backspace and Ctrl+A.
+
 On macOS, use Cmd in place of Ctrl. A menu item shows its shortcut on the right. The shortcuts work on the main screen, not while a window such as Settings is open. The picked row is highlighted in the list and outlined in the treemap. Clicking a file also picks it. While a button has the focus ring, Enter presses it instead of opening the picked folder; a click or Esc (on the main screen) hides the ring.
 
-The drive list also shows tools as cards under the drives, under **Tools**. Installed Apps and Duplicate Finder are there from the start, since they need no scan. After a scan, Analyze Drive and Largest Files join them, and What Changed appears once there is an earlier scan to compare with.
+The drive list also shows tools as cards under the drives, under **Tools**. Installed Apps, Duplicate Finder and File Manager are there from the start, since they need no scan. After a scan, Analyze Drive and Largest Files join them, and What Changed appears once there is an earlier scan to compare with.
 
 [Back to Top](#features)
 
@@ -388,6 +390,43 @@ Each set shows the file's name, how many copies there are, the size of one copy,
 - **Delete** asks once more in the row, then moves the copy to the Recycle Bin (or Trash). When only one copy is left, the set leaves the list.
 
 The kind buttons along the top work as in **Largest Files**. Nothing is deleted unless you click **Delete** twice, and deleted copies can be restored from the Recycle Bin. Rescan the drive afterwards to update the sizes in the main view.
+
+[Back to Top](#features)
+
+## File Manager
+
+Pick **Tools > File Manager**, or click **File Manager** under **Tools** on the drive list, to browse two folders side by side and copy or move files between them. You don't need to scan a drive first. The left side opens on the folder you were viewing, or on your first drive; the right side opens on your second drive.
+
+Each side has:
+
+- **Drive buttons** along the top. The drive you're on is highlighted.
+- **The folder's path**, with an **Up** button.
+- **The list**: name, size and date changed, folders first. A file's size is shown; a folder's is not, since that needs a scan.
+- **A status line**: how many items there are, or how many are selected and how much space the selected files take.
+
+The side you last clicked or tabbed to is outlined, and the buttons along the top act on it:
+
+| Button | Keys | Does |
+|---|---|---|
+| **Copy** | F5 | Copies the selected items to the folder open on the other side. Windows only. |
+| **Move** | F6 | Moves the selected items to the other side. Windows only. |
+| **Delete** | Delete | Moves the selected items to the Recycle Bin (or Trash), after asking. |
+| **Rename** | F2 | Renames the item under the cursor. |
+| **New Folder** | F7 | Makes a folder here and selects it. |
+| **Refresh** | | Reads both folders again. |
+| **Close** | | Goes back to the screen you came from. |
+
+Selecting works as in File Explorer: click an item, Ctrl+click to add or remove one, Shift+click (or Shift with the arrow keys) to select a range, and Ctrl+A to select everything. Double-click or Enter opens a folder, or opens a file in its usual app. Backspace goes up a folder. Tab moves to the other side.
+
+**Copying and moving.** A progress bar shows the bytes and files done, and **Cancel** stops it. A move within the same drive is instant. A move to another drive copies each item, then deletes the original once the copy is complete. When an item with the same name is already there, you choose:
+
+- **Replace**: overwrite it. For folders, the contents are merged and same-named files are replaced.
+- **Keep both**: copy it under a new name, such as `report (2).pdf`.
+- **Skip**: leave it out.
+
+Tick **Do the same for the other N** to answer once for the rest. Links (junctions and symbolic links) are not copied or followed. When something can't be copied, the rest still goes, and the summary says what was left behind.
+
+On Linux and macOS, Copy and Move are not available yet. Browsing, Rename, New Folder and Delete work everywhere.
 
 [Back to Top](#features)
 

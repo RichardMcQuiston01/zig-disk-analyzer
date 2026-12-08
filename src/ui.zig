@@ -36,6 +36,7 @@ const duplicates = @import("duplicates.zig");
 const changes_mod = @import("changes.zig");
 const build_options = @import("build_options");
 const relocate = @import("relocate.zig");
+const filemgr = @import("filemgr.zig");
 const palette_mod = @import("palette.zig");
 const calendar = @import("calendar.zig");
 
@@ -245,66 +246,73 @@ fn rightClicked() bool {
     return input_enabled and rl.mousePressedRight();
 }
 
-const Mode = enum { picker, browsing };
+const Mode = enum { picker, browsing, manager };
+const mode_count = 3;
 
 /// One line of typed text, for the palette editor's name and hex boxes.
-const TextField = struct {
-    buf: [64]u8 = undefined,
-    len: usize = 0,
+const TextField = TextBuffer(64);
 
-    fn set(self: *TextField, text: []const u8) void {
-        const n = @min(text.len, self.buf.len);
-        @memcpy(self.buf[0..n], text[0..n]);
-        self.len = n;
-    }
+/// One line of typed text holding up to `size` bytes.
+fn TextBuffer(comptime size: usize) type {
+    return struct {
+        const Self = @This();
+        buf: [size]u8 = undefined,
+        len: usize = 0,
 
-    fn slice(self: *const TextField) []const u8 {
-        return self.buf[0..self.len];
-    }
-
-    /// Add typed characters, Backspace, and Ctrl+V paste, up to `max_len`
-    /// bytes. Returns true if the text changed.
-    fn takeKeys(self: *TextField, max_len: usize) bool {
-        typed_this_frame = true;
-        const limit = @min(max_len, self.buf.len);
-        var changed = false;
-        while (true) {
-            const c = rl.charPressed();
-            if (c == 0) break;
-            changed = self.append(c, limit) or changed;
+        fn set(self: *Self, text: []const u8) void {
+            const n = @min(text.len, self.buf.len);
+            @memcpy(self.buf[0..n], text[0..n]);
+            self.len = n;
         }
-        if (rl.keyPressedOrRepeat(rl.key_backspace) and self.len > 0) {
-            // Remove one whole UTF-8 character.
-            var cut = self.len - 1;
-            while (cut > 0 and (self.buf[cut] & 0xC0) == 0x80) cut -= 1;
-            self.len = cut;
-            changed = true;
+
+        fn slice(self: *const Self) []const u8 {
+            return self.buf[0..self.len];
         }
-        const ctrl = rl.keyDown(rl.key_left_control) or rl.keyDown(rl.key_right_control);
-        if (ctrl and rl.keyPressed(rl.key_v)) {
-            if (rl.clipboardText()) |clip| {
-                const text = std.mem.span(clip);
-                var view = std.unicode.Utf8View.init(text) catch return changed;
-                var it = view.iterator();
-                while (it.nextCodepoint()) |c| {
-                    if (c < 0x20) continue; // no line breaks or tabs
-                    if (!self.append(c, limit)) break;
-                    changed = true;
+
+        /// Add typed characters, Backspace, and Ctrl+V paste, up to `max_len`
+        /// bytes. Returns true if the text changed.
+        fn takeKeys(self: *Self, max_len: usize) bool {
+            typed_this_frame = true;
+            const limit = @min(max_len, self.buf.len);
+            var changed = false;
+            while (true) {
+                const c = rl.charPressed();
+                if (c == 0) break;
+                changed = self.append(c, limit) or changed;
+            }
+            if (rl.keyPressedOrRepeat(rl.key_backspace) and self.len > 0) {
+                // Remove one whole UTF-8 character.
+                var cut = self.len - 1;
+                while (cut > 0 and (self.buf[cut] & 0xC0) == 0x80) cut -= 1;
+                self.len = cut;
+                changed = true;
+            }
+            const ctrl = rl.keyDown(rl.key_left_control) or rl.keyDown(rl.key_right_control);
+            if (ctrl and rl.keyPressed(rl.key_v)) {
+                if (rl.clipboardText()) |clip| {
+                    const text = std.mem.span(clip);
+                    var view = std.unicode.Utf8View.init(text) catch return changed;
+                    var it = view.iterator();
+                    while (it.nextCodepoint()) |c| {
+                        if (c < 0x20) continue; // no line breaks or tabs
+                        if (!self.append(c, limit)) break;
+                        changed = true;
+                    }
                 }
             }
+            return changed;
         }
-        return changed;
-    }
 
-    fn append(self: *TextField, c: u21, limit: usize) bool {
-        var encoded: [4]u8 = undefined;
-        const n = std.unicode.utf8Encode(c, &encoded) catch return false;
-        if (self.len + n > limit) return false;
-        @memcpy(self.buf[self.len .. self.len + n], encoded[0..n]);
-        self.len += n;
-        return true;
-    }
-};
+        fn append(self: *Self, c: u21, limit: usize) bool {
+            var encoded: [4]u8 = undefined;
+            const n = std.unicode.utf8Encode(c, &encoded) catch return false;
+            if (self.len + n > limit) return false;
+            @memcpy(self.buf[self.len .. self.len + n], encoded[0..n]);
+            self.len += n;
+            return true;
+        }
+    };
+}
 
 const EditorFocus = enum { none, name, hex };
 /// A question shown over the palette editor.
@@ -437,7 +445,7 @@ const FocusHit = struct {
 };
 
 /// Which (if any) layer is on top of the main screen and owns input.
-const Overlay = enum { none, menu, bar_menu, about, confirm, deleting, palettes, settings, analysis, apps, files, types, old, find, dupes, changes, move, move_back, moving };
+const Overlay = enum { none, menu, bar_menu, about, confirm, deleting, palettes, settings, analysis, apps, files, types, old, find, dupes, changes, move, move_back, moving, manager_dialog };
 
 /// The menus along the top of the window.
 const BarMenu = enum { file, edit, tools, help };
@@ -452,7 +460,63 @@ fn commandKeyDown() bool {
 }
 
 /// What a menu bar item does.
-const BarAction = enum { export_folder, quit, settings, analyze, changes, apps, files, types, old, find, dupes, about };
+const BarAction = enum { export_folder, quit, settings, analyze, changes, apps, files, types, old, find, dupes, file_manager, about };
+
+/// One side of the File Manager.
+const FmPane = struct {
+    folder: ?filemgr.Folder = null,
+    /// Which items are selected, one per entry.
+    marks: []bool = &.{},
+    /// The row the arrow keys move from.
+    cursor: ?usize = null,
+    /// Where a Shift-click or Shift-arrow run starts.
+    anchor: ?usize = null,
+    scroll: f32 = 0,
+    /// Scroll the cursor's row into view next frame.
+    reveal: bool = false,
+};
+
+/// What the File Manager shows over its screen.
+const FmDialog = enum { none, rename, new_folder, confirm_delete, conflict, transfer, recycle };
+
+/// A copy or move waiting for answers about names already taken.
+const FmPending = struct {
+    arena: std.heap.ArenaAllocator,
+    op: filemgr.Op,
+    destination: []const u8,
+    items: []filemgr.Item,
+    /// The item being asked about.
+    next: usize = 0,
+    for_rest: bool = false,
+};
+
+/// A copy or move running, with the memory its items live in.
+const FmTransfer = struct {
+    arena: std.heap.ArenaAllocator,
+    job: filemgr.Transfer,
+};
+
+/// The File Manager screen: two sides, and what is going on between them.
+const Manager = struct {
+    panes: [2]FmPane = .{ .{}, .{} },
+    /// The side the buttons and keys act on.
+    active: usize = 0,
+    /// The screen to go back to on Close.
+    return_mode: Mode,
+    dialog: FmDialog = .none,
+    /// The name typed for Rename or New Folder.
+    name: TextBuffer(255) = .{},
+    /// The name is still as filled in, shown selected: typing replaces it.
+    name_fresh: bool = false,
+    /// The item being renamed (owned).
+    rename_from: []u8 = &.{},
+    pending: ?FmPending = null,
+    transfer: ?*FmTransfer = null,
+    recycle: ?*filemgr.RecycleJob = null,
+    last_click_time: f64 = -1,
+    last_click_row: ?usize = null,
+    last_click_pane: usize = 0,
+};
 
 /// The tabs of the Settings dialog.
 const SettingsTab = enum { general, visualization, theme };
@@ -630,6 +694,7 @@ pub const App = struct {
     move_dialog: ?MoveDialog = null,
     move_back_dialog: ?MoveBackDialog = null,
     move_job: ?*MoveJob = null,
+    manager: ?*Manager = null,
     notice: ?Notice = null,
 
     /// Call after the window exists (fonts need a GL context).
@@ -1013,6 +1078,7 @@ pub const App = struct {
 
         self.pollDeleteJob();
         self.pollMoveJob();
+        self.pollManagerJobs();
         self.recordFinishedScan();
         self.runPendingRescan();
 
@@ -1029,6 +1095,7 @@ pub const App = struct {
         switch (self.mode) {
             .picker => self.drawPicker(),
             .browsing => self.drawBrowser(),
+            .manager => self.drawManager(),
         }
         self.drawMenuBar();
         self.takeShortcuts(top_at_start);
@@ -1061,6 +1128,7 @@ pub const App = struct {
             .move => self.drawMoveDialog(),
             .move_back => self.drawMoveBackDialog(),
             .moving => self.drawMoving(),
+            .manager_dialog => self.drawManagerDialog(),
         }
         input_enabled = true;
         keys_enabled = false;
@@ -1078,7 +1146,7 @@ pub const App = struct {
     /// Read this frame's focus keys before anything is drawn.
     fn beginFocus(self: *App, top: Overlay) void {
         const f = &self.focus;
-        const layer = @as(u32, @intFromEnum(top)) * 2 + @intFromEnum(self.mode);
+        const layer = @as(u32, @intFromEnum(top)) * mode_count + @intFromEnum(self.mode);
         if (layer != f.layer) {
             f.index = null;
             f.layer = layer;
@@ -1227,6 +1295,9 @@ pub const App = struct {
 
     fn overlay(self: *const App) Overlay {
         if (self.move_job != null) return .moving;
+        if (self.manager) |m| {
+            if (m.dialog != .none) return .manager_dialog;
+        }
         if (self.delete_job != null) return .deleting;
         if (self.confirm != null) return .confirm;
         if (self.move_dialog != null) return .move;
@@ -1333,6 +1404,7 @@ pub const App = struct {
             .{ .icon = .apps, .title = "Installed Apps", .detail = "Which apps take the most space", .action = .apps, .shown = true },
             .{ .icon = .files, .title = "Largest Files", .detail = "The biggest files in the last scan", .action = .files, .shown = scanned },
             .{ .icon = .duplicates, .title = "Duplicate Finder", .detail = "Photos, videos and files saved twice", .action = .dupes, .shown = true },
+            .{ .icon = .file_manager, .title = "File Manager", .detail = "Copy and move files side by side", .action = .file_manager, .shown = true },
         };
         var tools: [all_tools.len]PickerTool = undefined;
         var tool_count: usize = 0;
@@ -1480,7 +1552,7 @@ pub const App = struct {
         self.bar_menu = menu;
         self.bar_highlight = null;
         if (from_keyboard) {
-            var buf: [8]BarItem = undefined;
+            var buf: [10]BarItem = undefined;
             self.bar_highlight = stepHighlight(self.barItems(menu, &buf), null, 1);
         }
     }
@@ -1542,7 +1614,7 @@ pub const App = struct {
         }
     };
 
-    fn barItems(self: *const App, menu: BarMenu, buf: *[8]BarItem) []const BarItem {
+    fn barItems(self: *const App, menu: BarMenu, buf: *[10]BarItem) []const BarItem {
         const scanned = self.hasFinishedScan();
         const items: []const BarItem = switch (menu) {
             .file => &.{
@@ -1561,6 +1633,7 @@ pub const App = struct {
                 .{ .label = "Old Files", .action = .old, .enabled = scanned, .hint = "Scan a drive first" },
                 .{ .label = "Find by Name...", .action = .find, .enabled = scanned, .hint = "Scan a drive first", .shortcut = command_key ++ "+F" },
                 .{ .label = "Duplicate Finder", .action = .dupes },
+                .{ .label = "File Manager", .action = .file_manager, .separator_before = true },
             },
             .help => &.{
                 .{ .label = "About DiskMosaic", .action = .about },
@@ -1605,7 +1678,7 @@ pub const App = struct {
             }
         }
 
-        var buf: [8]BarItem = undefined;
+        var buf: [10]BarItem = undefined;
         const items = self.barItems(menu, &buf);
         const pad_x = self.s(14);
         const item_h = self.typo.pxF(text_body) + self.s(12);
@@ -1679,6 +1752,7 @@ pub const App = struct {
             .old => self.openOld(),
             .find => self.openFind(),
             .dupes => self.openDupes(),
+            .file_manager => self.openManager(),
             .about => self.about_open = true,
         }
     }
@@ -3223,6 +3297,898 @@ pub const App = struct {
             if (self.button(&right, y, "Cancel")) job.requestCancel();
         } else if (job.cancelled()) {
             self.typo.drawCentered("Cancelling...", x, y, btn_h, text_small, theme.text_dim);
+        }
+    }
+
+    // --- file manager ----------------------------------------------------------
+
+    /// Open the File Manager: the folder on show (or the first drive) on the
+    /// left, the next drive on the right.
+    fn openManager(self: *App) void {
+        if (self.mode == .manager) return;
+        const m = self.gpa.create(Manager) catch {
+            self.notify(.failure, "Couldn't open the File Manager", .{}, "Out of memory.", .{});
+            return;
+        };
+        m.* = .{ .return_mode = self.mode };
+
+        var left_owned: ?[]u8 = null;
+        defer if (left_owned) |p| self.gpa.free(p);
+        const left: []const u8 = blk: {
+            if (m.return_mode == .browsing) {
+                if (self.nav.items.len > 0) {
+                    left_owned = scanner.buildPathAlloc(self.gpa, self.nav.items[self.nav.items.len - 1]) catch null;
+                    if (left_owned) |p| break :blk p;
+                }
+            }
+            break :blk if (self.roots.len > 0) self.roots[0].path else "/";
+        };
+        const right: []const u8 = if (self.roots.len > 1) self.roots[1].path else left;
+        self.manager = m;
+        self.mode = .manager;
+        _ = self.fmLoad(&m.panes[0], left, null);
+        _ = self.fmLoad(&m.panes[1], right, null);
+    }
+
+    fn closeManager(self: *App) void {
+        const m = self.manager orelse return;
+        if (m.transfer != null or m.recycle != null) return;
+        self.mode = if (m.return_mode == .manager) .picker else m.return_mode;
+        self.freeManager();
+    }
+
+    fn freeManager(self: *App) void {
+        const m = self.manager orelse return;
+        for (&m.panes) |*pane| self.fmClearPane(pane);
+        if (m.pending) |*pending| pending.arena.deinit();
+        if (m.rename_from.len > 0) self.gpa.free(m.rename_from);
+        self.gpa.destroy(m);
+        self.manager = null;
+    }
+
+    fn fmClearPane(self: *App, pane: *FmPane) void {
+        if (pane.folder) |*folder| folder.deinit();
+        pane.folder = null;
+        self.gpa.free(pane.marks);
+        pane.marks = &.{};
+    }
+
+    /// Show `path` in `pane`. With `focus_name`, put the cursor on that
+    /// item, such as the folder just left by going up. Returns false and
+    /// keeps the folder on show if `path` can't be read.
+    fn fmLoad(self: *App, pane: *FmPane, path: []const u8, focus_name: ?[]const u8) bool {
+        var folder = filemgr.list(self.gpa, self.io, path) catch |err| {
+            switch (err) {
+                error.OutOfMemory => self.notify(.failure, "Couldn't open the folder", .{}, "Out of memory.", .{}),
+                error.Unreadable => self.notify(.failure, "Couldn't open the folder", .{}, "{s} can't be read. It may be gone, or need permission.", .{path}),
+            }
+            return false;
+        };
+        const marks = self.gpa.alloc(bool, folder.entries.len) catch {
+            folder.deinit();
+            self.notify(.failure, "Couldn't open the folder", .{}, "Out of memory.", .{});
+            return false;
+        };
+        @memset(marks, false);
+        const same = if (pane.folder) |old| std.mem.eql(u8, old.path, folder.path) else false;
+        const old_cursor = pane.cursor;
+        self.fmClearPane(pane);
+        pane.folder = folder;
+        pane.marks = marks;
+        pane.anchor = null;
+        if (same) {
+            // A reload: stay where we were.
+            pane.cursor = if (old_cursor) |c| (if (folder.entries.len == 0) null else @min(c, folder.entries.len - 1)) else null;
+        } else {
+            pane.cursor = null;
+            pane.scroll = 0;
+        }
+        if (focus_name) |name| {
+            for (folder.entries, 0..) |entry, i| {
+                if (filemgr.namesEqual(entry.name, name)) {
+                    pane.cursor = i;
+                    pane.marks[i] = true;
+                    pane.anchor = i;
+                    pane.reveal = true;
+                    break;
+                }
+            }
+        }
+        return true;
+    }
+
+    fn fmReload(self: *App, pane: *FmPane) void {
+        const folder = pane.folder orelse return;
+        const path = self.gpa.dupe(u8, folder.path) catch return;
+        defer self.gpa.free(path);
+        _ = self.fmLoad(pane, path, null);
+    }
+
+    fn fmReloadBoth(self: *App) void {
+        const m = self.manager orelse return;
+        for (&m.panes) |*pane| self.fmReload(pane);
+    }
+
+    fn fmMarkedCount(pane: *const FmPane) usize {
+        var n: usize = 0;
+        for (pane.marks) |marked| n += @intFromBool(marked);
+        return n;
+    }
+
+    /// The first marked item, for Rename.
+    fn fmFirstMarked(pane: *const FmPane) ?usize {
+        for (pane.marks, 0..) |marked, i| {
+            if (marked) return i;
+        }
+        return null;
+    }
+
+    /// Open a folder in its pane, or a file in its app.
+    fn fmOpen(self: *App, pane: *FmPane, index: usize) void {
+        const folder = pane.folder orelse return;
+        const entry = folder.entries[index];
+        const path = filemgr.join(self.gpa, folder.path, entry.name) catch return;
+        defer self.gpa.free(path);
+        if (entry.is_dir) {
+            _ = self.fmLoad(pane, path, null);
+        } else {
+            shell.openFolder(self.gpa, path) catch self.notify(.failure, "Couldn't open the file", .{}, "{s}", .{path});
+        }
+    }
+
+    fn fmUp(self: *App, pane: *FmPane) void {
+        const folder = pane.folder orelse return;
+        const up = filemgr.parent(folder.path) orelse return;
+        const leaving = std.fs.path.basename(folder.path);
+        const up_owned = self.gpa.dupe(u8, up) catch return;
+        defer self.gpa.free(up_owned);
+        const name_owned = self.gpa.dupe(u8, leaving) catch return;
+        defer self.gpa.free(name_owned);
+        _ = self.fmLoad(pane, up_owned, name_owned);
+    }
+
+    fn drawManager(self: *App) void {
+        const m = self.manager orelse {
+            self.mode = .picker;
+            return;
+        };
+        const sw: f32 = @floatFromInt(rl.screenWidth());
+        const sh: f32 = @floatFromInt(rl.screenHeight());
+        const pad = self.s(16);
+        const top = self.menuBarHeight() + pad;
+        const bottom = sh - self.footerHeight() - pad;
+        const btn_h = self.typo.pxF(text_body) + self.s(16);
+        const x = pad;
+        const w = sw - pad * 2;
+
+        const active = &m.panes[m.active];
+        const other = &m.panes[1 - m.active];
+        const marked = fmMarkedCount(active);
+        const loaded = active.folder != null and other.folder != null;
+
+        // Title and the buttons that act on the active side.
+        self.typo.drawCentered("File Manager", x, top, btn_h, text_heading, theme.text);
+        var right = x + w;
+        if (self.toolButton(&right, top, .close, "Close", "Close the File Manager")) {
+            self.closeManager();
+            return;
+        }
+        right -= self.s(12);
+        const refresh = self.toolButton(&right, top, .refresh, "Refresh", "Read both folders again");
+        const new_folder = self.toolButtonEnabled(&right, top, .new_folder, "New Folder", "Make a folder here (F7)", active.folder != null);
+        const rename = self.toolButtonEnabled(&right, top, .edit, "Rename", "Rename the selected item (F2)", marked == 1);
+        const delete = self.toolButtonEnabled(&right, top, .trash, "Delete", "Move the selected items to the " ++ shell.bin_name ++ " (Delete)", marked > 0 and shell.recycleSupported());
+        const can_transfer = filemgr.transfer_supported and marked > 0 and loaded;
+        const move = self.toolButtonEnabled(&right, top, .move_files, "Move", if (filemgr.transfer_supported) "Move the selected items to the other side (F6)" else "Moving works on Windows for now", can_transfer);
+        const copy = self.toolButtonEnabled(&right, top, .copy, "Copy", if (filemgr.transfer_supported) "Copy the selected items to the other side (F5)" else "Copying works on Windows for now", can_transfer);
+
+        // The two sides.
+        const gap = self.s(12);
+        const panes_top = top + btn_h + self.s(12);
+        const pane_w = @floor((w - gap) / 2);
+        const pane_h = bottom - panes_top;
+        var keys: FmKeys = .{};
+        for (&m.panes, 0..) |*pane, i| {
+            const r = rl.Rectangle{ .x = x + @as(f32, @floatFromInt(i)) * (pane_w + gap), .y = panes_top, .width = pane_w, .height = pane_h };
+            const pane_keys = self.drawPane(m, pane, i, r);
+            if (i == m.active) keys = pane_keys;
+        }
+
+        // Act once both sides are drawn, so nothing is swapped mid-draw.
+        const act_active = &m.panes[m.active];
+        if (refresh) self.fmReloadBoth();
+        if (new_folder or (keys.new_folder and act_active.folder != null)) self.fmAskNewFolder();
+        if (rename or (keys.rename and fmMarkedCount(act_active) == 1)) self.fmAskRename();
+        if ((delete or keys.delete) and fmMarkedCount(act_active) > 0 and shell.recycleSupported()) m.dialog = .confirm_delete;
+        if (filemgr.transfer_supported and loaded) {
+            if (copy or keys.copy) self.fmStartTransfer(.copy);
+            if (move or keys.move) self.fmStartTransfer(.move);
+        }
+    }
+
+    const FmKeys = struct {
+        copy: bool = false,
+        move: bool = false,
+        rename: bool = false,
+        delete: bool = false,
+        new_folder: bool = false,
+    };
+
+    /// One side: its drives, its path, and its list. Returns the keys
+    /// pressed for the buttons while it is the active side.
+    fn drawPane(self: *App, m: *Manager, pane: *FmPane, index: usize, r: rl.Rectangle) FmKeys {
+        const pad = self.s(10);
+        const is_active = m.active == index;
+        rl.drawRectangleRec(r, theme.panel);
+        if (hovering(r) and (clicked() or rl.mousePressedRight())) m.active = index;
+
+        var y = r.y + pad;
+        const inner_x = r.x + pad;
+        const inner_w = r.width - pad * 2;
+
+        // The drives, with the one this side is on picked.
+        var labels: [32][:0]const u8 = undefined;
+        var label_bufs: [32][64]u8 = undefined;
+        const root_count = @min(self.roots.len, labels.len);
+        var on_root: usize = std.math.maxInt(usize);
+        var best_len: usize = 0;
+        for (self.roots[0..root_count], 0..) |root, i| {
+            labels[i] = printZ(&label_bufs[i], "{s}", .{root.label});
+            if (pane.folder) |folder| {
+                if (root.path.len >= best_len and filemgr.isInside(folder.path, root.path)) {
+                    on_root = i;
+                    best_len = root.path.len;
+                }
+            }
+        }
+        const chips = self.drawChips(inner_x, y, inner_w, labels[0..root_count], on_root);
+        if (chips.picked) |i| {
+            m.active = index;
+            _ = self.fmLoad(pane, self.roots[i].path, null);
+        }
+        y += chips.height + self.s(8);
+
+        // The path, with Up at its right.
+        const btn_h = self.typo.pxF(text_body) + self.s(16);
+        var right = inner_x + inner_w;
+        const can_go_up = if (pane.folder) |folder| filemgr.parent(folder.path) != null else false;
+        if (self.toolButtonEnabled(&right, y, .up, "Up", "Go up a folder (Backspace)", can_go_up)) {
+            m.active = index;
+            self.fmUp(pane);
+        }
+        var buf: [512]u8 = undefined;
+        const path_text: []const u8 = if (pane.folder) |folder| folder.path else "";
+        self.typo.drawCentered(self.typo.fit(&buf, path_text, right - inner_x - self.s(4), text_body), inner_x, y, btn_h, text_body, theme.text);
+        y += btn_h + self.s(8);
+
+        // The list.
+        const status_h = self.typo.pxF(text_small) + self.s(10);
+        const list = rl.Rectangle{ .x = r.x, .y = y, .width = r.width, .height = r.y + r.height - status_h - y };
+        const keys = self.drawPaneList(m, pane, index, list);
+
+        // How many items, and how many picked.
+        if (pane.folder) |folder| {
+            const marked = fmMarkedCount(pane);
+            var size_buf: [32]u8 = undefined;
+            const status = if (marked > 0) blk: {
+                var bytes: u64 = 0;
+                for (folder.entries, pane.marks) |entry, picked| {
+                    if (picked) bytes += entry.size;
+                }
+                if (bytes == 0) break :blk printZ(&buf, "{d} of {d} selected", .{ marked, folder.entries.len });
+                break :blk printZ(&buf, "{d} of {d} selected  ·  {s} in files", .{ marked, folder.entries.len, format.bytes(&size_buf, bytes) });
+            } else printZ(&buf, "{d} {s}", .{ folder.entries.len, if (folder.entries.len == 1) "item" else "items" });
+            self.typo.drawCentered(status, inner_x, r.y + r.height - status_h, status_h, text_small, theme.text_dim);
+        }
+
+        // The active side has the accent border.
+        if (is_active) {
+            rl.drawRectangleLines(r, 2, theme.accent);
+        } else {
+            rl.drawRectangleLines(r, 1, theme.border);
+        }
+        return keys;
+    }
+
+    fn drawPaneList(self: *App, m: *Manager, pane: *FmPane, index: usize, area: rl.Rectangle) FmKeys {
+        const pad = self.s(10);
+        const row_h = self.s(base_row_h);
+        const header_h = self.s(base_list_header_h);
+        const icon_w = self.s(base_icon_w);
+        const size_w = self.s(90);
+        const date_w = self.s(150);
+        const right_edge = area.x + area.width - pad;
+        const date_x = right_edge - date_w;
+        const size_right = date_x - self.s(12);
+        const name_x = area.x + pad + icon_w;
+        const name_max_w = size_right - size_w - name_x;
+
+        rl.drawLine(.{ .x = area.x, .y = area.y }, .{ .x = area.x + area.width, .y = area.y }, 1, theme.border);
+        self.typo.drawCentered("NAME", name_x, area.y, header_h, text_small, theme.text_dim);
+        self.typo.drawCentered("SIZE", size_right - self.typo.measure("SIZE", text_small), area.y, header_h, text_small, theme.text_dim);
+        self.typo.drawCentered("MODIFIED", date_x, area.y, header_h, text_small, theme.text_dim);
+
+        const list_top = area.y + header_h;
+        const view = rl.Rectangle{ .x = area.x, .y = list_top, .width = area.width, .height = @max(0, area.height - header_h) };
+        // The list is one stop in the Tab order: focused, it is the active
+        // side and the arrow keys move in it.
+        const focus = self.focusable(view, true);
+        if (focus.focused) m.active = index;
+
+        const folder = pane.folder orelse return .{};
+        const entries = folder.entries;
+        const count = entries.len;
+
+        // The keyboard, for the active side.
+        var keys: FmKeys = .{};
+        const take_keys = m.active == index and keys_enabled and (focus.focused or !self.hasFocus());
+        var open_index: ?usize = null;
+        var go_up = false;
+        if (take_keys) {
+            const list_keys = listKeys(pane.cursor, count, view.height / row_h);
+            const shift = rl.keyDown(rl.key_left_shift) or rl.keyDown(rl.key_right_shift);
+            const command = commandKeyDown();
+            if (list_keys.select) |i| {
+                if (shift and pane.anchor != null) {
+                    fmMarkRange(pane, pane.anchor.?, i);
+                } else {
+                    @memset(pane.marks, false);
+                    pane.marks[i] = true;
+                    pane.anchor = i;
+                }
+                pane.cursor = i;
+                pane.reveal = true;
+            }
+            if ((list_keys.open or focus.pressed) and pane.cursor != null) open_index = pane.cursor;
+            if (rl.keyPressedOrRepeat(rl.key_backspace)) go_up = true;
+            if (command and rl.keyPressed(rl.key_a)) @memset(pane.marks, true);
+            keys = .{
+                .copy = rl.keyPressed(rl.key_f5),
+                .move = rl.keyPressed(rl.key_f6),
+                .rename = rl.keyPressed(rl.key_f2),
+                .delete = list_keys.delete,
+                .new_folder = rl.keyPressed(rl.key_f7),
+            };
+        }
+
+        // Scrolling, then the cursor's row brought into view.
+        const content_h = @as(f32, @floatFromInt(count)) * row_h;
+        const max_scroll = @max(0, content_h - view.height);
+        if (hovering(view)) pane.scroll -= wheel() * row_h * 3;
+        if (pane.reveal) {
+            if (pane.cursor) |i| {
+                const row_y = @as(f32, @floatFromInt(i)) * row_h;
+                if (row_y < pane.scroll) pane.scroll = row_y;
+                if (row_y + row_h > pane.scroll + view.height) pane.scroll = row_y + row_h - view.height;
+            }
+            pane.reveal = false;
+        }
+        pane.scroll = std.math.clamp(pane.scroll, 0, max_scroll);
+
+        rl.beginScissor(@intFromFloat(view.x), @intFromFloat(view.y), @intFromFloat(view.width), @intFromFloat(view.height));
+        const now = Io.Timestamp.now(self.io, .real).toSeconds();
+        var clicked_row: ?usize = null;
+        for (entries, 0..) |entry, i| {
+            const ry = list_top - pane.scroll + @as(f32, @floatFromInt(i)) * row_h;
+            if (ry + row_h < list_top or ry > view.y + view.height) continue;
+            const row = rl.Rectangle{ .x = area.x, .y = ry, .width = area.width, .height = row_h };
+            const hovered = hovering(row) and hovering(view);
+            if (pane.marks[i]) {
+                rl.drawRectangleRec(row, rl.fade(theme.accent, if (m.active == index) 0.25 else 0.12));
+            } else if (hovered) {
+                rl.drawRectangleRec(row, theme.panel_alt);
+            } else if (i % 2 == 1) {
+                rl.drawRectangleRec(row, theme.panel_alt);
+            }
+            if (pane.cursor == i and m.active == index) {
+                rl.drawRectangleRec(.{ .x = area.x, .y = ry, .width = @max(2, self.s(3)), .height = row_h }, theme.accent);
+            }
+            if (hovered and clicked()) clicked_row = i;
+
+            const icon_y = ry + (row_h - self.s(14)) / 2;
+            if (entry.is_dir) self.drawFolderIcon(area.x + pad, icon_y) else self.drawFileIcon(area.x + pad, icon_y);
+            var name_buf: [512]u8 = undefined;
+            self.typo.drawCentered(self.typo.fit(&name_buf, entry.name, name_max_w, text_body), name_x, ry, row_h, text_body, theme.text);
+            if (!entry.is_dir) {
+                var size_buf: [32]u8 = undefined;
+                const size_str = format.bytesZ(&size_buf, entry.size);
+                self.typo.drawCentered(size_str, size_right - self.typo.measure(size_str, text_body), ry, row_h, text_body, theme.text_dim);
+            }
+            if (entry.modified > 0) {
+                var date_buf: [64]u8 = undefined;
+                var fit_buf: [64]u8 = undefined;
+                const when = history_mod.describe(&date_buf, entry.modified, now, self.utc_offset);
+                self.typo.drawCentered(self.typo.fit(&fit_buf, when, date_w, text_small), date_x, ry, row_h, text_small, theme.text_dim);
+            }
+        }
+        if (count == 0) self.typo.draw("(empty)", area.x + pad, list_top + pad, text_body, theme.text_dim);
+        rl.endScissor();
+
+        // The mouse: click picks one, Ctrl adds or removes, Shift picks a
+        // run, and a double click opens.
+        if (clicked_row) |i| {
+            const shift = rl.keyDown(rl.key_left_shift) or rl.keyDown(rl.key_right_shift);
+            const clock = rl.time();
+            const double = m.last_click_pane == index and m.last_click_row == i and clock - m.last_click_time < 0.45;
+            if (commandKeyDown()) {
+                pane.marks[i] = !pane.marks[i];
+                pane.anchor = i;
+            } else if (shift and pane.anchor != null) {
+                fmMarkRange(pane, pane.anchor.?, i);
+            } else {
+                @memset(pane.marks, false);
+                pane.marks[i] = true;
+                pane.anchor = i;
+            }
+            pane.cursor = i;
+            if (double) {
+                open_index = i;
+                m.last_click_row = null;
+            } else {
+                m.last_click_row = i;
+                m.last_click_pane = index;
+                m.last_click_time = clock;
+            }
+        } else if (hovering(view) and clicked() and !commandKeyDown()) {
+            // A click below the rows picks nothing.
+            @memset(pane.marks, false);
+            pane.anchor = null;
+        }
+
+        if (open_index) |i| {
+            self.fmOpen(pane, i);
+        } else if (go_up) {
+            self.fmUp(pane);
+        }
+        return keys;
+    }
+
+    fn fmMarkRange(pane: *FmPane, from: usize, to: usize) void {
+        @memset(pane.marks, false);
+        const lo = @min(from, to);
+        const hi = @max(from, to);
+        @memset(pane.marks[lo .. hi + 1], true);
+    }
+
+    fn fmAskRename(self: *App) void {
+        const m = self.manager orelse return;
+        const pane = &m.panes[m.active];
+        const folder = pane.folder orelse return;
+        const i = fmFirstMarked(pane) orelse return;
+        if (m.rename_from.len > 0) self.gpa.free(m.rename_from);
+        m.rename_from = self.gpa.dupe(u8, folder.entries[i].name) catch return;
+        m.name.set(folder.entries[i].name);
+        m.name_fresh = true;
+        m.dialog = .rename;
+    }
+
+    fn fmAskNewFolder(self: *App) void {
+        const m = self.manager orelse return;
+        const folder = m.panes[m.active].folder orelse return;
+        var buf: [64]u8 = undefined;
+        m.name.set(filemgr.freeName(self.gpa, self.io, &buf, folder.path, "New folder", true) orelse "New folder");
+        m.name_fresh = true;
+        m.dialog = .new_folder;
+    }
+
+    /// Copy or move the selected items to the other side, asking first
+    /// about any name already taken there.
+    fn fmStartTransfer(self: *App, op: filemgr.Op) void {
+        const m = self.manager orelse return;
+        const from = &m.panes[m.active];
+        const to = &m.panes[1 - m.active];
+        const source = from.folder orelse return;
+        const dest = to.folder orelse return;
+        if (fmMarkedCount(from) == 0) return;
+        if (filemgr.namesEqual(source.path, dest.path)) {
+            self.notify(.info, "Both sides show the same folder", .{}, "Open another folder on the other side first.", .{});
+            return;
+        }
+
+        var arena: std.heap.ArenaAllocator = .init(self.gpa);
+        const a = arena.allocator();
+        var items: std.ArrayList(filemgr.Item) = .empty;
+        var asks = false;
+        for (source.entries, from.marks) |entry, picked| {
+            if (!picked) continue;
+            const path = filemgr.join(a, source.path, entry.name) catch return self.fmOutOfMemory(&arena);
+            if (entry.is_dir and filemgr.isInside(dest.path, path)) {
+                arena.deinit();
+                self.notify(.info, "Can't put a folder inside itself", .{}, "{s} holds the folder on the other side.", .{entry.name});
+                return;
+            }
+            var taken = false;
+            for (dest.entries) |there| {
+                if (filemgr.namesEqual(there.name, entry.name)) taken = true;
+            }
+            asks = asks or taken;
+            items.append(a, .{
+                .source = path,
+                .name = entry.name,
+                .is_dir = entry.is_dir,
+                .is_link = entry.is_link,
+                .bytes = entry.size,
+                .resolution = if (taken) .ask else .none,
+            }) catch return self.fmOutOfMemory(&arena);
+        }
+        const destination = a.dupe(u8, dest.path) catch return self.fmOutOfMemory(&arena);
+        // The item names point into the listing, which a reload frees.
+        for (items.items) |*item| item.name = a.dupe(u8, item.name) catch return self.fmOutOfMemory(&arena);
+        if (m.pending) |*old| old.arena.deinit();
+        m.pending = .{ .arena = arena, .op = op, .destination = destination, .items = items.items };
+        if (asks) {
+            m.dialog = .conflict;
+            self.fmNextQuestion();
+        } else {
+            self.fmRunTransfer();
+        }
+    }
+
+    fn fmOutOfMemory(self: *App, arena: *std.heap.ArenaAllocator) void {
+        arena.deinit();
+        self.notify(.failure, "Couldn't start", .{}, "Out of memory.", .{});
+    }
+
+    /// Move to the next item that needs an answer, or start once none do.
+    fn fmNextQuestion(self: *App) void {
+        const m = self.manager orelse return;
+        const pending = &(m.pending orelse return);
+        while (pending.next < pending.items.len and pending.items[pending.next].resolution != .ask) pending.next += 1;
+        if (pending.next >= pending.items.len) self.fmRunTransfer();
+    }
+
+    fn fmAnswer(self: *App, resolution: filemgr.Resolution) void {
+        const m = self.manager orelse return;
+        const pending = &(m.pending orelse return);
+        pending.items[pending.next].resolution = resolution;
+        if (pending.for_rest) {
+            for (pending.items[pending.next..]) |*item| {
+                if (item.resolution == .ask) item.resolution = resolution;
+            }
+        }
+        self.fmNextQuestion();
+    }
+
+    fn fmRunTransfer(self: *App) void {
+        const m = self.manager orelse return;
+        const pending = m.pending orelse return;
+        m.pending = null;
+        const run = self.gpa.create(FmTransfer) catch {
+            var arena = pending.arena;
+            return self.fmOutOfMemory(&arena);
+        };
+        run.* = .{
+            .arena = pending.arena,
+            .job = .{ .gpa = self.gpa, .io = self.io, .op = pending.op, .items = pending.items, .destination = pending.destination },
+        };
+        run.job.thread = std.Thread.spawn(.{}, filemgr.Transfer.run, .{&run.job}) catch {
+            run.arena.deinit();
+            self.gpa.destroy(run);
+            m.dialog = .none;
+            self.notify(.failure, "Couldn't start", .{}, "The system refused to start a worker thread.", .{});
+            return;
+        };
+        m.transfer = run;
+        m.dialog = .transfer;
+    }
+
+    fn fmStartDelete(self: *App) void {
+        const m = self.manager orelse return;
+        const pane = &m.panes[m.active];
+        const folder = pane.folder orelse return;
+        const job = self.gpa.create(filemgr.RecycleJob) catch return;
+        job.* = .{
+            .gpa = self.gpa,
+            .io = self.io,
+            .arena = .init(self.gpa),
+            .paths = &.{},
+            .owner = rl.windowHandle(),
+            .local_seconds = Io.Timestamp.now(self.io, .real).toSeconds() + self.utc_offset,
+        };
+        const a = job.arena.allocator();
+        var paths: std.ArrayList([]const u8) = .empty;
+        for (folder.entries, pane.marks) |entry, picked| {
+            if (!picked) continue;
+            const path = filemgr.join(a, folder.path, entry.name) catch break;
+            paths.append(a, path) catch break;
+        }
+        job.paths = paths.items;
+        job.thread = std.Thread.spawn(.{}, filemgr.RecycleJob.run, .{job}) catch {
+            job.deinit();
+            self.gpa.destroy(job);
+            m.dialog = .none;
+            self.notify(.failure, "Couldn't start the delete", .{}, "The system refused to start a worker thread.", .{});
+            return;
+        };
+        m.recycle = job;
+        m.dialog = .recycle;
+    }
+
+    /// Finish a copy, move or delete once its thread is done.
+    fn pollManagerJobs(self: *App) void {
+        const m = self.manager orelse return;
+        if (m.transfer) |run| {
+            if (run.job.done.load(.acquire)) {
+                run.job.thread.join();
+                m.transfer = null;
+                m.dialog = .none;
+                self.fmReportTransfer(&run.job);
+                run.arena.deinit();
+                self.gpa.destroy(run);
+                self.fmReloadBoth();
+            }
+        }
+        if (m.recycle) |job| {
+            if (job.done.load(.acquire)) {
+                job.thread.join();
+                m.recycle = null;
+                m.dialog = .none;
+                if (job.unsupported) {
+                    self.notify(.failure, "Nothing was deleted", .{}, "This system has no " ++ shell.bin_name ++ ".", .{});
+                } else if (job.failed > 0) {
+                    self.notify(.failure, "{d} {s} couldn't be moved to the " ++ shell.bin_name, .{ job.failed, if (job.failed == 1) "item" else "items" }, "{s}. {d} moved.", .{ shell.describeError(job.first_code), job.recycled });
+                } else if (job.cancelled) {
+                    self.notify(.info, "Delete cancelled", .{}, "{d} moved to the " ++ shell.bin_name ++ " before it stopped.", .{job.recycled});
+                } else {
+                    self.notify(.success, "Moved {d} {s} to the " ++ shell.bin_name, .{ job.recycled, if (job.recycled == 1) "item" else "items" }, "Rescan the drive to update its sizes.", .{});
+                }
+                job.deinit();
+                self.gpa.destroy(job);
+                self.fmReloadBoth();
+            }
+        }
+        // Another screen took over (Show in DiskMosaic from a tool, say).
+        if (self.mode != .manager and m.transfer == null and m.recycle == null) self.freeManager();
+    }
+
+    fn fmReportTransfer(self: *App, job: *const filemgr.Transfer) void {
+        const verb: []const u8 = if (job.op == .copy) "copied" else "moved";
+        const total = job.items.len;
+        if (job.failed > 0) {
+            const name = job.items[@min(job.first_failed, total - 1)].name;
+            self.notify(.failure, "{d} of {d} {s} not {s}", .{ job.failed, total, if (total == 1) "item" else "items", verb }, "{s}: {s}.", .{ name, filemgr.describeError(job.first_code) });
+        } else if (job.cancelled) {
+            self.notify(.info, "Stopped", .{}, "{d} of {d} {s} before it was cancelled. A file part-way through may be left incomplete.", .{ job.finished, total, verb });
+        } else {
+            var detail_buf: [160]u8 = undefined;
+            var w: std.Io.Writer = .fixed(&detail_buf);
+            w.print("Into {s}.", .{job.destination}) catch {};
+            if (job.skipped > 0) w.print(" {d} skipped.", .{job.skipped}) catch {};
+            if (job.links_skipped > 0) w.print(" {d} folder {s} inside weren't copied.", .{ job.links_skipped, if (job.links_skipped == 1) "link" else "links" }) catch {};
+            if (job.leftovers > 0) w.print(" {d} {s} couldn't be removed from where they were.", .{ job.leftovers, if (job.leftovers == 1) "file" else "files" }) catch {};
+            self.notify(.success, "{s} {d} {s}", .{ if (job.op == .copy) "Copied" else "Moved", job.finished, if (job.finished == 1) "item" else "items" }, "{s}", .{w.buffered()});
+        }
+    }
+
+    /// The File Manager's questions and progress, over its screen.
+    fn drawManagerDialog(self: *App) void {
+        const m = self.manager orelse return;
+        const sw: f32 = @floatFromInt(rl.screenWidth());
+        const sh: f32 = @floatFromInt(rl.screenHeight());
+        rl.drawRectangle(0, 0, @intFromFloat(sw), @intFromFloat(sh), theme.overlay);
+        const screen = rl.Rectangle{ .x = 0, .y = 0, .width = sw, .height = sh };
+        const pad = self.s(20);
+        const gap = self.s(10);
+        const btn_h = self.typo.pxF(text_body) + self.s(16);
+        const heading_h = self.typo.pxF(text_heading) + self.s(12);
+        const line_h = self.typo.pxF(text_status) + self.s(8);
+        const w = @min(sw - self.s(40), self.s(560));
+        const tw = w - pad * 2;
+        const escape = input_enabled and rl.keyPressed(rl.key_escape);
+        const enter = input_enabled and !self.hasFocus() and (rl.keyPressed(rl.key_enter) or rl.keyPressed(rl.key_kp_enter));
+        var buf: [512]u8 = undefined;
+        var fit_buf: [512]u8 = undefined;
+        const pane = &m.panes[m.active];
+
+        switch (m.dialog) {
+            .none => {},
+            .rename, .new_folder => {
+                const is_rename = m.dialog == .rename;
+                const h = pad * 2 + heading_h + btn_h + gap + line_h + gap + btn_h;
+                const box = self.modalBox(screen, w, h);
+                var y = box.y + pad;
+                const bx = box.x + pad;
+                self.typo.draw(if (is_rename) "Rename" else "New Folder", bx, y, text_heading, theme.text);
+                y += heading_h;
+
+                if (input_enabled) {
+                    const before = m.name.len;
+                    if (m.name.takeKeys(m.name.buf.len) and m.name_fresh) {
+                        // The first key replaces the filled-in name.
+                        if (m.name.len > before) {
+                            const typed = m.name.len - before;
+                            std.mem.copyForwards(u8, m.name.buf[0..typed], m.name.buf[before..m.name.len]);
+                            m.name.len = typed;
+                        } else {
+                            m.name.len = 0;
+                        }
+                    }
+                    if (m.name.len != before) m.name_fresh = false;
+                }
+                const text = m.name.slice();
+                const problem = filemgr.nameProblem(text);
+                const field = rl.Rectangle{ .x = bx, .y = y, .width = tw, .height = btn_h };
+                rl.drawRectangleRounded(field, 0.2, 6, theme.bg);
+                rl.drawRectangleLines(field, 2, theme.accent);
+                const text_x = field.x + self.s(10);
+                const shown = self.typo.fit(&fit_buf, text, field.width - self.s(24), text_body);
+                if (m.name_fresh and text.len > 0) {
+                    const ch = self.typo.pxF(text_body) + self.s(4);
+                    rl.drawRectangleRec(.{ .x = text_x - self.s(2), .y = field.y + (field.height - ch) / 2, .width = self.typo.measure(shown, text_body) + self.s(4), .height = ch }, rl.fade(theme.accent, 0.35));
+                }
+                self.typo.drawCentered(shown, text_x, field.y, field.height, text_body, theme.text);
+                if (@mod(rl.time(), 1.0) < 0.6) {
+                    const cx = text_x + (if (text.len == 0) 0 else self.typo.measure(shown, text_body)) + self.s(1);
+                    const ch = self.typo.pxF(text_body);
+                    rl.drawRectangleRec(.{ .x = cx, .y = field.y + (field.height - ch) / 2, .width = @max(1, self.s(2)), .height = ch }, theme.text);
+                }
+                y += btn_h + gap;
+                if (problem) |why| {
+                    if (text.len > 0) self.typo.draw(self.typo.fit(&fit_buf, why, tw, text_status), bx, y, text_status, theme.error_text);
+                }
+                y += line_h + gap;
+
+                var right = box.x + box.width - pad;
+                const ok = self.button(&right, y, if (is_rename) "Rename" else "Create");
+                const cancel = self.button(&right, y, "Cancel");
+                if (cancel or escape) {
+                    m.dialog = .none;
+                } else if ((ok or enter) and problem == null) {
+                    const folder = pane.folder orelse return;
+                    const dir = self.gpa.dupe(u8, folder.path) catch return;
+                    defer self.gpa.free(dir);
+                    const name = self.gpa.dupe(u8, text) catch return;
+                    defer self.gpa.free(name);
+                    const result = if (is_rename)
+                        filemgr.rename(self.gpa, self.io, dir, m.rename_from, name)
+                    else
+                        filemgr.makeFolder(self.gpa, self.io, dir, name);
+                    result catch |err| {
+                        const why: []const u8 = switch (err) {
+                            error.Exists => "Something with that name is already here.",
+                            error.BadName => "That name can't be used.",
+                            error.OutOfMemory => "Out of memory.",
+                            error.Failed => "It may be in use, or need permission.",
+                        };
+                        self.notify(.failure, "Couldn't {s} it", .{if (is_rename) "rename" else "make"}, "{s}", .{why});
+                        return;
+                    };
+                    m.dialog = .none;
+                    _ = self.fmLoad(pane, dir, name);
+                }
+            },
+            .confirm_delete => {
+                const folder = pane.folder orelse {
+                    m.dialog = .none;
+                    return;
+                };
+                const marked = fmMarkedCount(pane);
+                const h = pad * 2 + heading_h + line_h * 2 + gap + btn_h;
+                const box = self.modalBox(screen, w, h);
+                var y = box.y + pad;
+                const bx = box.x + pad;
+                const title = if (marked == 1)
+                    printZ(&buf, "Move \"{s}\" to the " ++ shell.bin_name ++ "?", .{folder.entries[fmFirstMarked(pane).?].name})
+                else
+                    printZ(&buf, "Move {d} items to the " ++ shell.bin_name ++ "?", .{marked});
+                self.typo.draw(self.typo.fit(&fit_buf, title, tw, text_heading), bx, y, text_heading, theme.text);
+                y += heading_h;
+                self.typo.draw(self.typo.fit(&fit_buf, folder.path, tw, text_status), bx, y, text_status, theme.text_dim);
+                y += line_h;
+                self.typo.draw("Space is freed when the " ++ shell.bin_name ++ " is emptied.", bx, y, text_status, theme.text_dim);
+                y += line_h + gap;
+                var right = box.x + box.width - pad;
+                const confirmed = self.styledButton(&right, y, "Move to " ++ shell.bin_name, .danger);
+                const cancel = self.button(&right, y, "Cancel");
+                if (confirmed) {
+                    self.fmStartDelete();
+                } else if (cancel or escape) {
+                    m.dialog = .none;
+                }
+            },
+            .conflict => {
+                const pending = &(m.pending orelse {
+                    m.dialog = .none;
+                    return;
+                });
+                if (pending.next >= pending.items.len) return;
+                const item = pending.items[pending.next];
+                var more: usize = 0;
+                for (pending.items[pending.next + 1 ..]) |later| more += @intFromBool(later.resolution == .ask);
+                const check_h: f32 = if (more > 0) line_h + gap else 0;
+                const h = pad * 2 + heading_h + line_h * 2 + check_h + gap + btn_h;
+                const box = self.modalBox(screen, w, h);
+                var y = box.y + pad;
+                const bx = box.x + pad;
+                const title = printZ(&buf, "\"{s}\" is already there", .{item.name});
+                self.typo.draw(self.typo.fit(&fit_buf, title, tw, text_heading), bx, y, text_heading, theme.text);
+                y += heading_h;
+                self.typo.draw(self.typo.fit(&fit_buf, pending.destination, tw, text_status), bx, y, text_status, theme.text_dim);
+                y += line_h;
+                const how: [:0]const u8 = if (item.is_dir) "Replace merges the folders, replacing files with the same name." else "Replace overwrites the file that's there.";
+                self.typo.draw(self.typo.fit(&fit_buf, how, tw, text_status), bx, y, text_status, theme.text_dim);
+                y += line_h;
+
+                if (more > 0) {
+                    const size = self.s(16);
+                    const tick = rl.Rectangle{ .x = bx, .y = y + (line_h - size) / 2, .width = size, .height = size };
+                    const label = printZ(&buf, "Do the same for the other {d}", .{more});
+                    const row = rl.Rectangle{ .x = tick.x, .y = y, .width = size + self.s(8) + self.typo.measure(label.ptr, text_status), .height = line_h };
+                    const hovered = hovering(row);
+                    rl.drawRectangleLines(tick, 1, if (hovered) theme.accent else theme.border);
+                    if (pending.for_rest) {
+                        const inset = self.s(4);
+                        rl.drawRectangleRec(.{ .x = tick.x + inset, .y = tick.y + inset, .width = size - inset * 2, .height = size - inset * 2 }, theme.accent);
+                    }
+                    self.typo.drawCentered(label.ptr, tick.x + size + self.s(8), y, line_h, text_status, theme.text);
+                    if (self.focusable(row, true).pressed or (hovered and clicked())) pending.for_rest = !pending.for_rest;
+                    y += line_h + gap;
+                }
+                y += gap;
+                var right = box.x + box.width - pad;
+                const skip = self.button(&right, y, "Skip");
+                const keep = self.button(&right, y, "Keep both");
+                const replace = self.button(&right, y, "Replace");
+                right = bx + self.typo.measure("Cancel", text_body) + self.s(24);
+                const cancel = self.button(&right, y, "Cancel");
+                if (replace) {
+                    self.fmAnswer(.replace);
+                } else if (keep) {
+                    self.fmAnswer(.keep_both);
+                } else if (skip) {
+                    self.fmAnswer(.skip);
+                } else if (cancel or escape) {
+                    pending.arena.deinit();
+                    m.pending = null;
+                    m.dialog = .none;
+                }
+            },
+            .transfer => {
+                const run = m.transfer orelse return;
+                const job = &run.job;
+                const bar_h = self.s(8);
+                const h = pad * 2 + heading_h + line_h + gap + bar_h + gap + line_h + gap + btn_h;
+                const box = self.modalBox(screen, w, h);
+                var y = box.y + pad;
+                const bx = box.x + pad;
+                const dots: usize = @intFromFloat(@mod(rl.time() * 2.5, 4.0));
+                const counting = job.currentPhase() == .counting;
+                const verb: []const u8 = if (counting) "Counting" else if (job.op == .copy) "Copying" else "Moving";
+                self.typo.draw(printZ(&buf, "{s}{s}", .{ verb, "..."[0..dots] }), bx, y, text_heading, theme.text);
+                y += heading_h;
+                const item = job.items[@min(job.current_item.load(.acquire), job.items.len - 1)];
+                const line = printZ(&buf, "{s}  to  {s}", .{ item.name, job.destination });
+                self.typo.draw(self.typo.fit(&fit_buf, line, tw, text_status), bx, y, text_status, theme.text_dim);
+                y += line_h + gap;
+                const done = job.progressBytes();
+                const expected = job.expected_bytes.load(.acquire);
+                const fraction: f32 = if (expected == 0) 0 else @floatCast(@min(1.0, model.fractionOf(done, expected)));
+                rl.drawRectangleRounded(.{ .x = bx, .y = y, .width = tw, .height = bar_h }, 1, 6, theme.bar);
+                if (fraction > 0) rl.drawRectangleRounded(.{ .x = bx, .y = y, .width = @max(bar_h, tw * fraction), .height = bar_h }, 1, 6, theme.accent);
+                y += bar_h + gap;
+                var done_buf: [32]u8 = undefined;
+                var total_buf: [32]u8 = undefined;
+                self.typo.draw(printZ(&buf, "{s} of {s}  ·  {d} of {d} files", .{
+                    format.bytes(&done_buf, done),
+                    format.bytes(&total_buf, expected),
+                    job.files_done.load(.acquire),
+                    job.expected_files.load(.acquire),
+                }), bx, y, text_status, theme.text_dim);
+                y += line_h + gap;
+                var right = box.x + box.width - pad;
+                if (job.isCancelled()) {
+                    self.typo.drawCentered("Cancelling...", bx, y, btn_h, text_status, theme.text_dim);
+                } else if (self.button(&right, y, "Cancel") or escape) {
+                    job.requestCancel();
+                }
+            },
+            .recycle => {
+                const h = pad * 2 + heading_h + line_h;
+                const box = self.modalBox(screen, w, h);
+                const dots: usize = @intFromFloat(@mod(rl.time() * 2.5, 4.0));
+                self.typo.draw(printZ(&buf, "Moving to the " ++ shell.bin_name ++ "{s}", .{"..."[0..dots]}), box.x + pad, box.y + pad, text_heading, theme.text);
+                if (builtin.os.tag == .windows) self.typo.draw("Windows may ask about items too big to recycle.", box.x + pad, box.y + pad + heading_h, text_status, theme.text_dim);
+            },
         }
     }
 

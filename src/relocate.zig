@@ -478,11 +478,11 @@ pub fn describeError(code: u32) []const u8 {
 // --- Windows ----------------------------------------------------------------------
 
 /// Paths are passed with the `\\?\` prefix so they may be longer than 260.
-const PathBuf = struct {
+pub const PathBuf = struct {
     units: []u16,
     len: usize = 0,
 
-    fn set(self: *PathBuf, path: []const u8) bool {
+    pub fn set(self: *PathBuf, path: []const u8) bool {
         const prefix = [_]u16{ '\\', '\\', '?', '\\' };
         @memcpy(self.units[0..prefix.len], &prefix);
         self.len = prefix.len;
@@ -490,7 +490,7 @@ const PathBuf = struct {
     }
 
     /// Add `text` (WTF-8) to the end.
-    fn append(self: *PathBuf, text: []const u8) bool {
+    pub fn append(self: *PathBuf, text: []const u8) bool {
         if (text.len * 2 + 1 > self.units.len - self.len) return false;
         const n = std.unicode.wtf8ToWtf16Le(self.units[self.len..], text) catch return false;
         self.len += n;
@@ -499,7 +499,7 @@ const PathBuf = struct {
     }
 
     /// Add `\` and `name` (UTF-16, as Windows listed it).
-    fn push(self: *PathBuf, name: []const u16) bool {
+    pub fn push(self: *PathBuf, name: []const u16) bool {
         if (self.len + 1 + name.len + 1 > self.units.len) return false;
         self.units[self.len] = '\\';
         @memcpy(self.units[self.len + 1 ..][0..name.len], name);
@@ -508,12 +508,12 @@ const PathBuf = struct {
         return true;
     }
 
-    fn truncate(self: *PathBuf, len: usize) void {
+    pub fn truncate(self: *PathBuf, len: usize) void {
         self.len = len;
         self.units[len] = 0;
     }
 
-    fn z(self: *const PathBuf) [*:0]const u16 {
+    pub fn z(self: *const PathBuf) [*:0]const u16 {
         return self.units[0..self.len :0].ptr;
     }
 
@@ -523,7 +523,7 @@ const PathBuf = struct {
     }
 };
 
-const max_path_units = 32767;
+pub const max_path_units = 32767;
 
 const Failure = struct { step: Step, code: u32 };
 
@@ -926,12 +926,12 @@ const Copier = struct {
 };
 
 /// Files and bytes under a folder, for checking the copy.
-const Count = struct {
+pub const Count = struct {
     files: u64 = 0,
     bytes: u64 = 0,
     code: u32 = 0,
 
-    fn walk(self: *Count, path: *PathBuf) error{Failed}!void {
+    pub fn walk(self: *Count, path: *PathBuf) error{Failed}!void {
         var listing = Listing.open(path, &self.code) orelse return error.Failed;
         defer listing.close();
         while (listing.next() catch {
@@ -956,10 +956,10 @@ const Count = struct {
 
 /// Delete a folder and everything in it, carrying on past files that
 /// can't be deleted. Links inside are removed, never followed.
-const Remover = struct {
+pub const Remover = struct {
     failures: u64 = 0,
 
-    fn removeTree(self: *Remover, path: *PathBuf) void {
+    pub fn removeTree(self: *Remover, path: *PathBuf) void {
         const attributes = win32.GetFileAttributesW(path.z());
         if (attributes == win32.invalid_attributes) return;
         if (attributes & win32.attr_reparse_point == 0) {
@@ -1010,17 +1010,17 @@ fn makeJunction(at: *PathBuf, target: *const PathBuf) error{Failed}!void {
 }
 
 /// The entries of one folder, without `.` and `..`.
-const Listing = struct {
+pub const Listing = struct {
     handle: ?*anyopaque,
     data: win32.WIN32_FIND_DATAW = undefined,
     first: bool = true,
     /// The Win32 error when `open` or `next` fails.
     code: u32 = 0,
 
-    const Entry = struct { name: []const u16, attributes: u32, size: u64 };
+    pub const Entry = struct { name: []const u16, attributes: u32, size: u64 };
 
     /// Null on failure, with the error in `code`.
-    fn open(path: *PathBuf, code: *u32) ?Listing {
+    pub fn open(path: *PathBuf, code: *u32) ?Listing {
         const len = path.len;
         defer path.truncate(len);
         if (!path.push(&[_]u16{'*'})) {
@@ -1036,12 +1036,12 @@ const Listing = struct {
         return listing;
     }
 
-    fn close(self: *Listing) void {
+    pub fn close(self: *Listing) void {
         _ = win32.FindClose(self.handle);
     }
 
     /// The next entry, null at the end, or an error with its code in `code`.
-    fn next(self: *Listing) error{Failed}!?Entry {
+    pub fn next(self: *Listing) error{Failed}!?Entry {
         while (true) {
             if (self.first) {
                 self.first = false;

@@ -120,6 +120,7 @@ pub fn build(b: *std.Build) void {
         "src/duplicates.zig",
         "src/changes.zig",
         "src/relocate.zig",
+        "src/filemgr.zig",
     }) |path| {
         const t = b.addTest(.{
             .root_module = b.createModule(.{
