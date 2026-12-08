@@ -2,14 +2,52 @@
 
 [Back to README](./README.md)
 
-| [Status](#status) | [Distribution](#distribution) | [Tile Colors](#tile-colors) |
+| [Status](#status) | [Package Caches](#package-caches) | [Distribution](#distribution) | [Tile Colors](#tile-colors) |
 
 Planned features, with notes on how each could be built.
 Finished features are described in [Features](./docs/FEATURES.md) and [Configuration](./docs/CONFIGURATION.md), not here.
 
 ## Status
 
-Every planned app feature is done. Next up is [Distribution](#distribution): getting DiskMosaic into winget and the Microsoft Store.
+Next up is [Distribution](#distribution): getting DiskMosaic into winget and the Microsoft Store. One app feature is planned: [moving package caches to another drive](#package-caches).
+
+[Back to Top](#roadmap)
+
+## Package Caches
+
+### Move a Package Cache to Another Drive
+
+Package managers keep their caches in the user folder on `C:`, even when every project lives on another drive. Add a **Move to Another Drive** button to the cache cards in Cleanup Suggestions (npm, pnpm, Yarn, Bun, pip, uv, NuGet, Go, Gradle, Cargo). The button asks for a destination drive, then offers two ways to move the cache:
+
+| Option | How it works | Good for |
+|---|---|---|
+| **Move the files** | Reuse **Move to Another Drive**: copy the cache, check the copy, delete the original, and leave a junction at the old path. **Move Back** undoes it. | Any tool, with no setup. The tool doesn't know anything changed. |
+| **Change the setting** | Move the cache, then point the tool at the new folder with a user environment variable, so no link is needed. **Move Back** moves the files back and removes the variable. | The way each tool supports officially. Nothing breaks if the junction is removed. |
+
+The settings each tool reads:
+
+| Tool | Environment variable |
+|---|---|
+| npm | `npm_config_cache` |
+| pnpm | `npm_config_store_dir` |
+| Yarn | `YARN_CACHE_FOLDER` |
+| Bun | `BUN_INSTALL_CACHE_DIR` |
+| pip | `PIP_CACHE_DIR` |
+| uv | `UV_CACHE_DIR` |
+| NuGet | `NUGET_PACKAGES` |
+| Go | `GOMODCACHE` |
+| Gradle | `GRADLE_USER_HOME` |
+| Cargo | `CARGO_HOME` |
+
+Check each name against the tool's current documentation when building this.
+
+Notes:
+
+- **Same drive as the projects.** pnpm and Bun link packages from the cache into projects, which only works when both are on the same drive; otherwise they copy every file. Suggest the drive that holds the user's projects, and warn when the cache would end up on a different drive from them.
+- **Writing the variable.** Set it under `HKEY_CURRENT_USER\Environment` and broadcast `WM_SETTINGCHANGE`, so new terminals pick it up without signing out. Terminals that are already open keep the old value; say so. Never use `setx`, which cuts values longer than 1,024 characters.
+- **An existing setting.** If the tool already reads a variable or config value pointing somewhere else, show it and don't overwrite it without asking.
+- **Close the tools first.** A running npm, Gradle daemon or IDE can hold cache files open. Ask the user to close them, and stop cleanly if a file is locked.
+- **Destination.** The same rules as Move today: a local NTFS or ReFS drive for a junction. The environment-variable option has no such limit, but a cache on a network drive is slow.
 
 [Back to Top](#roadmap)
 
