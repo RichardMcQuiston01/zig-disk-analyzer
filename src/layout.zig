@@ -171,3 +171,54 @@ test "focus left past the end starts again from an end" {
     try std.testing.expectEqual(@as(?usize, 0), stepFocus(&on, 5, 1));
     try std.testing.expectEqual(@as(?usize, 1), stepFocus(&on, 5, -1));
 }
+
+/// Where a control is on screen, for `readingOrder`.
+pub const Box = struct { x: f32, y: f32, w: f32, h: f32 };
+
+/// Fill `out` with the indexes of `boxes` in reading order: top to bottom,
+/// and left to right along a row. Two boxes share a row when their middles
+/// are less than half the shorter one's height apart, so a short button
+/// beside a taller one still counts as the same row. `out` must be at least
+/// as long as `boxes`.
+pub fn readingOrder(boxes: []const Box, out: []usize) void {
+    for (out[0..boxes.len], 0..) |*slot, i| slot.* = i;
+    // Insertion sort: stable, and the lists are short.
+    var i: usize = 1;
+    while (i < boxes.len) : (i += 1) {
+        const item = out[i];
+        var j = i;
+        while (j > 0 and readsBefore(boxes[item], boxes[out[j - 1]])) : (j -= 1) out[j] = out[j - 1];
+        out[j] = item;
+    }
+}
+
+fn readsBefore(a: Box, b: Box) bool {
+    const mid_a = a.y + a.h / 2;
+    const mid_b = b.y + b.h / 2;
+    if (@abs(mid_a - mid_b) < @min(a.h, b.h) / 2) return a.x < b.x;
+    return mid_a < mid_b;
+}
+
+test "reading order goes along each row, then down" {
+    // Drawn right to left (as right-anchored buttons are), on two rows.
+    const boxes = [_]Box{
+        .{ .x = 300, .y = 100, .w = 80, .h = 30 },
+        .{ .x = 200, .y = 102, .w = 80, .h = 26 },
+        .{ .x = 10, .y = 10, .w = 50, .h = 20 },
+        .{ .x = 100, .y = 100, .w = 80, .h = 30 },
+    };
+    var out: [4]usize = undefined;
+    readingOrder(&boxes, &out);
+    try std.testing.expectEqualSlices(usize, &.{ 2, 3, 1, 0 }, &out);
+}
+
+test "a footer button drawn first still comes last" {
+    const boxes = [_]Box{
+        .{ .x = 500, .y = 700, .w = 60, .h = 30 },
+        .{ .x = 20, .y = 100, .w = 400, .h = 40 },
+        .{ .x = 20, .y = 150, .w = 400, .h = 40 },
+    };
+    var out: [3]usize = undefined;
+    readingOrder(&boxes, &out);
+    try std.testing.expectEqualSlices(usize, &.{ 1, 2, 0 }, &out);
+}

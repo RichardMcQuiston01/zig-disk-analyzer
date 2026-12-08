@@ -220,6 +220,15 @@ const preview_text = "The quick brown fox - Caf\u{00E9}, \u{00D1}and\u{00FA}, \u
 /// When false, the screen behind a modal ignores hover and clicks.
 var input_enabled: bool = true;
 
+/// Whether this layer's controls can take keyboard focus (Tab). Like
+/// `input_enabled`, but not narrowed to where the mouse is inside a list.
+var keys_enabled: bool = true;
+
+/// Whether a text box took typed keys this frame, and the frame before.
+/// Space types a space there, so it doesn't also press the focused control.
+var typed_this_frame: bool = false;
+var typed_last_frame: bool = false;
+
 fn clicked() bool {
     return input_enabled and rl.mousePressedLeft();
 }
@@ -256,6 +265,7 @@ const TextField = struct {
     /// Add typed characters, Backspace, and Ctrl+V paste, up to `max_len`
     /// bytes. Returns true if the text changed.
     fn takeKeys(self: *TextField, max_len: usize) bool {
+        typed_this_frame = true;
         const limit = @min(max_len, self.buf.len);
         var changed = false;
         while (true) {
@@ -394,6 +404,38 @@ const month_names = [_][:0]const u8{ "Jan", "Feb", "Mar", "Apr", "May", "Jun", "
 const weekday_names = [_][:0]const u8{ "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday" };
 const nth_names = [_][:0]const u8{ "1st", "2nd", "3rd", "4th", "5th" };
 
+/// Keyboard focus: Tab and Shift+Tab move it between the controls of the
+/// screen or dialog on top, and Enter or Space presses the focused one.
+/// Controls register themselves with `App.focusable` as they are drawn,
+/// so focus is the index of a control in drawing order; Tab steps through
+/// them in reading order instead (see `layout.readingOrder`).
+const Focus = struct {
+    /// Controls past this many in one layer can't take focus.
+    const max = 256;
+
+    index: ?usize = null,
+    /// The layer `index` belongs to; focus is dropped when it changes.
+    layer: u32 = 0,
+    /// Controls registered so far this frame.
+    count: usize = 0,
+    boxes: [max]layout.Box = undefined,
+    enabled: [max]bool = undefined,
+    /// Tab (1) or Shift+Tab (-1) this frame; applied once all controls are in.
+    step: i2 = 0,
+    /// Enter or Space this frame, for the focused control.
+    press: bool = false,
+    /// Where the focused control was drawn this frame.
+    ring: ?rl.Rectangle = null,
+};
+
+/// What `App.focusable` tells a control.
+const FocusHit = struct {
+    /// It has keyboard focus, so it can look as it does under the mouse.
+    focused: bool = false,
+    /// Enter or Space pressed it this frame.
+    pressed: bool = false,
+};
+
 /// Which (if any) layer is on top of the main screen and owns input.
 const Overlay = enum { none, menu, bar_menu, about, confirm, deleting, palettes, settings, analysis, apps, files, types, old, find, dupes, changes, move, move_back, moving };
 
@@ -511,9 +553,8 @@ pub const App = struct {
     bar_menu: ?BarMenu = null,
     /// The item picked with the arrow keys in the open menu, if any.
     bar_highlight: ?usize = null,
-    /// The drive or tool card picked with Tab on the drive list, if any:
-    /// drives first, then tools.
-    picker_focus: ?usize = null,
+    /// Keyboard focus in the screen or dialog on top.
+    focus: Focus = .{},
     about_open: bool = false,
     /// Set by File > Quit; the main loop ends after this frame.
     quit: bool = false,
@@ -980,8 +1021,10 @@ pub const App = struct {
         // So each layer only takes input if it was already on top when the
         // frame started.
         const top_at_start = self.overlay();
+        self.beginFocus(top_at_start);
 
         input_enabled = top_at_start == .none;
+        keys_enabled = input_enabled;
         self.button_tip = null;
         switch (self.mode) {
             .picker => self.drawPicker(),
@@ -996,6 +1039,8 @@ pub const App = struct {
 
         const top_now = self.overlay();
         input_enabled = top_now == top_at_start;
+        // Menus have their own keys (arrows and Enter).
+        keys_enabled = input_enabled and top_now != .menu and top_now != .bar_menu;
         switch (top_now) {
             .none => {},
             .menu => self.drawMenu(),
@@ -1018,12 +1063,113 @@ pub const App = struct {
             .moving => self.drawMoving(),
         }
         input_enabled = true;
+        keys_enabled = false;
+        self.endFocus();
 
         // Last, so a tooltip shows above any dialog its button is in.
         self.drawButtonTip();
         self.drawLinkSpinner();
         self.drawNotice();
         rl.endDrawing();
+    }
+
+    // --- keyboard focus ------------------------------------------------------
+
+    /// Read this frame's focus keys before anything is drawn.
+    fn beginFocus(self: *App, top: Overlay) void {
+        const f = &self.focus;
+        const layer = @as(u32, @intFromEnum(top)) * 2 + @intFromEnum(self.mode);
+        if (layer != f.layer) {
+            f.index = null;
+            f.layer = layer;
+        }
+        typed_last_frame = typed_this_frame;
+        typed_this_frame = false;
+        f.count = 0;
+        f.ring = null;
+        f.step = 0;
+        f.press = false;
+        if (top == .menu or top == .bar_menu) return;
+
+        // A click hides the ring, as in other apps; Tab brings it back.
+        if (rl.mousePressedLeft()) {
+            f.index = null;
+            return;
+        }
+        const alt = rl.keyDown(rl.key_left_alt) or rl.keyDown(rl.key_right_alt);
+        if (rl.keyPressedOrRepeat(rl.key_tab) and !alt and !commandKeyDown()) {
+            const shift = rl.keyDown(rl.key_left_shift) or rl.keyDown(rl.key_right_shift);
+            f.step = if (shift) -1 else 1;
+            return;
+        }
+        if (f.index == null) return;
+        const space = rl.keyPressed(rl.key_space) and !typed_last_frame;
+        if (rl.keyPressed(rl.key_enter) or rl.keyPressed(rl.key_kp_enter) or space) {
+            f.press = true;
+        } else if (top == .none and rl.keyPressed(rl.key_escape)) {
+            f.index = null;
+        }
+    }
+
+    /// Register a control that Tab can reach, drawn at `r`. Call it every
+    /// frame the control is drawn, whether or not it was clicked, so the
+    /// controls keep their places in the order.
+    fn focusable(self: *App, r: rl.Rectangle, enabled: bool) FocusHit {
+        if (!keys_enabled) return .{};
+        const f = &self.focus;
+        const i = f.count;
+        f.count += 1;
+        if (i >= Focus.max) return .{};
+        f.boxes[i] = .{ .x = r.x, .y = r.y, .w = r.width, .h = r.height };
+        f.enabled[i] = enabled;
+        if (f.index != i or !enabled) return .{};
+        f.ring = r;
+        return .{ .focused = true, .pressed = f.press };
+    }
+
+    /// True while a control has keyboard focus, so Enter belongs to it.
+    fn hasFocus(self: *const App) bool {
+        return self.focus.index != null;
+    }
+
+    /// After everything is drawn: move focus for Tab, then draw the ring.
+    fn endFocus(self: *App) void {
+        const f = &self.focus;
+        const n = @min(f.count, Focus.max);
+        if (f.index) |i| {
+            if (i >= n or !f.enabled[i]) {
+                f.index = null;
+                f.ring = null;
+            }
+        }
+        if (f.step != 0 and n > 0) {
+            var order: [Focus.max]usize = undefined;
+            var on: [Focus.max]bool = undefined;
+            layout.readingOrder(f.boxes[0..n], order[0..n]);
+            var at: ?usize = null;
+            for (order[0..n], 0..) |control, place| {
+                on[place] = f.enabled[control];
+                if (f.index == control) at = place;
+            }
+            f.index = if (layout.stepFocus(on[0..n], at, f.step)) |place| order[place] else null;
+            f.ring = if (f.index) |i| .{ .x = f.boxes[i].x, .y = f.boxes[i].y, .width = f.boxes[i].w, .height = f.boxes[i].h } else null;
+        }
+        if (f.ring) |r| self.drawFocusRing(r);
+    }
+
+    /// Page Up, Page Down, Home and End scroll a dialog's list, so rows
+    /// past the bottom can be reached from the keyboard. The caller clamps.
+    fn keyScroll(scroll: *f32, page: f32) void {
+        if (!keys_enabled) return;
+        if (rl.keyPressedOrRepeat(rl.key_page_down)) {
+            scroll.* += page * 0.9;
+        } else if (rl.keyPressedOrRepeat(rl.key_page_up)) {
+            scroll.* -= page * 0.9;
+        } else if (rl.keyPressed(rl.key_home)) {
+            scroll.* = 0;
+        } else if (rl.keyPressed(rl.key_end)) {
+            scroll.* = std.math.floatMax(f32);
+        }
     }
 
     /// 1 while the banner is fully tall just after launch, easing to 0.
@@ -1070,6 +1216,7 @@ pub const App = struct {
 
         const link = rl.Rectangle{ .x = x - self.s(4), .y = top, .width = url_w + self.s(8), .height = h };
         const hovered = hovering(link);
+        if (self.focusable(link, true).pressed) self.openLink(support_url);
         self.typo.drawCentered(support_url, x, top, h, size, if (hovered) theme.text else theme.accent);
         if (hovered) {
             const underline_y = @round(top + (h + self.typo.pxF(size)) / 2 + self.s(1));
@@ -1209,43 +1356,17 @@ pub const App = struct {
             .{ .icon = .duplicates, .title = "Duplicate Finder", .detail = "Photos, videos and files saved twice", .enabled = true, .action = .dupes },
         };
 
-        // Tab and Shift+Tab (or Left and Right) move a focus ring through the
-        // drives and the usable tools; Enter or Space opens the one in focus.
-        var enabled_buf: [max_picker_focus]bool = undefined;
-        const focus_count = @min(self.roots.len + tools.len, enabled_buf.len);
-        for (enabled_buf[0..focus_count], 0..) |*on, k| on.* = k < self.roots.len or tools[k - self.roots.len].enabled;
-        const focus_enabled = enabled_buf[0..focus_count];
-        if (self.picker_focus) |f| {
-            if (f >= focus_count or !focus_enabled[f]) self.picker_focus = null;
-        }
-        var activate = false;
+        // Left and Right also move focus here, along the cards.
         if (input_enabled) {
-            const shift = rl.keyDown(rl.key_left_shift) or rl.keyDown(rl.key_right_shift);
-            const alt = rl.keyDown(rl.key_left_alt) or rl.keyDown(rl.key_right_alt);
-            if (rl.keyPressedOrRepeat(rl.key_tab) and !alt) {
-                self.picker_focus = layout.stepFocus(focus_enabled, self.picker_focus, if (shift) -1 else 1);
-            } else if (rl.keyPressedOrRepeat(rl.key_right)) {
-                self.picker_focus = layout.stepFocus(focus_enabled, self.picker_focus, 1);
-            } else if (rl.keyPressedOrRepeat(rl.key_left)) {
-                self.picker_focus = layout.stepFocus(focus_enabled, self.picker_focus, -1);
-            } else if (self.picker_focus != null) {
-                if (rl.keyPressed(rl.key_enter) or rl.keyPressed(rl.key_kp_enter) or rl.keyPressed(rl.key_space)) {
-                    activate = true;
-                } else if (rl.keyPressed(rl.key_escape) or rl.mousePressedLeft()) {
-                    // A click hides the ring, as it would in other apps.
-                    self.picker_focus = null;
-                }
-            }
+            if (rl.keyPressedOrRepeat(rl.key_right)) self.focus.step = 1;
+            if (rl.keyPressedOrRepeat(rl.key_left)) self.focus.step = -1;
         }
-        const focus_at_start = self.picker_focus;
-        if (activate) self.picker_focus = null;
 
         for (self.roots, 0..) |root_entry, i| {
             const cx = margin + @as(f32, @floatFromInt(i % cols)) * (btn_w + gap);
             const cy = start_y + @as(f32, @floatFromInt(i / cols)) * (btn_h + gap);
             const r = rl.Rectangle{ .x = cx, .y = cy, .width = btn_w, .height = btn_h };
-            const focused = focus_at_start == i;
-            if (self.drawDriveButton(r, root_entry, grid.scale, focused) or (activate and focused)) {
+            if (self.drawDriveButton(r, root_entry, grid.scale)) {
                 self.startScan(root_entry.path) catch {};
             }
         }
@@ -1265,15 +1386,11 @@ pub const App = struct {
                 .width = tool_w,
                 .height = tool_h,
             };
-            const focused = focus_at_start == self.roots.len + i;
-            if (self.drawToolCard(r, tool.icon, tool.title, tool.detail, tool.enabled, focused) or (activate and focused)) self.runBarAction(tool.action);
+            if (self.drawToolCard(r, tool.icon, tool.title, tool.detail, tool.enabled)) self.runBarAction(tool.action);
         }
     }
 
     const tools_on_picker = 5;
-    /// Drives past this many can't take keyboard focus (they still click).
-    const max_picker_focus = 64;
-
     /// The ring around the card that has keyboard focus, a little outside
     /// the card so it shows even next to the hover border.
     fn drawFocusRing(self: *App, r: rl.Rectangle) void {
@@ -1283,10 +1400,10 @@ pub const App = struct {
     }
 
     /// A card on the drive list that opens a tool. Returns true when clicked.
-    fn drawToolCard(self: *App, r: rl.Rectangle, icon: Icon, title: []const u8, detail: []const u8, enabled: bool, focused: bool) bool {
+    fn drawToolCard(self: *App, r: rl.Rectangle, icon: Icon, title: []const u8, detail: []const u8, enabled: bool) bool {
         const hovered = enabled and hovering(r);
-        if (focused) self.drawFocusRing(r);
-        const lit = hovered or focused;
+        const key = self.focusable(r, enabled);
+        const lit = hovered or key.focused;
         rl.drawRectangleRounded(r, 0.18, 8, if (lit) theme.panel_alt else theme.panel);
         rl.drawRectangleLines(r, if (lit) 2 else 1, if (lit) theme.accent else theme.border);
         const pad_x = self.s(16);
@@ -1300,7 +1417,7 @@ pub const App = struct {
         var buf: [128]u8 = undefined;
         self.typo.draw(self.typo.fit(&buf, title, text_w, text_body), text_x, ty, text_body, if (enabled) theme.text else dim);
         self.typo.draw(self.typo.fit(&buf, detail, text_w, text_small), text_x, ty + self.typo.pxF(text_body) + self.s(4), text_small, theme.text_dim);
-        return hovered and clicked();
+        return (hovered and clicked()) or key.pressed;
     }
 
     /// True when a scan has finished and its tree is loaded.
@@ -1598,7 +1715,7 @@ pub const App = struct {
         // Always underlined, so it reads as a link inside a sentence.
         const underline_y = @round(y + (line_h + self.typo.pxF(text_body)) / 2 + self.s(1));
         rl.drawLine(.{ .x = link_x, .y = underline_y }, .{ .x = link_x + link_w, .y = underline_y }, 1, if (link_hovered) theme.text else theme.accent);
-        if (link_hovered and clicked()) self.openLink(repo_url);
+        if ((link_hovered and clicked()) or self.focusable(link, true).pressed) self.openLink(repo_url);
 
         var right = panel.x + panel.width - pad;
         const close = self.toolButton(&right, panel.y + panel.height - pad - btn_h, .close, "Close", "Close");
@@ -1608,10 +1725,10 @@ pub const App = struct {
     }
 
     /// `scale` is the card grid's size multiplier; text and padding follow it.
-    fn drawDriveButton(self: *App, r: rl.Rectangle, root_entry: drives.Root, scale: f32, focused: bool) bool {
+    fn drawDriveButton(self: *App, r: rl.Rectangle, root_entry: drives.Root, scale: f32) bool {
         const hovered = hovering(r);
-        const lit = hovered or focused;
-        if (focused) self.drawFocusRing(r);
+        const key = self.focusable(r, true);
+        const lit = hovered or key.focused;
         rl.drawRectangleRounded(r, 0.18, 8, if (lit) theme.panel_alt else theme.panel);
         rl.drawRectangleLines(r, if (lit) 2 else 1, if (lit) theme.accent else theme.border);
 
@@ -1652,7 +1769,7 @@ pub const App = struct {
         var fit_buf: [96]u8 = undefined;
         const fitted = self.typo.fit(&fit_buf, line, text_w, hint_size);
         self.typo.draw(fitted, r.x + pad_x, r.y + r.height - pad_y - self.typo.pxF(hint_size), hint_size, theme.text_dim);
-        return hovered and clicked();
+        return (hovered and clicked()) or key.pressed;
     }
 
     // --- browser -------------------------------------------------------------
@@ -1730,6 +1847,7 @@ pub const App = struct {
         right.* = r.x - self.s(8);
 
         const hovered = hovering(r);
+        const key = self.focusable(r, true);
         switch (style) {
             .normal => {
                 rl.drawRectangleRounded(r, 0.25, 6, if (hovered) theme.panel_alt else theme.bar);
@@ -1742,7 +1860,7 @@ pub const App = struct {
             .danger => theme.on_danger,
         };
         self.typo.drawCentered(label, r.x + self.s(12), r.y, r.height, text_body, text_color);
-        return hovered and clicked();
+        return (hovered and clicked()) or key.pressed;
     }
 
     const ButtonTip = struct { text: [*:0]const u8, anchor: rl.Rectangle };
@@ -1766,6 +1884,7 @@ pub const App = struct {
         right.* = r.x - self.s(8);
 
         const hovered = hovering(r);
+        const key = self.focusable(r, true);
         rl.drawRectangleRounded(r, 0.25, 6, if (hovered) theme.panel_alt else theme.bar);
         rl.drawRectangleLines(r, 1, if (hovered) theme.accent else theme.border);
 
@@ -1777,7 +1896,7 @@ pub const App = struct {
         if (choice.showsText()) self.typo.drawCentered(label, x, r.y, r.height, text_body, theme.text);
 
         if (hovered and choice == .icon) self.button_tip = .{ .text = tip, .anchor = r };
-        return hovered and clicked();
+        return (hovered and clicked()) or key.pressed;
     }
 
     /// A button that starts a Windows tool. Disk Cleanup has an icon and
@@ -1847,7 +1966,7 @@ pub const App = struct {
             const r = rl.Rectangle{ .x = x, .y = y, .width = w + self.s(8), .height = crumb_h };
             const is_last = i == self.nav.items.len - 1;
             self.typo.drawCentered(label, x + self.s(4), y, crumb_h, text_body, if (is_last) theme.text else theme.accent);
-            if (!is_last and hovering(r) and clicked()) self.navToIndex(i);
+            if (!is_last and (self.focusable(r, true).pressed or (hovering(r) and clicked()))) self.navToIndex(i);
             x += w + self.s(8);
             if (!is_last) {
                 self.typo.drawCentered(">", x + self.s(2), y, crumb_h, text_body, theme.text_dim);
@@ -1909,7 +2028,9 @@ pub const App = struct {
 
         // The keyboard: arrows, Home, End and Page Up/Down pick a row.
         var picked = self.selectedIndex();
-        const keys = if (input_enabled) listKeys(picked, entries.len, view_h / row_h) else ListKeys{};
+        var keys = if (input_enabled) listKeys(picked, entries.len, view_h / row_h) else ListKeys{};
+        // With a button in focus, Enter presses that button instead.
+        if (self.hasFocus()) keys.open = false;
         if (keys.select) |i| {
             picked = i;
             self.list_selected = entries[i].node;
@@ -2761,7 +2882,7 @@ pub const App = struct {
                     printZ(&buf2, "{s} free", .{format.bytes(&size_buf, drive.free)});
                 const status_w = self.typo.measure(status, text_small);
                 self.typo.drawCentered(status, x + content_w - self.s(12) - status_w, r.y, r.height, text_small, if (usable) theme.text_dim else rl.fade(theme.text_dim, 0.7));
-                if (hovered and clicked()) d.selected = i;
+                if (self.focusable(r, true).pressed or (hovered and clicked())) d.selected = i;
                 y += row_h;
             }
             y += self.s(12);
@@ -3312,6 +3433,7 @@ pub const App = struct {
         for (findings) |f| total_h += self.cardHeight(f, content_w) + card_gap;
         const max_scroll = @max(0, total_h - list.height);
         if (hovering(list)) state.scroll -= wheel() * self.s(60);
+        keyScroll(&state.scroll, list.height);
         state.scroll = std.math.clamp(state.scroll, 0, max_scroll);
 
         // Only the visible part of the list reacts to the mouse.
@@ -3543,6 +3665,7 @@ pub const App = struct {
         const row_h = self.s(12) * 2 + @max(btn_h, self.typo.pxF(text_body) + self.s(4) + self.typo.pxF(text_small));
         const max_scroll = @max(0, @as(f32, @floatFromInt(count)) * row_h - list.height);
         if (hovering(list)) state.scroll -= wheel() * self.s(60);
+        keyScroll(&state.scroll, list.height);
         state.scroll = std.math.clamp(state.scroll, 0, max_scroll);
 
         const largest: f32 = if (count == 0) 1 else @floatFromInt(@max(1, switch (state.view) {
@@ -3944,6 +4067,7 @@ pub const App = struct {
         const row_h = self.s(12) * 2 + @max(btn_h, self.typo.pxF(text_body) + self.s(4) + self.typo.pxF(text_small));
         const max_scroll = @max(0, @as(f32, @floatFromInt(count)) * row_h - list.height);
         if (hovering(list)) state.scroll -= wheel() * self.s(60);
+        keyScroll(&state.scroll, list.height);
         state.scroll = std.math.clamp(state.scroll, 0, max_scroll);
 
         const saved_input = input_enabled;
@@ -4289,6 +4413,7 @@ pub const App = struct {
         }
         const max_scroll = @max(0, @as(f32, @floatFromInt(rows)) * row_h - list.height);
         if (hovering(list)) state.scroll -= wheel() * self.s(60);
+        keyScroll(&state.scroll, list.height);
         state.scroll = std.math.clamp(state.scroll, 0, max_scroll);
 
         const saved_input = input_enabled;
@@ -4476,7 +4601,7 @@ pub const App = struct {
             const row = rl.Rectangle{ .x = x - self.s(8), .y = y, .width = content_w + self.s(16), .height = row_h };
             const hovered = hovering(row);
             if (hovered) rl.drawRectangleRounded(row, 0.15, 6, theme.panel_alt);
-            if (hovered and clicked()) picked = kind;
+            if (self.focusable(row, true).pressed or (hovered and clicked())) picked = kind;
 
             const color = toColor(kindColor(tiles, kind));
             const box = @round(self.typo.pxF(text_body) * 0.9);
@@ -4647,6 +4772,7 @@ pub const App = struct {
         const row_h = self.s(12) * 2 + @max(btn_h, self.typo.pxF(text_body) + self.s(4) + self.typo.pxF(text_small));
         const max_scroll = @max(0, @as(f32, @floatFromInt(items.len)) * row_h - list.height);
         if (hovering(list)) state.scroll -= wheel() * self.s(60);
+        keyScroll(&state.scroll, list.height);
         state.scroll = std.math.clamp(state.scroll, 0, max_scroll);
 
         const biggest: f32 = if (items.len == 0) 1 else @floatFromInt(@max(1, items[0].size));
@@ -4821,6 +4947,7 @@ pub const App = struct {
         const row_h = self.s(12) * 2 + @max(btn_h, self.typo.pxF(text_body) + self.s(4) + self.typo.pxF(text_small));
         const max_scroll = @max(0, @as(f32, @floatFromInt(items.len)) * row_h - list.height);
         if (hovering(list)) state.scroll -= wheel() * self.s(60);
+        keyScroll(&state.scroll, list.height);
         state.scroll = std.math.clamp(state.scroll, 0, max_scroll);
 
         const biggest: f32 = if (items.len == 0) 1 else @floatFromInt(@max(1, items[0].size));
@@ -4934,6 +5061,7 @@ pub const App = struct {
         const row_h = self.s(12) * 2 + @max(btn_h, self.typo.pxF(text_body) + self.s(4) + self.typo.pxF(text_small));
         const max_scroll = @max(0, @as(f32, @floatFromInt(items.len)) * row_h - list.height);
         if (hovering(list)) state.scroll -= wheel() * self.s(60);
+        keyScroll(&state.scroll, list.height);
         state.scroll = std.math.clamp(state.scroll, 0, max_scroll);
 
         const biggest: f32 = if (items.len == 0) 1 else @floatFromInt(@max(1, items[0].size));
@@ -5033,7 +5161,7 @@ pub const App = struct {
             rl.drawRectangleRounded(r, 0.25, 6, if (is_selected) theme.accent else if (hovered) theme.panel_alt else theme.bar);
             if (!is_selected) rl.drawRectangleLines(r, 1, if (hovered) theme.accent else theme.border);
             self.typo.drawCentered(label, cx + chip_pad, cy, h, text_small, if (is_selected) theme.on_accent else theme.text);
-            if (hovered and clicked() and !is_selected) picked = i;
+            if ((self.focusable(r, true).pressed or (hovered and clicked())) and !is_selected) picked = i;
             cx += cw + gap;
         }
         return .{ .picked = picked, .height = cy + h - y };
@@ -5290,7 +5418,7 @@ pub const App = struct {
             if (hovered and !is_selected) rl.drawRectangleRounded(r, 0.2, 4, theme.panel_alt);
             self.typo.drawCentered(label, tx + self.s(14), y, h, text_body, if (is_selected or hovered) theme.text else theme.text_dim);
             if (is_selected) rl.drawRectangleRec(.{ .x = tx + self.s(4), .y = y + h - self.s(3), .width = tw - self.s(8), .height = self.s(3) }, theme.accent);
-            if (hovered and clicked()) result = i;
+            if (self.focusable(r, true).pressed or (hovered and clicked())) result = i;
             tx += tw;
         }
         return result;
@@ -5393,7 +5521,7 @@ pub const App = struct {
             const lw = self.typo.measure(label, text_body);
             self.typo.drawCentered(label, @round(r.x + (r.width - lw) / 2), r.y + picture_h, name_h, text_body, if (is_selected) theme.text else theme.text_dim);
             rl.drawRectangleLines(r, if (is_selected) 2 else 1, if (is_selected or hovered) theme.accent else theme.border);
-            if (hovered and clicked() and !is_selected) {
+            if ((self.focusable(r, true).pressed or (hovered and clicked())) and !is_selected) {
                 var next = self.settings;
                 next.shape = shape;
                 self.applySettings(next);
@@ -5506,6 +5634,7 @@ pub const App = struct {
         const edit_x = x + content_w - edit_w;
         const edit_rect = rl.Rectangle{ .x = edit_x - self.s(4), .y = y - self.s(2), .width = edit_w + self.s(8), .height = self.typo.pxF(text_status) + self.s(4) };
         const edit_hovered = hovering(edit_rect);
+        if (self.focusable(edit_rect, true).pressed) self.openPaletteEditor();
         const edit_color = if (edit_hovered) theme.text else theme.accent;
         if (edit_icon_w > 0) self.drawIcon(.edit, edit_x, @round(y + (self.typo.pxF(text_status) - edit_icon_size) / 2), edit_icon_size, edit_color);
         if (edit_text_w > 0) self.typo.draw(edit_label, edit_x + edit_icon_w, y, text_status, edit_color);
@@ -5630,7 +5759,7 @@ pub const App = struct {
         rl.drawRectangleLines(r, 1, if (hovered) theme.accent else theme.border);
         const tw = self.typo.measure(label, text_status);
         self.typo.drawCentered(label, r.x + (r.width - tw) / 2, r.y, r.height, text_status, if (enabled) theme.text else rl.fade(theme.text_dim, 0.6));
-        return hovered and clicked();
+        return (hovered and clicked()) or self.focusable(r, enabled).pressed;
     }
 
     /// `boxButton` with an icon, the label, or both, as chosen in Settings.
@@ -5643,7 +5772,7 @@ pub const App = struct {
         const color = if (enabled) theme.text else rl.fade(theme.text_dim, 0.6);
         self.drawIconLabel(r, icon, label, text_status, color);
         if (hovering(r) and choice == .icon) self.button_tip = .{ .text = label, .anchor = r };
-        return hovered and clicked();
+        return (hovered and clicked()) or self.focusable(r, enabled).pressed;
     }
 
     /// An icon, `label`, or both (per the Button type setting), centered in `r`.
@@ -5676,7 +5805,7 @@ pub const App = struct {
             if (hovered) rl.drawRectangleRec(area, theme.panel_alt);
             const mw = self.typo.measure(mark, text_body);
             self.typo.drawCentered(mark, area.x + (area.width - mw) / 2, area.y, area.height, text_body, if (hovered) theme.accent else theme.text_dim);
-            if (hovered and clicked()) result = step;
+            if (self.focusable(area, true).pressed or (hovered and clicked())) result = step;
         }
         const vw = self.typo.measure(value, text_status);
         self.typo.drawCentered(value, r.x + (r.width - vw) / 2, r.y, r.height, text_status, theme.text);
@@ -5693,7 +5822,13 @@ pub const App = struct {
         rl.drawRectangleLines(r, if (focused) 2 else 1, border);
 
         var changed = false;
-        if (hovered and clicked()) {
+        // From the keyboard, Enter or Space starts typing with the text
+        // selected, so typing replaces it.
+        const key_start = self.focusable(r, true).pressed and !focused;
+        if (key_start) {
+            ed.focus = which;
+            ed.select_all = true;
+        } else if (hovered and clicked()) {
             ed.focus = which;
             ed.select_all = false;
         } else if (focused and clicked() and !ed.focus_set_by_code) {
@@ -5717,7 +5852,7 @@ pub const App = struct {
         }
         if (ed.focus == which and input_enabled) {
             changed = field.takeKeys(max_len) or changed;
-            if (rl.keyPressed(rl.key_enter) or rl.keyPressed(rl.key_kp_enter) or rl.keyPressed(rl.key_tab)) ed.focus = .none;
+            if (!key_start and (rl.keyPressed(rl.key_enter) or rl.keyPressed(rl.key_kp_enter) or rl.keyPressed(rl.key_tab))) ed.focus = .none;
         }
 
         const pad = self.s(8);
@@ -5846,7 +5981,7 @@ pub const App = struct {
             } else if (hovered) {
                 rl.drawRectangleRec(row, theme.panel_alt);
             }
-            if (hovered and clicked()) pick = i;
+            if (self.focusable(row, true).pressed or (hovered and clicked())) pick = i;
 
             // A strip of the palette's colors, then the name.
             const strip_w = self.s(34);
@@ -6249,7 +6384,7 @@ pub const App = struct {
                         rl.drawRectangleRec(.{ .x = tick.x + inset, .y = tick.y + inset, .width = size - inset * 2, .height = size - inset * 2 }, theme.accent);
                     }
                     self.typo.drawCentered(label.ptr, tick.x + size + self.s(8), y, line_h, text_status, theme.text);
-                    if (hovered and clicked()) queue.for_rest = !queue.for_rest;
+                    if (self.focusable(row, true).pressed or (hovered and clicked())) queue.for_rest = !queue.for_rest;
                     y += line_h + gap;
                 }
 
@@ -6351,6 +6486,7 @@ pub const App = struct {
             } else {
                 rl.drawRectangleLines(r, 1, theme.border);
             }
+            if (self.focusable(r, true).pressed) self.selectColor(ed, i);
             if (hovering(r) and clicked() and ed.drag == .none) {
                 self.selectColor(ed, i);
                 ed.drag = .swatch;
@@ -6552,8 +6688,10 @@ pub const App = struct {
             const close_hovered = hovering(close);
             const xw = self.typo.measure("x", text_body);
             self.typo.drawCentered("x", close.x + (close.width - xw) / 2, y, row_h, text_body, if (close_hovered) theme.error_text else theme.text_dim);
-            if (close_hovered and clicked()) remove = i;
-            if (hovered and clicked()) ed.rule = i;
+            const pick_key = self.focusable(.{ .x = row.x, .y = row.y, .width = row.width - close.width, .height = row.height }, true).pressed;
+            const remove_key = self.focusable(close, true).pressed;
+            if (remove_key or (close_hovered and clicked())) remove = i;
+            if (pick_key or (hovered and clicked())) ed.rule = i;
             y += row_h + self.s(4);
         }
         if (remove) |i| {
@@ -6742,7 +6880,7 @@ pub const App = struct {
             }
 
             if (hovered) result.hovered = i;
-            if (hovered and clicked() and !is_selected) result.clicked = i;
+            if ((self.focusable(r, true).pressed or (hovered and clicked())) and !is_selected) result.clicked = i;
         }
         return result;
     }
@@ -6779,7 +6917,7 @@ pub const App = struct {
                 self.typo.drawCentered(text, r.x + (r.width - tw) / 2, r.y, r.height, text_body, color);
             }
 
-            if (hovered and clicked() and !is_selected) result = i;
+            if ((self.focusable(r, true).pressed or (hovered and clicked())) and !is_selected) result = i;
         }
         return result;
     }
