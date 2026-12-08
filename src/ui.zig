@@ -1323,12 +1323,31 @@ pub const App = struct {
         self.typo.draw("DiskMosaic", margin, top + self.s(28), text_title, theme.text);
         self.typo.draw("Choose a drive or volume to scan", margin, top + self.s(28) + self.typo.pxF(text_title) + self.s(10), text_subtitle, theme.text_dim);
 
-        // The Tools section under the drives, which work without a scan.
+        // Installed Apps and Duplicate Finder work without a scan. The rest
+        // join them once a scan has finished, so no card is greyed out.
+        const scanned = self.hasFinishedScan();
+        const PickerTool = struct { icon: Icon, title: []const u8, detail: []const u8, action: BarAction, shown: bool };
+        const all_tools = [_]PickerTool{
+            .{ .icon = .analyze, .title = "Analyze Drive", .detail = "What is safe to clean up or move", .action = .analyze, .shown = scanned },
+            .{ .icon = .changes, .title = "What Changed", .detail = "What grew since the scan before", .action = .changes, .shown = self.hasComparison() },
+            .{ .icon = .apps, .title = "Installed Apps", .detail = "Which apps take the most space", .action = .apps, .shown = true },
+            .{ .icon = .files, .title = "Largest Files", .detail = "The biggest files in the last scan", .action = .files, .shown = scanned },
+            .{ .icon = .duplicates, .title = "Duplicate Finder", .detail = "Photos, videos and files saved twice", .action = .dupes, .shown = true },
+        };
+        var tools: [all_tools.len]PickerTool = undefined;
+        var tool_count: usize = 0;
+        for (all_tools) |tool| {
+            if (!tool.shown) continue;
+            tools[tool_count] = tool;
+            tool_count += 1;
+        }
+
+        // The Tools section under the drives.
         const gap = self.s(16);
         const tool_w = self.s(260);
         const tool_h = self.s(64);
         const tool_cols: usize = @max(1, @as(usize, @intFromFloat((sw - margin * 2 + gap) / (tool_w + gap))));
-        const tool_rows: f32 = @floatFromInt((tools_on_picker + tool_cols - 1) / tool_cols);
+        const tool_rows: f32 = @floatFromInt((tool_count + tool_cols - 1) / tool_cols);
         const tools_h = self.s(28) + self.typo.pxF(text_subtitle) + self.s(12) + tool_rows * (tool_h + gap);
 
         // Cards grow when there are only a few drives and shrink when there
@@ -1347,14 +1366,6 @@ pub const App = struct {
         const btn_w = self.s(260) * grid.scale;
         const btn_h = self.s(64) * grid.scale;
 
-        const scanned = self.hasFinishedScan();
-        const tools = [tools_on_picker]struct { icon: Icon, title: []const u8, detail: []const u8, enabled: bool, action: BarAction }{
-            .{ .icon = .analyze, .title = "Analyze Drive", .detail = if (scanned) "What is safe to clean up or move" else "Scan a drive first", .enabled = scanned, .action = .analyze },
-            .{ .icon = .changes, .title = "What Changed", .detail = if (self.hasComparison()) "What grew since the scan before" else self.changesHint(), .enabled = self.hasComparison(), .action = .changes },
-            .{ .icon = .apps, .title = "Installed Apps", .detail = "Which apps take the most space", .enabled = true, .action = .apps },
-            .{ .icon = .files, .title = "Largest Files", .detail = if (scanned) "The biggest files in the last scan" else "Scan a drive first", .enabled = scanned, .action = .files },
-            .{ .icon = .duplicates, .title = "Duplicate Finder", .detail = "Photos, videos and files saved twice", .enabled = true, .action = .dupes },
-        };
 
         // Left and Right also move focus here, along the cards.
         if (input_enabled) {
@@ -1379,18 +1390,17 @@ pub const App = struct {
         var ty = start_y + drive_rows * (btn_h + gap) + self.s(28) - gap;
         self.typo.draw("Tools", margin, ty, text_subtitle, theme.text_dim);
         ty += self.typo.pxF(text_subtitle) + self.s(12);
-        for (tools, 0..) |tool, i| {
+        for (tools[0..tool_count], 0..) |tool, i| {
             const r = rl.Rectangle{
                 .x = margin + @as(f32, @floatFromInt(i % tool_cols)) * (tool_w + gap),
                 .y = ty + @as(f32, @floatFromInt(i / tool_cols)) * (tool_h + gap),
                 .width = tool_w,
                 .height = tool_h,
             };
-            if (self.drawToolCard(r, tool.icon, tool.title, tool.detail, tool.enabled)) self.runBarAction(tool.action);
+            if (self.drawToolCard(r, tool.icon, tool.title, tool.detail)) self.runBarAction(tool.action);
         }
     }
 
-    const tools_on_picker = 5;
     /// The ring around the card that has keyboard focus, a little outside
     /// the card so it shows even next to the hover border.
     fn drawFocusRing(self: *App, r: rl.Rectangle) void {
@@ -1400,22 +1410,21 @@ pub const App = struct {
     }
 
     /// A card on the drive list that opens a tool. Returns true when clicked.
-    fn drawToolCard(self: *App, r: rl.Rectangle, icon: Icon, title: []const u8, detail: []const u8, enabled: bool) bool {
-        const hovered = enabled and hovering(r);
-        const key = self.focusable(r, enabled);
+    fn drawToolCard(self: *App, r: rl.Rectangle, icon: Icon, title: []const u8, detail: []const u8) bool {
+        const hovered = hovering(r);
+        const key = self.focusable(r, true);
         const lit = hovered or key.focused;
         rl.drawRectangleRounded(r, 0.18, 8, if (lit) theme.panel_alt else theme.panel);
         rl.drawRectangleLines(r, if (lit) 2 else 1, if (lit) theme.accent else theme.border);
         const pad_x = self.s(16);
         const icon_size = @round(self.s(26));
-        const dim = rl.fade(theme.text_dim, 0.7);
-        self.drawIcon(icon, r.x + pad_x, @round(r.y + (r.height - icon_size) / 2), icon_size, if (!enabled) dim else if (lit) theme.accent else theme.text);
+        self.drawIcon(icon, r.x + pad_x, @round(r.y + (r.height - icon_size) / 2), icon_size, if (lit) theme.accent else theme.text);
         const text_x = r.x + pad_x * 2 + icon_size;
         const text_w = r.x + r.width - pad_x - text_x;
         const block_h = self.typo.pxF(text_body) + self.s(4) + self.typo.pxF(text_small);
         const ty = @round(r.y + (r.height - block_h) / 2);
         var buf: [128]u8 = undefined;
-        self.typo.draw(self.typo.fit(&buf, title, text_w, text_body), text_x, ty, text_body, if (enabled) theme.text else dim);
+        self.typo.draw(self.typo.fit(&buf, title, text_w, text_body), text_x, ty, text_body, theme.text);
         self.typo.draw(self.typo.fit(&buf, detail, text_w, text_small), text_x, ty + self.typo.pxF(text_body) + self.s(4), text_small, theme.text_dim);
         return (hovered and clicked()) or key.pressed;
     }

@@ -92,7 +92,7 @@ Click a menu's name to open it, then move along the bar to open the others. Each
 
 On macOS, use Cmd in place of Ctrl. A menu item shows its shortcut on the right. The shortcuts work on the main screen, not while a window such as Settings is open. The picked row is highlighted in the list and outlined in the treemap. Clicking a file also picks it. While a button has the focus ring, Enter presses it instead of opening the picked folder; a click or Esc (on the main screen) hides the ring.
 
-The drive list has the same tools as cards under the drives, under **Tools**, so you can use them without scanning first.
+The drive list also shows tools as cards under the drives, under **Tools**. Installed Apps and Duplicate Finder are there from the start, since they need no scan. After a scan, Analyze Drive and Largest Files join them, and What Changed appears once there is an earlier scan to compare with.
 
 [Back to Top](#features)
 
