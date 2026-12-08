@@ -90,6 +90,15 @@ pub const key_right: c_int = 262;
 pub const key_left: c_int = 263;
 pub const key_down: c_int = 264;
 pub const key_up: c_int = 265;
+pub const key_delete: c_int = 261;
+pub const key_page_up: c_int = 266;
+pub const key_page_down: c_int = 267;
+pub const key_home: c_int = 268;
+pub const key_end: c_int = 269;
+pub const key_f10: c_int = 299;
+pub const key_left_shift: c_int = 340;
+pub const key_right_shift: c_int = 344;
+pub const key_menu: c_int = 348;
 
 pub const texture_filter_point: c_int = 0;
 pub const texture_filter_bilinear: c_int = 1;

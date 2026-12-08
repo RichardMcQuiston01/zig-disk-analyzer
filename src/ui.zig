@@ -533,6 +533,11 @@ pub const App = struct {
 
     /// Sorted snapshot of the current folder's children and their sizes.
     view_cache: std.ArrayList(ChildSnapshot) = .empty,
+    /// The row picked with the keyboard or by clicking a file. Only
+    /// compared with the rows, never read, so it can't dangle.
+    list_selected: ?*Node = null,
+    /// Scroll the picked row into view on the next draw.
+    list_reveal: bool = false,
     cache_owner: ?*Node = null,
     /// Size of the current folder, captured with `view_cache`.
     cache_parent_size: u64 = 0,
@@ -895,20 +900,27 @@ pub const App = struct {
         self.nav.append(self.gpa, node) catch return;
         self.invalidateCache();
         self.list_scroll = 0;
+        self.list_selected = null;
     }
 
     fn navToIndex(self: *App, index: usize) void {
         if (index + 1 >= self.nav.items.len) return;
+        // Pick the folder on the way back down, as going Up does.
+        self.list_selected = self.nav.items[index + 1];
         self.nav.shrinkRetainingCapacity(index + 1);
         self.invalidateCache();
         self.list_scroll = 0;
+        self.list_reveal = true;
     }
 
+    /// Go to the parent folder, with the folder just left picked so the
+    /// keyboard carries on from there.
     fn navUp(self: *App) void {
         if (self.nav.items.len > 1) {
-            _ = self.nav.pop();
+            self.list_selected = self.nav.pop();
             self.invalidateCache();
             self.list_scroll = 0;
+            self.list_reveal = true;
         }
     }
 
@@ -1594,7 +1606,7 @@ pub const App = struct {
         const change = self.toolButton(&x, btn_y, .drive, "Change Drive", "Change Drive");
         const rescan = self.toolButton(&x, btn_y, .rescan, "Rescan Drive", "Rescan Drive");
         const refresh = self.toolButton(&x, btn_y, .refresh, "Rescan Folder", "Rescan Folder (F5)") or (input_enabled and rl.keyPressed(rl.key_f5));
-        const up = self.toolButton(&x, btn_y, .up, "Up", "Go Up");
+        const up = self.toolButton(&x, btn_y, .up, "Up", "Go Up (Backspace)") or (input_enabled and rl.keyPressedOrRepeat(rl.key_backspace));
 
         if (change) {
             self.mode = .picker;
@@ -1808,10 +1820,28 @@ pub const App = struct {
         const view_h = area.height - header_h;
         const entries = self.view_cache.items;
 
-        // Scrolling.
+        // The keyboard: arrows, Home, End and Page Up/Down pick a row.
+        var picked = self.selectedIndex();
+        const keys = if (input_enabled) listKeys(picked, entries.len, view_h / row_h) else ListKeys{};
+        if (keys.select) |i| {
+            picked = i;
+            self.list_selected = entries[i].node;
+            self.list_reveal = true;
+        }
+
+        // Scrolling, then the picked row brought into view.
         const content_h = @as(f32, @floatFromInt(entries.len)) * row_h;
         const max_scroll = @max(0, content_h - view_h);
         if (hovering(area)) self.list_scroll -= wheel() * row_h * 3;
+        if (self.list_reveal) {
+            if (picked) |i| {
+                const row_y = @as(f32, @floatFromInt(i)) * row_h;
+                if (row_y < self.list_scroll) self.list_scroll = row_y;
+                if (row_y + row_h > self.list_scroll + view_h) self.list_scroll = row_y + row_h - view_h;
+            }
+            // While the scan fills the folder in, the row may not be there yet.
+            if (picked != null or self.cache_is_final) self.list_reveal = false;
+        }
         self.list_scroll = std.math.clamp(self.list_scroll, 0, max_scroll);
 
         rl.beginScissor(
@@ -1836,10 +1866,19 @@ pub const App = struct {
             const hovered = hovering(row) and mouse.y >= list_top;
             if (hovered) {
                 rl.drawRectangleRec(row, theme.panel_alt);
-                if (node.is_dir and clicked()) to_open = node;
-                if (rightClicked()) self.openMenu(entry);
+                if (clicked()) {
+                    if (node.is_dir) to_open = node else self.list_selected = node;
+                }
+                if (rightClicked()) {
+                    self.list_selected = node;
+                    self.openMenu(entry);
+                }
             } else if (i % 2 == 1) {
                 rl.drawRectangleRec(row, theme.panel_alt);
+            }
+            if (picked == i) {
+                rl.drawRectangleRec(row, rl.fade(theme.accent, 0.18));
+                rl.drawRectangleRec(.{ .x = area.x, .y = ry, .width = @max(2, self.s(3)), .height = row_h }, theme.accent);
             }
 
             // Proportional bar under the name.
@@ -1874,8 +1913,60 @@ pub const App = struct {
             self.typo.draw(msg, area.x + pad, list_top + pad, text_body, theme.text_dim);
         }
 
-        // Navigate after the loop so the snapshot isn't swapped mid-iteration.
+        // Act after the loop so the snapshot isn't swapped mid-iteration.
+        if (picked) |i| {
+            const entry = entries[i];
+            if (keys.open and entry.node.is_dir) to_open = entry.node;
+            if (keys.delete and shell.recycleSupported()) self.askDelete(entry);
+            if (keys.menu) {
+                // Beside the row, as if it had been right-clicked there.
+                const ry = list_top - self.list_scroll + @as(f32, @floatFromInt(i)) * row_h;
+                self.openMenuAt(entry, name_x + self.s(40), ry + row_h);
+            }
+        }
         if (to_open) |node| self.navTo(node);
+    }
+
+    /// Where the picked row is in the list, if it is there.
+    fn selectedIndex(self: *const App) ?usize {
+        const node = self.list_selected orelse return null;
+        for (self.view_cache.items, 0..) |entry, i| {
+            if (entry.node == node) return i;
+        }
+        return null;
+    }
+
+    const ListKeys = struct {
+        select: ?usize = null,
+        open: bool = false,
+        delete: bool = false,
+        menu: bool = false,
+    };
+
+    /// The list's keys this frame. `rows_per_page` is how many rows fit.
+    fn listKeys(picked: ?usize, count: usize, rows_per_page: f32) ListKeys {
+        var keys = ListKeys{};
+        if (count == 0) return keys;
+        const last = count - 1;
+        const page: usize = @max(1, @as(usize, @intFromFloat(@max(1, rows_per_page))) -| 1);
+        if (rl.keyPressedOrRepeat(rl.key_down)) {
+            keys.select = if (picked) |i| @min(i + 1, last) else 0;
+        } else if (rl.keyPressedOrRepeat(rl.key_up)) {
+            keys.select = if (picked) |i| i -| 1 else 0;
+        } else if (rl.keyPressedOrRepeat(rl.key_page_down)) {
+            keys.select = if (picked) |i| @min(i + page, last) else @min(page, last);
+        } else if (rl.keyPressedOrRepeat(rl.key_page_up)) {
+            keys.select = if (picked) |i| i -| page else 0;
+        } else if (rl.keyPressed(rl.key_home)) {
+            keys.select = 0;
+        } else if (rl.keyPressed(rl.key_end)) {
+            keys.select = last;
+        }
+        keys.open = rl.keyPressed(rl.key_enter) or rl.keyPressed(rl.key_kp_enter);
+        keys.delete = rl.keyPressed(rl.key_delete);
+        const shift = rl.keyDown(rl.key_left_shift) or rl.keyDown(rl.key_right_shift);
+        keys.menu = rl.keyPressed(rl.key_menu) or (shift and rl.keyPressed(rl.key_f10));
+        return keys;
     }
 
     // --- treemap view --------------------------------------------------------
@@ -1930,6 +2021,8 @@ pub const App = struct {
         const mouse = rl.mousePosition();
         var hovered: ?ChildSnapshot = null;
         var hovered_shape: TileShape = undefined;
+        // The row picked in the list, outlined so it is easy to find.
+        var picked_shape: ?TileShape = null;
 
         const tiles = self.tilePalette();
         for (self.tm_entries.items[0..count], 0..) |entry, i| {
@@ -1940,6 +2033,7 @@ pub const App = struct {
             const t = tile orelse continue;
             const fill = tileFill(tiles, by_type, entry.node.is_dir, entry.node.name, entry.kind);
             self.drawTile(t, fill, entry.node.is_dir, entry.node.name, entry.size, tiles, shape);
+            if (self.list_selected == entry.node) picked_shape = t;
             if (input_enabled and t.contains(mouse)) {
                 hovered = entry;
                 hovered_shape = t;
@@ -1950,6 +2044,13 @@ pub const App = struct {
             var shown: [file_types.kind_count]bool = @splat(false);
             for (self.tm_entries.items) |entry| shown[@intFromEnum(entry.kind)] = true;
             self.drawKindLegend(tiles, &shown, inner.x, inner.y + inner.height + self.s(6), inner.width, legend_h - self.s(6));
+        }
+
+        if (picked_shape) |t| {
+            switch (t) {
+                .rect => |r| rl.drawRectangleLines(r, @max(2, self.s(3)), theme.accent),
+                .circle => |c| rl.drawArc(c.center, c.radius, 0, 360, @max(2, self.s(3)), theme.accent),
+            }
         }
 
         if (hovered) |entry| {
@@ -2102,7 +2203,11 @@ pub const App = struct {
 
     fn openMenu(self: *App, target: ChildSnapshot) void {
         const mouse = rl.mousePosition();
-        self.menu = .{ .target = target, .x = mouse.x, .y = mouse.y };
+        self.openMenuAt(target, mouse.x, mouse.y);
+    }
+
+    fn openMenuAt(self: *App, target: ChildSnapshot, x: f32, y: f32) void {
+        self.menu = .{ .target = target, .x = x, .y = y };
     }
 
     const MenuAction = enum { open, copy_path, move, delete };

@@ -74,13 +74,18 @@ Click a menu's name to open it, then move along the bar to open the others. An i
 | Ctrl+, | Open Settings |
 | Ctrl+E | Export the open folder |
 | F5 | Rescan the open folder |
+| Up, Down, Page Up, Page Down, Home, End | Pick a row in the folder list (outside a menu) |
+| Enter | Open the picked folder |
+| Backspace | Go up one folder; the folder you left stays picked |
+| Delete | Delete the picked item, after asking |
+| Shift+F10 or the Menu key | Open the right-click menu for the picked item |
 | Alt+F, Alt+E, Alt+T, Alt+H | Open the File, Edit, Tools or Help menu |
 | Up, Down | Move between a menu's items |
 | Left, Right | Move to the next menu |
-| Enter | Run the picked item |
+| Enter | Run the picked menu item |
 | Esc | Close the menu |
 
-On macOS, use Cmd in place of Ctrl. A menu item shows its shortcut on the right. The shortcuts work on the main screen, not while a window such as Settings is open.
+On macOS, use Cmd in place of Ctrl. A menu item shows its shortcut on the right. The shortcuts work on the main screen, not while a window such as Settings is open. The picked row is highlighted in the list and outlined in the treemap. Clicking a file also picks it.
 
 The drive list has the same tools as cards under the drives, under **Tools**, so you can use them without scanning first.
 
