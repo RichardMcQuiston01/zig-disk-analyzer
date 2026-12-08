@@ -2,14 +2,42 @@
 
 [Back to README](./README.md)
 
-| [Status](#status) | [Tile Colors](#tile-colors) |
+| [Status](#status) | [Distribution](#distribution) | [Tile Colors](#tile-colors) |
 
 Planned features, with notes on how each could be built.
 Finished features are described in [Features](./docs/FEATURES.md) and [Configuration](./docs/CONFIGURATION.md), not here.
 
 ## Status
 
-Every planned feature is done. New ideas will be added here.
+Every planned app feature is done. Next up is [Distribution](#distribution): getting DiskMosaic into winget and the Microsoft Store.
+
+[Back to Top](#roadmap)
+
+## Distribution
+
+The app stays free and open source, with the same features everywhere. The Microsoft Store version costs a small amount, paid for the convenience of the Store, not for extra features. Tips go through [Ko-fi](https://ko-fi.com/P1V529Z7ZP).
+
+| Channel | Price | Why use it |
+|---|---|---|
+| GitHub Releases (zip) | Free | Portable; settings saved next to the app. |
+| winget | Free | `winget install DiskMosaic`, with no SmartScreen warning. |
+| Microsoft Store | Small price, about $3 to $5 | Signed by Microsoft, so no SmartScreen warning; updates install automatically. |
+
+There is no paid tier and no license key. If a large, separate feature is built later (for example scheduled scans or scanning network drives), it could become a paid add-on kept in a private module. Existing features stay free.
+
+### winget
+
+Do this first; it's the least work and reuses the release zip.
+
+- Write a manifest (package ID, version, the release zip's address and its SHA-256) and submit it as a pull request to Microsoft's `winget-pkgs` repository.
+- Each new release needs a new manifest. A GitHub Action such as `wingetcreate` can submit it.
+
+### Microsoft Store
+
+- **Settings location.** The Store installs apps in a read-only folder, so `diskmosaic.ini`, `palettes.json` and the `snapshots` folder can't be saved next to the app. Save them to `%LOCALAPPDATA%\DiskMosaic` when the app runs from a Store package, or when its own folder isn't writable. The zip version keeps saving next to the app.
+- **Package.** An MSIX package with an `AppxManifest.xml` that declares `runFullTrust`, Store-sized icons made from the app icon, and a `package-msix.ps1` script that runs `MakeAppx.exe` from the Windows SDK. Microsoft signs Store packages, so no certificate is needed.
+- **Store listing.** A free individual Partner Center account, the reserved name "DiskMosaic", screenshots, the age-rating questions, and a privacy policy page saying the app collects no data.
+- **Check before release.** Scanning whole drives, Delete to the Recycle Bin, and opening links all work from the packaged app.
 
 [Back to Top](#roadmap)
 
