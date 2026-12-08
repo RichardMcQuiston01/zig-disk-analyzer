@@ -1,6 +1,6 @@
 # Troubleshooting
 
-[Back to README](./README.md)
+[Back to README](../README.md)
 
 | [Build Fails While the App Is Open](#build-fails-while-the-app-is-open) | [Errors From raylib-zig](#errors-from-raylib-zig) | [raylib Will Not Link on Windows](#raylib-will-not-link-on-windows) | [Linux Cannot Find raylib](#linux-cannot-find-raylib) | [Names Show Question Marks](#names-show-question-marks) | [Delete Is Grayed Out](#delete-is-grayed-out) | [Delete Did Not Finish](#delete-did-not-finish) |
 
@@ -49,7 +49,7 @@ zig build -Draylib_path=/path/to/raylib-5.5_linux_amd64
 ```
 
 Ubuntu 24.04 has no `libraylib-dev` package, so you need the release download.
-See [Getting Started](./GETTING_STARTED.md#linux).
+See [Getting Started](../GETTING_STARTED.md#linux).
 
 If the build says it cannot find `GL` or `X11`, install the development packages:
 
@@ -93,4 +93,4 @@ The message at the bottom of the window gives the reason. Common ones:
 
 ---
 
-[Back to README](./README.md)
+[Back to README](../README.md)

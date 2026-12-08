@@ -1,6 +1,6 @@
 # Tech Stack
 
-[Back to README](./README.md)
+[Back to README](../README.md)
 
 | [Tools and Libraries](#tools-and-libraries) | [Project Layout](#project-layout) | [Design Notes](#design-notes) |
 
@@ -22,6 +22,8 @@ The raylib copy in `vendor/raylib` uses the zlib license. Its terms are in `vend
 | Path | What it holds |
 |---|---|
 | `build.zig` | Build steps, raylib linking, and the test list |
+| `build.sh`, `build.ps1` | Scripts that ask a few questions, run `zig build`, and offer to start the app |
+| `docs/` | The Features, Configuration, Tech Stack and Troubleshooting guides |
 | `build.zig.zon` | Package name, version, and minimum Zig version |
 | `assets/` | The app icon (`.png` and `.ico`) and the Windows resource file that puts it on the `.exe` and the window, along with the version details on the `.exe`'s **Properties > Details** tab |
 | `src/main.zig` | Opens the window and runs the main loop |
@@ -84,4 +86,4 @@ So the app loads each font at every exact size it uses, and keeps those copies r
 
 ---
 
-[Back to README](./README.md)
+[Back to README](../README.md)

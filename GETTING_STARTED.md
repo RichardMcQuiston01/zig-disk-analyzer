@@ -2,7 +2,7 @@
 
 [Back to README](./README.md)
 
-| [Requirements](#requirements) | [Windows](#windows) | [Linux](#linux) | [macOS](#macos) | [Build Options](#build-options) | [Using the App](#using-the-app) | [Running the Tests](#running-the-tests) |
+| [Requirements](#requirements) | [Build Script](#build-script) | [Windows](#windows) | [Linux](#linux) | [macOS](#macos) | [Build Options](#build-options) | [Using the App](#using-the-app) | [Running the Tests](#running-the-tests) |
 
 ## Requirements
 
@@ -11,6 +11,32 @@ On Windows you can skip building: download the app from the [Releases page](http
 - Zig 0.16.0 or 0.17.0. Both are tested. Check your version with `zig version`.
 - Older versions of Zig will not work. The code uses the newer file system interface added in 0.16.
 - raylib 5.5. How you get it depends on your system. See the steps below.
+
+[Back to Top](#getting-started)
+
+## Build Script
+
+Two scripts build the app for you. They check your Zig version, ask a few questions, run `zig build`, and then offer to start the app.
+
+| System | Run |
+|---|---|
+| Linux, macOS, or Git Bash on Windows | `./build.sh` |
+| Windows (PowerShell) | `powershell -ExecutionPolicy Bypass -File .\build.ps1` |
+| PowerShell 7 on any system | `pwsh ./build.ps1` |
+
+They detect your system and ask:
+
+| Question | Default | Notes |
+|---|---|---|
+| Build for this computer, or for Windows | This computer | Asked on Linux and macOS only. Building for Windows uses the raylib copy in `vendor/raylib`, so it works from any system. |
+| Release build | Yes | No makes a debug build, which on Windows also opens a console window for error messages. |
+| raylib folder | Blank | Optional. Leave it blank to use `vendor/raylib` on Windows, Homebrew's raylib on macOS, or a raylib found with `pkg-config` on Linux. Otherwise give the folder that holds raylib's `lib` and `include` folders, as in step 2 of [Linux](#linux). |
+| Run the tests first | No | Runs `zig build test` before the build. |
+
+Press Enter to take a default.
+Once the build finishes, answer **Y** to start the app. It opens in its own process, so closing the terminal leaves it running.
+
+To take every default without questions, run `./build.sh -y` or `.\build.ps1 -Yes`. This builds but doesn't start the app.
 
 [Back to Top](#getting-started)
 
@@ -144,8 +170,8 @@ The buttons along the top show icons. Rest the mouse on one to see its name.
 | Find folders left by uninstalled apps | Scan a drive, pick **Tools > Installed Apps**, then **Leftovers** |
 | Get advice from an AI assistant | Open the folder, pick **File > Export Folder...** (Ctrl+E), and give the file to the assistant |
 | Scan only the open folder again | Click **Rescan Folder**, or press F5 |
-| Browse without the mouse | Use the arrow keys to pick a row, Enter to open it and Backspace to go up. See [Keyboard Shortcuts](FEATURES.md#keyboard-shortcuts) |
-| Use the menus from the keyboard | Press Alt plus the menu's first letter, then the arrow keys and Enter. See [Keyboard Shortcuts](FEATURES.md#keyboard-shortcuts) |
+| Browse without the mouse | Use the arrow keys to pick a row, Enter to open it and Backspace to go up. See [Keyboard Shortcuts](./docs/FEATURES.md#keyboard-shortcuts) |
+| Use the menus from the keyboard | Press Alt plus the menu's first letter, then the arrow keys and Enter. See [Keyboard Shortcuts](./docs/FEATURES.md#keyboard-shortcuts) |
 | Scan the whole drive again | Click **Rescan Drive** |
 | Pick another drive | Click **Change Drive** |
 
