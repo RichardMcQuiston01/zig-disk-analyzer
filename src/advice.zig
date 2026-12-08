@@ -139,8 +139,9 @@ pub const rules = [_]Rule{
         .title = "Bun cache",
         .paths = &.{&.{ ".bun", "install", "cache" }},
         .safety = .safe,
-        .how = "Downloaded Bun packages. Bun fetches them again when needed.",
-        .command = "bun pm cache rm",
+        // No command: `bun pm cache rm` stops with "No package.json was
+        // found" when run outside a project, as it is from the home folder.
+        .how = "Downloaded Bun packages. Delete this folder; Bun fetches packages again when needed.",
     },
     .{
         .title = "pip cache",

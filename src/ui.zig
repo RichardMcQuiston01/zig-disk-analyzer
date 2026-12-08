@@ -3469,6 +3469,13 @@ pub const App = struct {
                         self.notify(.success, "Command copied", .{}, "{s}", .{command});
                     }
                 },
+                .run_command => if (a.finding.rule.command) |command| {
+                    if (shell.runInTerminal(self.gpa, command)) {
+                        self.notify(.info, "Command Prompt opened", .{}, "When {s} finishes, click Rescan Drive to update the sizes.", .{command});
+                    } else |_| {
+                        self.notify(.failure, "Couldn't open Command Prompt", .{}, "Copy the command and run it yourself: {s}", .{command});
+                    }
+                },
                 .open => self.runOpen(.{ .node = a.finding.node, .size = a.finding.bytes }),
                 .tool => if (a.finding.rule.action) |tool| self.runTool(tool),
                 .show => {
@@ -5200,7 +5207,7 @@ pub const App = struct {
         self.notify(.info, "{s} opened", .{name}, "Click Rescan Drive afterwards to update the sizes.", .{});
     }
 
-    const CardAction = enum { copy_command, open, show, tool };
+    const CardAction = enum { copy_command, run_command, open, show, tool };
 
     fn cardHeight(self: *App, f: advice.Finding, w: f32) f32 {
         const inner = w - self.s(28);
@@ -5266,6 +5273,7 @@ pub const App = struct {
         if (f.node.is_dir and self.toolButton(&right, cy, .show, "Show in DiskMosaic", "Show in DiskMosaic")) result = .show;
         if (self.toolButton(&right, cy, .open_folder, "Open Folder", "Open Folder")) result = .open;
         if (f.rule.command != null and self.toolButton(&right, cy, .copy, "Copy Command", "Copy Command")) result = .copy_command;
+        if (f.rule.command != null and shell.terminal_supported and self.toolButton(&right, cy, .terminal, "Run in Terminal", "Run the command in a Command Prompt window")) result = .run_command;
         if (f.rule.action) |tool| {
             if (self.actionButton(&right, cy, tool)) result = .tool;
         }

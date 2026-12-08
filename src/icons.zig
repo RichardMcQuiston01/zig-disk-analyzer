@@ -37,6 +37,7 @@ pub const Icon = enum {
     move_drive,
     duplicates,
     changes,
+    terminal,
 
     pub fn shapes(self: Icon) []const Shape {
         return switch (self) {
@@ -69,6 +70,7 @@ pub const Icon = enum {
             .duplicates => &duplicates_shapes,
             .changes => &changes_shapes,
             .spheres => &spheres_shapes,
+            .terminal => &terminal_shapes,
         };
     }
 };
@@ -287,6 +289,17 @@ const copy_shapes = [_]Shape{
     line(0.66, 0.30, 0.66, 0.90),
     line(0.66, 0.90, 0.10, 0.90),
     line(0.10, 0.90, 0.10, 0.30),
+};
+
+// A terminal window: its frame, a > prompt and a cursor.
+const terminal_shapes = [_]Shape{
+    line(0.08, 0.16, 0.92, 0.16),
+    line(0.92, 0.16, 0.92, 0.84),
+    line(0.92, 0.84, 0.08, 0.84),
+    line(0.08, 0.84, 0.08, 0.16),
+    line(0.24, 0.36, 0.42, 0.50),
+    line(0.42, 0.50, 0.24, 0.64),
+    line(0.50, 0.66, 0.72, 0.66),
 };
 
 // An X.

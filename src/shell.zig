@@ -63,6 +63,51 @@ pub fn launch(gpa: std.mem.Allocator, target: []const u8) OpenError!void {
     return openFolder(gpa, target);
 }
 
+/// True where `runInTerminal` can open a terminal window.
+pub const terminal_supported = is_windows;
+
+/// Open a Command Prompt window in the user's home folder that shows
+/// `command`, runs it, and stays open so the output can be read. Windows 11
+/// opens it in Windows Terminal when that is the default terminal.
+pub fn runInTerminal(gpa: std.mem.Allocator, command: []const u8) OpenError!void {
+    if (!is_windows) return error.OpenFailed;
+    var buf: [512]u8 = undefined;
+    const params = terminalParams(&buf, command) orelse return error.UnsupportedPath;
+    ensureComOnThisThread();
+    const wide_params = try toWide(gpa, params);
+    defer gpa.free(wide_params);
+    const result = win32.ShellExecuteW(null, win32.verb_open, win32.cmd_exe, wide_params.ptr, null, win32.sw_shownormal);
+    if (@intFromPtr(result) <= 32) return error.OpenFailed;
+}
+
+/// The arguments for cmd.exe that run `command` from the home folder,
+/// echoing it first. Null when the command is too long or holds a
+/// character cmd.exe would treat specially, so nothing else can run.
+fn terminalParams(buf: []u8, command: []const u8) ?[]const u8 {
+    if (command.len == 0) return null;
+    for (command) |c| {
+        if (std.mem.indexOfScalar(u8, "&|<>^%\"\r\n", c) != null) return null;
+    }
+    return std.fmt.bufPrint(buf, "/k cd /d \"%USERPROFILE%\" & echo ^> {s} & {s}", .{ command, command }) catch null;
+}
+
+test "terminalParams echoes and runs a plain command" {
+    var buf: [512]u8 = undefined;
+    try std.testing.expectEqualStrings(
+        "/k cd /d \"%USERPROFILE%\" & echo ^> npm cache clean --force & npm cache clean --force",
+        terminalParams(&buf, "npm cache clean --force").?,
+    );
+}
+
+test "terminalParams refuses characters cmd.exe treats specially" {
+    var buf: [512]u8 = undefined;
+    for ([_][]const u8{ "", "a & b", "a | b", "a > b", "%PATH%", "a ^ b", "\"a\"", "a\nb" }) |command| {
+        try std.testing.expect(terminalParams(&buf, command) == null);
+    }
+    var small: [16]u8 = undefined;
+    try std.testing.expect(terminalParams(&small, "npm cache clean --force") == null);
+}
+
 /// Empty the Recycle Bin on every drive. Windows shows its own "are you
 /// sure" prompt and progress. Returns false if it failed or was cancelled.
 pub fn emptyRecycleBin(owner: ?*anyopaque) bool {
@@ -244,6 +289,7 @@ const win32 = struct {
     const error_file_not_found: u32 = 2;
 
     const verb_open = std.unicode.utf8ToUtf16LeStringLiteral("open");
+    const cmd_exe = std.unicode.utf8ToUtf16LeStringLiteral("cmd.exe");
     const explorer_exe = std.unicode.utf8ToUtf16LeStringLiteral("explorer.exe");
 
     /// SHFILEOPSTRUCTW. Naturally aligned on 64-bit Windows (shellapi.h only

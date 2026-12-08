@@ -265,7 +265,7 @@ The same choice applies to:
 - the **Scan** cue on each drive card
 - the **Theme** buttons in Settings (a moon for Dark, a sun for Light, and half of each for System), the **Edit palettes...** pencil, and **Close**
 - the **New**, **Duplicate**, **Reset**, **Delete**, **Use Palette** and **Close** buttons in the palette editor
-- the **Copy Command**, **Open Folder**, **Show in DiskMosaic**, **Open Disk Cleanup** and **Close** buttons in the Cleanup Suggestions list
+- the **Copy Command**, **Run in Terminal**, **Open Folder**, **Show in DiskMosaic**, **Open Disk Cleanup** and **Close** buttons in the Cleanup Suggestions list
 
 Other buttons, such as **Cancel**, **Import...** and **Empty Recycle Bin**, always show text.
 

@@ -162,6 +162,7 @@ Each suggestion shows its size, where it is, and what to do. The buttons on it s
 
 - **Open Disk Cleanup**, **Open Storage Settings** or **Empty Recycle Bin** starts the Windows tool that clears it. **Open Performance Options** opens the window where the page file's drive is set. Emptying the Recycle Bin asks you to confirm first. An **Open Disk Cleanup** button is also at the top of the list, since Disk Cleanup clears several of these at once.
 - **Copy Command** copies the command that clears it, such as `npm cache clean --force`, to paste into a terminal.
+- **Run in Terminal** (Windows) opens a Command Prompt in your user folder that shows the command, runs it, and stays open so you can read the output. Click **Rescan Drive** afterwards to update the sizes.
 - **Open Folder** opens it in File Explorer.
 - **Show in DiskMosaic** closes the list and opens that folder in the main view.
 
