@@ -115,6 +115,7 @@ pub fn build(b: *std.Build) void {
         "src/apps.zig",
         "src/leftovers.zig",
         "src/largest.zig",
+        "src/search.zig",
         "src/duplicates.zig",
         "src/changes.zig",
         "src/relocate.zig",

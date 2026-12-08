@@ -30,6 +30,7 @@ const advice = @import("advice.zig");
 const apps = @import("apps.zig");
 const leftovers = @import("leftovers.zig");
 const largest_mod = @import("largest.zig");
+const search_mod = @import("search.zig");
 const duplicates = @import("duplicates.zig");
 const changes_mod = @import("changes.zig");
 const build_options = @import("build_options");
@@ -393,7 +394,7 @@ const weekday_names = [_][:0]const u8{ "Sunday", "Monday", "Tuesday", "Wednesday
 const nth_names = [_][:0]const u8{ "1st", "2nd", "3rd", "4th", "5th" };
 
 /// Which (if any) layer is on top of the main screen and owns input.
-const Overlay = enum { none, menu, bar_menu, about, confirm, deleting, palettes, settings, analysis, apps, files, dupes, changes, move, move_back, moving };
+const Overlay = enum { none, menu, bar_menu, about, confirm, deleting, palettes, settings, analysis, apps, files, find, dupes, changes, move, move_back, moving };
 
 /// The menus along the top of the window.
 const BarMenu = enum { file, edit, tools, help };
@@ -408,7 +409,7 @@ fn commandKeyDown() bool {
 }
 
 /// What a menu bar item does.
-const BarAction = enum { export_folder, quit, settings, analyze, changes, apps, files, dupes, about };
+const BarAction = enum { export_folder, quit, settings, analyze, changes, apps, files, find, dupes, about };
 
 /// The tabs of the Settings dialog.
 const SettingsTab = enum { general, visualization, theme };
@@ -567,6 +568,10 @@ pub const App = struct {
     installed: ?AppsState = null,
     /// The largest files, while their dialog is open.
     largest_files: ?FilesState = null,
+    /// Find by Name, while open.
+    find: ?FindState = null,
+    /// What was last searched for, kept so reopening Find shows it again.
+    find_query: TextField = .{},
     /// How the last whole-drive scan compares with the one before it.
     changes: ?ChangesState = null,
     changes_open: bool = false,
@@ -669,6 +674,7 @@ pub const App = struct {
         self.closeAnalysis();
         self.closeApps();
         self.closeFiles();
+        self.closeFind();
         self.closeDupes();
         self.clearChanges();
         if (self.scan) |active| active.deinit();
@@ -993,6 +999,7 @@ pub const App = struct {
             .analysis => self.drawAnalysis(),
             .apps => self.drawApps(),
             .files => self.drawFiles(),
+            .find => self.drawFind(),
             .dupes => self.drawDupes(),
             .changes => self.drawChanges(),
             .move => self.drawMoveDialog(),
@@ -1071,6 +1078,7 @@ pub const App = struct {
         if (self.analysis != null) return .analysis;
         if (self.installed != null) return .apps;
         if (self.largest_files != null) return .files;
+        if (self.find != null) return .find;
         if (self.dupes != null) return .dupes;
         if (self.changes_open) return .changes;
         if (self.about_open) return .about;
@@ -1306,6 +1314,7 @@ pub const App = struct {
             if (rl.keyPressed(rl.key_q)) return self.runBarAction(.quit);
             if (rl.keyPressed(rl.key_comma)) return self.runBarAction(.settings);
             if (rl.keyPressed(rl.key_e) and self.canExport()) return self.runBarAction(.export_folder);
+            if (rl.keyPressed(rl.key_f) and self.hasFinishedScan()) return self.runBarAction(.find);
         }
         if (alt and !command) {
             const keys = [_]c_int{ rl.key_f, rl.key_e, rl.key_t, rl.key_h };
@@ -1352,6 +1361,7 @@ pub const App = struct {
                 .{ .label = "What Changed", .action = .changes, .enabled = self.hasComparison(), .hint = self.changesHint() },
                 .{ .label = "Installed Apps", .action = .apps },
                 .{ .label = "Largest Files", .action = .files, .enabled = scanned, .hint = if (scanned) "" else "Scan a drive first" },
+                .{ .label = "Find by Name...", .action = .find, .enabled = scanned, .hint = "Scan a drive first", .shortcut = command_key ++ "+F" },
                 .{ .label = "Duplicate Finder", .action = .dupes },
             },
             .help => &.{
@@ -1467,6 +1477,7 @@ pub const App = struct {
             .changes => self.changes_open = self.hasComparison(),
             .apps => self.openApps(),
             .files => self.openFiles(),
+            .find => self.openFind(),
             .dupes => self.openDupes(),
             .about => self.about_open = true,
         }
@@ -4302,6 +4313,180 @@ pub const App = struct {
         self.largest_files = null;
     }
 
+    // --- find by name --------------------------------------------------------
+
+    const FindState = struct {
+        result: search_mod.Result = .{},
+        /// The text `result` is for.
+        searched: TextField = .{},
+        /// When the text was last changed; the search runs a moment after
+        /// typing stops, so each key doesn't walk the whole drive.
+        last_edit: f64 = 0,
+        scroll: f32 = 0,
+    };
+
+    /// Wait this long after the last key before searching.
+    const find_delay_seconds = 0.25;
+
+    fn openFind(self: *App) void {
+        const active = self.scan orelse return;
+        if (active.isScanning()) {
+            self.notify(.info, "A scan is still running", .{}, "Search once it finishes.", .{});
+            return;
+        }
+        if (self.nav.items.len == 0) return;
+        self.find = .{};
+        self.runFind();
+    }
+
+    fn runFind(self: *App) void {
+        const state = &(self.find orelse return);
+        state.result.deinit(self.gpa);
+        state.result = .{};
+        state.scroll = 0;
+        state.searched.set(self.find_query.slice());
+        if (self.nav.items.len == 0) return;
+        state.result = search_mod.find(self.gpa, self.nav.items[0], self.find_query.slice()) catch {
+            self.notify(.failure, "Couldn't search", .{}, "Out of memory.", .{});
+            return;
+        };
+    }
+
+    fn closeFind(self: *App) void {
+        if (self.find) |*state| state.result.deinit(self.gpa);
+        self.find = null;
+    }
+
+    fn drawFind(self: *App) void {
+        const state = &(self.find orelse return);
+        const sw: f32 = @floatFromInt(rl.screenWidth());
+        const sh: f32 = @floatFromInt(rl.screenHeight());
+        rl.drawRectangle(0, 0, @intFromFloat(sw), @intFromFloat(sh), theme.overlay);
+
+        const pad = self.s(20);
+        const panel_w = @min(sw - self.s(40), self.s(820));
+        const panel_h = @min(sh - self.s(40), self.s(860));
+        const panel = rl.Rectangle{
+            .x = @round((sw - panel_w) / 2),
+            .y = @round((sh - panel_h) / 2),
+            .width = panel_w,
+            .height = panel_h,
+        };
+        rl.drawRectangleRounded(panel, 0.02, 8, theme.panel);
+        rl.drawRectangleLines(panel, 1, theme.border);
+
+        const x = panel.x + pad;
+        const content_w = panel.width - pad * 2;
+        var y = panel.y + pad;
+        var buf: [512]u8 = undefined;
+        var fit_buf: [512]u8 = undefined;
+        const btn_h = self.typo.pxF(text_body) + self.s(16);
+
+        self.typo.draw("Find by Name", x, y, text_heading, theme.text);
+        y += self.typo.pxF(text_heading) + self.s(10);
+
+        // The search box. It always has the keyboard while Find is open.
+        const now = rl.time();
+        const enter = input_enabled and (rl.keyPressed(rl.key_enter) or rl.keyPressed(rl.key_kp_enter));
+        if (input_enabled and self.find_query.takeKeys(self.find_query.buf.len)) state.last_edit = now;
+        const pending = !std.mem.eql(u8, self.find_query.slice(), state.searched.slice());
+        if (pending and (enter or now - state.last_edit >= find_delay_seconds)) self.runFind();
+
+        const box = rl.Rectangle{ .x = x, .y = y, .width = content_w, .height = btn_h };
+        rl.drawRectangleRounded(box, 0.2, 6, theme.bg);
+        rl.drawRectangleLines(box, 2, theme.accent);
+        const text_x = box.x + self.s(10);
+        const text_room = box.width - self.s(24);
+        const shown = self.typo.fit(&fit_buf, self.find_query.slice(), text_room, text_body);
+        if (self.find_query.len == 0) {
+            self.typo.drawCentered("Part of a name, or a pattern like *.iso", text_x, box.y, box.height, text_body, theme.text_dim);
+        } else {
+            self.typo.drawCentered(shown, text_x, box.y, box.height, text_body, theme.text);
+        }
+        // A blinking caret after the text.
+        if (@mod(now, 1.0) < 0.6) {
+            const cx = text_x + (if (self.find_query.len == 0) 0 else self.typo.measure(shown, text_body)) + self.s(1);
+            const ch = self.typo.pxF(text_body);
+            rl.drawRectangleRec(.{ .x = cx, .y = box.y + (box.height - ch) / 2, .width = @max(1, self.s(2)), .height = ch }, theme.text);
+        }
+        y += btn_h + self.s(10);
+
+        const items = state.result.items.items;
+        var total_buf: [32]u8 = undefined;
+        const total = format.bytesZ(&total_buf, state.result.bytes);
+        const summary = if (state.searched.len == 0)
+            printZ(&buf, "Searches all of {s}. Use * for any characters and ? for one: IMG_????.jpg", .{self.nav.items[0].name})
+        else if (state.result.count == 0)
+            printZ(&buf, "Nothing in {s} has a name like that.", .{self.nav.items[0].name})
+        else if (state.result.count > items.len)
+            printZ(&buf, "{d} matches, {s} in all. The largest {d} are listed.", .{ state.result.count, total, items.len })
+        else
+            printZ(&buf, "{d} {s}, {s} in all.", .{ state.result.count, if (state.result.count == 1) "match" else "matches", total });
+        self.typo.draw(self.typo.fit(&fit_buf, summary, content_w, text_status), x, y, text_status, theme.text_dim);
+        y += self.typo.pxF(text_status) + self.s(14);
+
+        // Footer first, so the list knows how much room it has.
+        const footer_y = panel.y + panel.height - pad - btn_h;
+        const list = rl.Rectangle{ .x = panel.x + 1, .y = y, .width = panel.width - 2, .height = footer_y - self.s(12) - y };
+        rl.drawLine(.{ .x = panel.x + 1, .y = list.y }, .{ .x = panel.x + panel.width - 1, .y = list.y }, 1, theme.border);
+        rl.drawLine(.{ .x = panel.x + 1, .y = list.y + list.height }, .{ .x = panel.x + panel.width - 1, .y = list.y + list.height }, 1, theme.border);
+
+        var right = panel.x + panel.width - pad;
+        const close = self.toolButton(&right, footer_y, .close, "Close", "Close");
+        self.typo.drawCentered(
+            self.typo.fit(&fit_buf, "Case is ignored. A folder that matches isn't searched inside.", right - x - self.s(10), text_small),
+            x,
+            footer_y,
+            btn_h,
+            text_small,
+            theme.text_dim,
+        );
+
+        // Scrollable rows.
+        const row_h = self.s(12) * 2 + @max(btn_h, self.typo.pxF(text_body) + self.s(4) + self.typo.pxF(text_small));
+        const max_scroll = @max(0, @as(f32, @floatFromInt(items.len)) * row_h - list.height);
+        if (hovering(list)) state.scroll -= wheel() * self.s(60);
+        state.scroll = std.math.clamp(state.scroll, 0, max_scroll);
+
+        const biggest: f32 = if (items.len == 0) 1 else @floatFromInt(@max(1, items[0].size));
+        const saved_input = input_enabled;
+        input_enabled = saved_input and rl.pointInRect(rl.mousePosition(), list);
+        rl.beginScissor(@intFromFloat(list.x), @intFromFloat(list.y + 1), @intFromFloat(list.width), @intFromFloat(@max(0, list.height - 1)));
+        var action: ?struct { kind: RowAction, node: *Node } = null;
+        var i: usize = @intFromFloat(@floor(state.scroll / row_h));
+        while (i < items.len) : (i += 1) {
+            const ry = list.y + @as(f32, @floatFromInt(i)) * row_h - state.scroll;
+            if (ry > list.y + list.height) break;
+            const row = rl.Rectangle{ .x = x, .y = ry, .width = content_w, .height = row_h };
+            if (self.drawFileRow(items[i], biggest, row)) |kind| action = .{ .kind = kind, .node = items[i] };
+            if (i + 1 < items.len) rl.drawLine(.{ .x = x, .y = ry + row_h }, .{ .x = x + content_w, .y = ry + row_h }, 1, theme.border);
+        }
+        rl.endScissor();
+        input_enabled = saved_input;
+
+        if (action) |a| {
+            switch (a.kind) {
+                .show => {
+                    self.showNode(a.node);
+                    self.closeFind();
+                },
+                .open => self.runOpen(.{ .node = a.node, .size = a.node.size }),
+                // The list holds items from the scan, which a delete
+                // changes, so close it first.
+                .delete => {
+                    self.closeFind();
+                    self.askDelete(.{ .node = a.node, .size = a.node.size });
+                },
+                .move, .move_back => {},
+            }
+            return;
+        }
+
+        const escape = input_enabled and rl.keyPressed(rl.key_escape);
+        const clicked_outside = clicked() and !rl.pointInRect(rl.mousePosition(), panel);
+        if (close or escape or clicked_outside) self.closeFind();
+    }
+
     fn drawFiles(self: *App) void {
         const state = &(self.largest_files orelse return);
         const sw: f32 = @floatFromInt(rl.screenWidth());
@@ -4447,7 +4632,7 @@ pub const App = struct {
         const folder_room = text_w - self.typo.measure(date_line, text_small);
         const folder_text = self.typo.fit(&folder_fit_buf, printZ(&folder_buf, "{s}", .{folder orelse ""}), folder_room, text_small);
         const detail = printZ(&detail_buf, "{s}{s}", .{ folder_text, date_line });
-        const kind = kind_filter_labels[@as(usize, @intFromEnum(file_types.kindOf(node.name))) + 1];
+        const kind: [:0]const u8 = if (node.is_dir) "Folder" else kind_filter_labels[@as(usize, @intFromEnum(file_types.kindOf(node.name))) + 1];
         self.drawRowText(row, right, name, detail, theme.text_dim, format.bytesZ(&size_buf, node.size), theme.accent, kind, theme.text_dim);
         return result;
     }
@@ -4646,6 +4831,9 @@ pub const App = struct {
         }
         self.invalidateCache();
         self.list_scroll = 0;
+        // A file is picked in its folder's list, and its tile outlined.
+        self.list_selected = node;
+        self.list_reveal = true;
         // Tools open from the drive list too.
         self.mode = .browsing;
     }
