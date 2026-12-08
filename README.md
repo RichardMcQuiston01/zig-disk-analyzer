@@ -49,7 +49,17 @@ If you would rather check first:
 
 ### Build It Yourself
 
-To build from source on Windows, Linux or macOS, and for a short guide to using the app, see [Getting Started](./GETTING_STARTED.md).
+The quickest way is the build script, which asks a few questions, builds the app, and offers to start it:
+
+```bash
+./build.sh
+```
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\build.ps1
+```
+
+For the steps on Windows, Linux and macOS, and a short guide to using the app, see [Getting Started](./GETTING_STARTED.md).
 
 [Back to Top](#table-of-contents)
 
@@ -57,18 +67,17 @@ To build from source on Windows, Linux or macOS, and for a short guide to using 
 
 DiskMosaic shows a drive as a sorted list and a treemap, filled in live while it scans. It can also suggest what is safe to clean up, move items to the Recycle Bin or Trash, and export a folder for an AI assistant to review.
 
-See [Features](./FEATURES.md) for the full list and how each part works.
+See [Features](./docs/FEATURES.md) for the full list and how each part works.
 
 [Back to Top](#table-of-contents)
 
 ## More Information
 
 - [Getting Started](./GETTING_STARTED.md): building on Windows, Linux and macOS, build options, using the app, and tests.
-- [Features](./FEATURES.md): the views, live scanning, the right-click menu, cleanup suggestions, export, and how sizes are counted.
-- [Configuration](./CONFIGURATION.md): the settings and the settings file.
-- [Tech Stack](./TECH_STACK.md): the tools, the project layout, and design notes.
-- [Troubleshooting](./TROUBLESHOOTING.md): fixes for common problems.
-- [Releasing](./RELEASING.md): how a new version is published.
+- [Features](./docs/FEATURES.md): the views, live scanning, the right-click menu, cleanup suggestions, export, and how sizes are counted.
+- [Configuration](./docs/CONFIGURATION.md): the settings and the settings file.
+- [Tech Stack](./docs/TECH_STACK.md): the tools, the project layout, and design notes.
+- [Troubleshooting](./docs/TROUBLESHOOTING.md): fixes for common problems.
 - [Roadmap](./ROADMAP.md): planned features and how they could be built.
 
 [Back to Top](#table-of-contents)

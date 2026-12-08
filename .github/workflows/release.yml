@@ -1,5 +1,5 @@
 # Builds DiskMosaic for Windows and publishes a GitHub Release when a version
-# tag such as v0.2.0 is pushed. See RELEASING.md.
+# tag such as v0.2.0 is pushed.
 name: Release
 
 on:

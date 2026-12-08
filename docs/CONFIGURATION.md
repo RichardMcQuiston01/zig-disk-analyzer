@@ -1,6 +1,6 @@
 # Configuration
 
-[Back to README](./README.md)
+[Back to README](../README.md)
 
 | [Settings Window](#settings-window) | [Theme](#theme) | [Tile Colors](#tile-colors) | [Palette Editor](#palette-editor) | [Color Tiles By](#color-tiles-by) | [Visualization](#visualization) | [Font](#font) | [Text Size](#text-size) | [Small Files](#small-files) | [Button Type](#button-type) | [Settings File](#settings-file) |
 
@@ -319,4 +319,4 @@ The file is listed in `.gitignore`, so your settings never end up in the repo.
 
 ---
 
-[Back to README](./README.md)
+[Back to README](../README.md)

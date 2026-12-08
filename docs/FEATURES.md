@@ -1,6 +1,6 @@
 # Features
 
-[Back to README](./README.md)
+[Back to README](../README.md)
 
 | [Two Views](#two-views) | [Live Scanning](#live-scanning) | [Moving Around](#moving-around) | [Right-Click Menu](#right-click-menu) | [Deleting Items](#deleting-items) | [Cleanup Suggestions](#cleanup-suggestions) | [Installed Apps](#installed-apps) | [Moving Apps to Another Drive](#moving-apps-to-another-drive) | [Largest Files](#largest-files) | [File Types](#file-types) | [Old Files](#old-files) | [Find by Name](#find-by-name) | [What Changed](#what-changed) | [Duplicate Finder](#duplicate-finder) | [Exporting for an AI Assistant](#exporting-for-an-ai-assistant) | [How Sizes Are Counted](#how-sizes-are-counted) | [Drives](#drives) |
 
@@ -431,4 +431,4 @@ Refresh the folder before exporting if you changed files since the scan.
 
 ---
 
-[Back to README](./README.md)
+[Back to README](../README.md)
