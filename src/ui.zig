@@ -4088,7 +4088,7 @@ pub const App = struct {
             const r = rl.Rectangle{ .x = x, .y = ry, .width = w, .height = row_h };
             var right = x + w;
             const btn_y = @round(ry + (row_h - btn_h) / 2);
-            const pressed = if (row.kind == .choose) self.button(&right, btn_y, "Choose Folder...") else self.button(&right, btn_y, "Search");
+            const pressed = if (row.kind == .choose) self.toolButton(&right, btn_y, .open_folder, "Choose Folder...", "Choose Folder...") else self.toolButton(&right, btn_y, .analyze, "Search", "Search");
             const text_h = self.typo.pxF(text_body) + self.s(4) + self.typo.pxF(text_small);
             const ty = @round(ry + (row_h - text_h) / 2);
             self.typo.draw(printZ(&buf, "{s}", .{row.label}), x, ty, text_body, theme.text);
@@ -4155,7 +4155,7 @@ pub const App = struct {
         self.typo.draw(line, x, y, text_small, theme.text_dim);
 
         var right = footer_right;
-        return self.button(&right, footer_y, "Cancel");
+        return self.toolButton(&right, footer_y, .close, "Cancel", "Cancel");
     }
 
     /// The groups of duplicates, with a filter by kind. Returns true when
@@ -4164,7 +4164,7 @@ pub const App = struct {
         var y = top;
         var buf: [512]u8 = undefined;
         var fit_buf: [512]u8 = undefined;
-        const again = self.button(footer_right, footer_y, "Search Again");
+        const again = self.toolButton(footer_right, footer_y, .rescan, "Search Again", "Search Again");
 
         if (job.outcome != .found) {
             const message: []const u8 = switch (job.outcome) {

@@ -274,6 +274,69 @@ elif ! zig_version_ok "$(zig version)"; then
 fi
 echo "Zig $(zig version)"
 
+# --- Linux libraries ---------------------------------------------------------------
+
+# raylib's own build for 64-bit Intel/AMD Linux, from its GitHub release.
+raylib_name=raylib-5.5_linux_amd64
+raylib_url="https://github.com/raysan5/raylib/releases/download/5.5/$raylib_name.tar.gz"
+raylib_sha256=3d95ef03d5b38dfa55c0a16ca122d382134b078f0e5b270b52fe7eae0549c000
+raylib_home="${XDG_DATA_HOME:-$HOME/.local/share}/raylib"
+
+download_raylib() {
+    local work status
+    work="$(mktemp -d)" || return 1
+    (
+        set -e
+        echo "Downloading $raylib_name"
+        fetch "$raylib_url" "$work/raylib.tar.gz"
+        if [ "$(sha256_of "$work/raylib.tar.gz")" != "$raylib_sha256" ]; then
+            echo "The download's checksum doesn't match, so it wasn't used." >&2
+            exit 1
+        fi
+        mkdir -p "$raylib_home"
+        tar -xzf "$work/raylib.tar.gz" -C "$raylib_home"
+        echo "Unpacked raylib into $raylib_home/$raylib_name"
+    )
+    status=$?
+    rm -rf "$work"
+    return $status
+}
+
+# The command that installs the OpenGL and X11 development files, or nothing.
+linux_libs_command() {
+    if have apt-get; then echo "sudo apt-get install -y libgl-dev libx11-dev"
+    elif have dnf; then echo "sudo dnf install -y mesa-libGL-devel libX11-devel"
+    elif have pacman; then echo "sudo pacman -S --needed libglvnd libx11"
+    elif have zypper; then echo "sudo zypper install -y Mesa-libGL-devel libX11-devel"
+    elif have apk; then echo "sudo apk add mesa-dev libx11-dev"
+    fi
+}
+
+# Warn, and offer to install them, when libGL.so or libX11.so is missing.
+check_linux_libs() {
+    local listing command missing=()
+    listing="$( (ldconfig -p || /sbin/ldconfig -p) 2>/dev/null)" || return 0
+    [ -n "$listing" ] || return 0
+    grep -q 'libGL\.so ' <<<"$listing" || missing+=(OpenGL)
+    grep -q 'libX11\.so ' <<<"$listing" || missing+=(X11)
+    [ ${#missing[@]} -eq 0 ] && return 0
+    command="$(linux_libs_command)"
+    echo
+    local names="${missing[0]}"
+    [ ${#missing[@]} -eq 2 ] && names="${missing[0]} and ${missing[1]}"
+    echo "The $names development files are missing, so linking will fail."
+    if [ -z "$command" ]; then
+        echo "Install your system's OpenGL and X11 development packages (libGL and libX11), then run ./build.sh again." >&2
+        return 0
+    fi
+    if ! $assume_defaults && yes_no "Install them now with: $command ?" y; then
+        # shellcheck disable=SC2086 # the command is split on purpose
+        as_root ${command#sudo } || fail "The install failed."
+    else
+        echo "To install them: $command" >&2
+    fi
+}
+
 # --- What to build for -------------------------------------------------------------
 
 target_args=()
@@ -318,7 +381,7 @@ echo
 case "$target" in
     windows) raylib_hint="Leave blank to use the copy in vendor/raylib." ;;
     macos) raylib_hint="Leave blank to use raylib from Homebrew (brew install raylib pkg-config)." ;;
-    *) raylib_hint="Leave blank to use a raylib installed on the system (found with pkg-config)." ;;
+    *) raylib_hint="Leave blank to use a raylib installed on the system (found with pkg-config), or to download one." ;;
 esac
 echo "raylib 5.5: the folder that holds its lib and include folders."
 echo "$raylib_hint"
@@ -331,9 +394,23 @@ if [ -n "$raylib_path" ]; then
     [ -d "$raylib_path/lib" ] && [ -d "$raylib_path/include" ] || fail "\"$raylib_path\" doesn't hold lib and include folders."
     build_args+=("-Draylib_path=$raylib_path")
 elif [ "$target" = "linux" ] && ! pkg-config --exists raylib 2>/dev/null; then
-    echo "Warning: no raylib was found with pkg-config, so the build will likely fail." >&2
-    echo "         Download raylib-5.5_linux_amd64.tar.gz from https://github.com/raysan5/raylib/releases/tag/5.5," >&2
-    echo "         unpack it, and give its folder above. See GETTING_STARTED.md." >&2
+    if [ -d "$raylib_home/$raylib_name/lib" ]; then
+        raylib_path="$raylib_home/$raylib_name"
+        echo "Using the raylib downloaded earlier: $raylib_path"
+    elif ! $assume_defaults && [ "$(uname -m)" = x86_64 ] && yes_no "No raylib was found. Download raylib 5.5 from GitHub into $raylib_home?" y; then
+        download_raylib || fail "raylib couldn't be downloaded. See GETTING_STARTED.md to set it up yourself."
+        raylib_path="$raylib_home/$raylib_name"
+    else
+        echo "Warning: no raylib was found with pkg-config, so the build will likely fail." >&2
+        echo "         Download $raylib_name.tar.gz from https://github.com/raysan5/raylib/releases/tag/5.5," >&2
+        echo "         unpack it, and give its folder above. See GETTING_STARTED.md." >&2
+    fi
+    [ -n "$raylib_path" ] && build_args+=("-Draylib_path=$raylib_path")
+fi
+
+# raylib draws with OpenGL on X11, so linking needs their development files.
+if [ "$target" = "linux" ] && [ "$host" = "linux" ]; then
+    check_linux_libs
 fi
 
 echo
@@ -341,6 +418,15 @@ run_tests=false
 yes_no "Run the tests before building?" n && run_tests=true
 
 # --- Build ---------------------------------------------------------------------------
+
+# On WSL, Zig can't rename folders on Windows drives (/mnt/c, /mnt/d, ...),
+# so keep its cache in the Linux home folder. This also keeps it apart from
+# the .zig-cache that Windows builds of the same folder use.
+if grep -qi microsoft /proc/version 2>/dev/null; then
+    case "$PWD" in
+        /mnt/*) export ZIG_LOCAL_CACHE_DIR="${ZIG_LOCAL_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/diskmosaic-zig}" ;;
+    esac
+fi
 
 echo
 if $run_tests; then
