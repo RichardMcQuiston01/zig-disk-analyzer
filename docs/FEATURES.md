@@ -64,7 +64,7 @@ The menu bar along the top of the window holds what isn't needed all the time:
 | **Tools** | **Analyze Drive**, **Largest Files**, **File Types**, **Old Files** and **Find by Name...** (after a scan), **What Changed** (after a second scan of a drive), **Installed Apps**, **Duplicate Finder** |
 | **Help** | **About DiskMosaic**: the version, and a **GitHub** link that opens this project's page in your browser |
 
-Click a menu's name to open it, then move along the bar to open the others. An item that can't be used yet is grayed out and says why. Esc or a click elsewhere closes the menu.
+Click a menu's name to open it, then move along the bar to open the others. Each menu's first letter is underlined, since Alt plus that letter opens it. An item that can't be used yet is grayed out and says why. Esc or a click elsewhere closes the menu.
 
 #### Keyboard Shortcuts
 
@@ -80,6 +80,8 @@ Click a menu's name to open it, then move along the bar to open the others. An i
 | Backspace | Go up one folder; the folder you left stays picked |
 | Delete | Delete the picked item, after asking |
 | Shift+F10 or the Menu key | Open the right-click menu for the picked item |
+| Tab, Shift+Tab (or Right, Left) | On the drive list, move between the drive and tool cards. A ring shows the card in focus; tools that can't be used yet are skipped |
+| Enter or Space | On the drive list, scan the drive or open the tool in focus |
 | Alt+F, Alt+E, Alt+T, Alt+H | Open the File, Edit, Tools or Help menu |
 | Up, Down | Move between a menu's items |
 | Left, Right | Move to the next menu |

@@ -72,6 +72,7 @@ pub const key_f5: c_int = 294;
 pub const key_v: c_int = 86;
 pub const key_enter: c_int = 257;
 pub const key_tab: c_int = 258;
+pub const key_space: c_int = 32;
 pub const key_backspace: c_int = 259;
 pub const key_kp_enter: c_int = 335;
 pub const key_left_control: c_int = 341;
@@ -131,6 +132,7 @@ extern fn DrawRectangle(x: c_int, y: c_int, w: c_int, h: c_int, color: Color) vo
 extern fn DrawRectangleRec(rec: Rectangle, color: Color) void;
 extern fn DrawRectangleLinesEx(rec: Rectangle, thick: f32, color: Color) void;
 extern fn DrawRectangleRounded(rec: Rectangle, roundness: f32, segments: c_int, color: Color) void;
+extern fn DrawRectangleRoundedLinesEx(rec: Rectangle, roundness: f32, segments: c_int, line_thick: f32, color: Color) void;
 extern fn DrawLineEx(start: Vector2, end: Vector2, thick: f32, color: Color) void;
 extern fn DrawCircleV(center: Vector2, radius: f32, color: Color) void;
 extern fn DrawRectangleGradientV(x: c_int, y: c_int, w: c_int, h: c_int, top: Color, bottom: Color) void;
@@ -259,6 +261,9 @@ pub fn drawRectangleLines(rec: Rectangle, thick: f32, color: Color) void {
 }
 pub fn drawRectangleRounded(rec: Rectangle, roundness: f32, segments: i32, color: Color) void {
     DrawRectangleRounded(rec, roundness, @intCast(segments), color);
+}
+pub fn drawRectangleRoundedLines(rec: Rectangle, roundness: f32, segments: i32, thick: f32, color: Color) void {
+    DrawRectangleRoundedLinesEx(rec, roundness, @intCast(segments), thick, color);
 }
 pub fn drawLine(start: Vector2, end: Vector2, thick: f32, color: Color) void {
     DrawLineEx(start, end, thick, color);

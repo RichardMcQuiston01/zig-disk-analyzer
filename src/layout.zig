@@ -127,3 +127,47 @@ test "an impossible fit falls back to the smallest size" {
     // No cards at all is still a valid grid.
     try std.testing.expectEqual(@as(usize, 1), cardGrid(0, 1140, 580, 260, 64, 16).cols);
 }
+
+/// Keyboard focus moving through a row of controls, as Tab and Shift+Tab
+/// do: the next control after `from` in direction `dir` (1 or -1) that is
+/// `enabled`, wrapping around. With no `from` (or one past the end), the
+/// first or last enabled control. Null when none is enabled.
+pub fn stepFocus(enabled: []const bool, from: ?usize, dir: i2) ?usize {
+    const n = enabled.len;
+    if (n == 0) return null;
+    // Without a valid start, begin one step outside the list so the first
+    // step lands on an end.
+    var i: usize = if (from != null and from.? < n) from.? else if (dir > 0) n - 1 else 0;
+    for (0..n) |_| {
+        i = if (dir > 0) (i + 1) % n else (i + n - 1) % n;
+        if (enabled[i]) return i;
+    }
+    return null;
+}
+
+test "Tab moves focus forward, skipping disabled controls, and wraps" {
+    const on = [_]bool{ true, false, true, true };
+    try std.testing.expectEqual(@as(?usize, 0), stepFocus(&on, null, 1));
+    try std.testing.expectEqual(@as(?usize, 2), stepFocus(&on, 0, 1));
+    try std.testing.expectEqual(@as(?usize, 3), stepFocus(&on, 2, 1));
+    try std.testing.expectEqual(@as(?usize, 0), stepFocus(&on, 3, 1));
+}
+
+test "Shift+Tab moves focus backward and starts from the last control" {
+    const on = [_]bool{ true, false, true, false };
+    try std.testing.expectEqual(@as(?usize, 2), stepFocus(&on, null, -1));
+    try std.testing.expectEqual(@as(?usize, 0), stepFocus(&on, 2, -1));
+    try std.testing.expectEqual(@as(?usize, 2), stepFocus(&on, 0, -1));
+}
+
+test "focus has nowhere to go when nothing is enabled" {
+    const off = [_]bool{ false, false };
+    try std.testing.expectEqual(@as(?usize, null), stepFocus(&off, null, 1));
+    try std.testing.expectEqual(@as(?usize, null), stepFocus(&[_]bool{}, null, 1));
+}
+
+test "focus left past the end starts again from an end" {
+    const on = [_]bool{ true, true };
+    try std.testing.expectEqual(@as(?usize, 0), stepFocus(&on, 5, 1));
+    try std.testing.expectEqual(@as(?usize, 1), stepFocus(&on, 5, -1));
+}
