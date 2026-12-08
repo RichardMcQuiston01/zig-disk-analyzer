@@ -37,6 +37,9 @@ pub const Icon = enum {
     move_drive,
     duplicates,
     changes,
+    terminal,
+    previous,
+    next,
 
     pub fn shapes(self: Icon) []const Shape {
         return switch (self) {
@@ -69,6 +72,9 @@ pub const Icon = enum {
             .duplicates => &duplicates_shapes,
             .changes => &changes_shapes,
             .spheres => &spheres_shapes,
+            .terminal => &terminal_shapes,
+            .previous => &previous_shapes,
+            .next => &next_shapes,
         };
     }
 };
@@ -288,6 +294,23 @@ const copy_shapes = [_]Shape{
     line(0.66, 0.90, 0.10, 0.90),
     line(0.10, 0.90, 0.10, 0.30),
 };
+
+// A terminal window: its frame, a > prompt and a cursor.
+const terminal_shapes = [_]Shape{
+    line(0.08, 0.16, 0.92, 0.16),
+    line(0.92, 0.16, 0.92, 0.84),
+    line(0.92, 0.84, 0.08, 0.84),
+    line(0.08, 0.84, 0.08, 0.16),
+    line(0.24, 0.36, 0.42, 0.50),
+    line(0.42, 0.50, 0.24, 0.64),
+    line(0.50, 0.66, 0.72, 0.66),
+};
+
+// A chevron pointing left: the previous page.
+const previous_shapes = [_]Shape{head(0.34, 0.5, 180, 0.42)};
+
+// A chevron pointing right: the next page.
+const next_shapes = [_]Shape{head(0.66, 0.5, 0, 0.42)};
 
 // An X.
 const close_shapes = [_]Shape{

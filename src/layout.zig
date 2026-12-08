@@ -222,3 +222,54 @@ test "a footer button drawn first still comes last" {
     readingOrder(&boxes, &out);
     try std.testing.expectEqualSlices(usize, &.{ 1, 2, 0 }, &out);
 }
+
+/// Splits a list of cards into pages that fit a fixed height. Feed it each
+/// card's height in order; it says which page the card lands on. A card
+/// taller than the page gets a page of its own.
+pub const Pager = struct {
+    avail: f32,
+    gap: f32,
+    page: usize = 0,
+    used: f32 = 0,
+    cards_on_page: usize = 0,
+
+    pub fn place(self: *Pager, height: f32) usize {
+        const needed = self.gap + height;
+        if (self.cards_on_page > 0 and self.used + needed + self.gap > self.avail) {
+            self.page += 1;
+            self.used = 0;
+            self.cards_on_page = 0;
+        }
+        self.used += needed;
+        self.cards_on_page += 1;
+        return self.page;
+    }
+
+    /// How many pages the cards placed so far take, at least 1.
+    pub fn pageCount(self: Pager) usize {
+        return self.page + 1;
+    }
+};
+
+test "cards fill a page before moving to the next" {
+    var pager: Pager = .{ .avail = 100, .gap = 10 };
+    // Each card needs 10 + 30, plus 10 below the last: two fit in 100.
+    try std.testing.expectEqual(@as(usize, 0), pager.place(30));
+    try std.testing.expectEqual(@as(usize, 0), pager.place(30));
+    try std.testing.expectEqual(@as(usize, 1), pager.place(30));
+    try std.testing.expectEqual(@as(usize, 1), pager.place(30));
+    try std.testing.expectEqual(@as(usize, 2), pager.pageCount());
+}
+
+test "a card taller than the page gets a page of its own" {
+    var pager: Pager = .{ .avail = 100, .gap = 10 };
+    try std.testing.expectEqual(@as(usize, 0), pager.place(20));
+    try std.testing.expectEqual(@as(usize, 1), pager.place(500));
+    try std.testing.expectEqual(@as(usize, 2), pager.place(20));
+    try std.testing.expectEqual(@as(usize, 3), pager.pageCount());
+}
+
+test "no cards is one empty page" {
+    const pager: Pager = .{ .avail = 100, .gap = 10 };
+    try std.testing.expectEqual(@as(usize, 1), pager.pageCount());
+}

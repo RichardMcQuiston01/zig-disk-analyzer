@@ -1323,12 +1323,31 @@ pub const App = struct {
         self.typo.draw("DiskMosaic", margin, top + self.s(28), text_title, theme.text);
         self.typo.draw("Choose a drive or volume to scan", margin, top + self.s(28) + self.typo.pxF(text_title) + self.s(10), text_subtitle, theme.text_dim);
 
-        // The Tools section under the drives, which work without a scan.
+        // Installed Apps and Duplicate Finder work without a scan. The rest
+        // join them once a scan has finished, so no card is greyed out.
+        const scanned = self.hasFinishedScan();
+        const PickerTool = struct { icon: Icon, title: []const u8, detail: []const u8, action: BarAction, shown: bool };
+        const all_tools = [_]PickerTool{
+            .{ .icon = .analyze, .title = "Analyze Drive", .detail = "What is safe to clean up or move", .action = .analyze, .shown = scanned },
+            .{ .icon = .changes, .title = "What Changed", .detail = "What grew since the scan before", .action = .changes, .shown = self.hasComparison() },
+            .{ .icon = .apps, .title = "Installed Apps", .detail = "Which apps take the most space", .action = .apps, .shown = true },
+            .{ .icon = .files, .title = "Largest Files", .detail = "The biggest files in the last scan", .action = .files, .shown = scanned },
+            .{ .icon = .duplicates, .title = "Duplicate Finder", .detail = "Photos, videos and files saved twice", .action = .dupes, .shown = true },
+        };
+        var tools: [all_tools.len]PickerTool = undefined;
+        var tool_count: usize = 0;
+        for (all_tools) |tool| {
+            if (!tool.shown) continue;
+            tools[tool_count] = tool;
+            tool_count += 1;
+        }
+
+        // The Tools section under the drives.
         const gap = self.s(16);
         const tool_w = self.s(260);
         const tool_h = self.s(64);
         const tool_cols: usize = @max(1, @as(usize, @intFromFloat((sw - margin * 2 + gap) / (tool_w + gap))));
-        const tool_rows: f32 = @floatFromInt((tools_on_picker + tool_cols - 1) / tool_cols);
+        const tool_rows: f32 = @floatFromInt((tool_count + tool_cols - 1) / tool_cols);
         const tools_h = self.s(28) + self.typo.pxF(text_subtitle) + self.s(12) + tool_rows * (tool_h + gap);
 
         // Cards grow when there are only a few drives and shrink when there
@@ -1347,14 +1366,6 @@ pub const App = struct {
         const btn_w = self.s(260) * grid.scale;
         const btn_h = self.s(64) * grid.scale;
 
-        const scanned = self.hasFinishedScan();
-        const tools = [tools_on_picker]struct { icon: Icon, title: []const u8, detail: []const u8, enabled: bool, action: BarAction }{
-            .{ .icon = .analyze, .title = "Analyze Drive", .detail = if (scanned) "What is safe to clean up or move" else "Scan a drive first", .enabled = scanned, .action = .analyze },
-            .{ .icon = .changes, .title = "What Changed", .detail = if (self.hasComparison()) "What grew since the scan before" else self.changesHint(), .enabled = self.hasComparison(), .action = .changes },
-            .{ .icon = .apps, .title = "Installed Apps", .detail = "Which apps take the most space", .enabled = true, .action = .apps },
-            .{ .icon = .files, .title = "Largest Files", .detail = if (scanned) "The biggest files in the last scan" else "Scan a drive first", .enabled = scanned, .action = .files },
-            .{ .icon = .duplicates, .title = "Duplicate Finder", .detail = "Photos, videos and files saved twice", .enabled = true, .action = .dupes },
-        };
 
         // Left and Right also move focus here, along the cards.
         if (input_enabled) {
@@ -1379,18 +1390,17 @@ pub const App = struct {
         var ty = start_y + drive_rows * (btn_h + gap) + self.s(28) - gap;
         self.typo.draw("Tools", margin, ty, text_subtitle, theme.text_dim);
         ty += self.typo.pxF(text_subtitle) + self.s(12);
-        for (tools, 0..) |tool, i| {
+        for (tools[0..tool_count], 0..) |tool, i| {
             const r = rl.Rectangle{
                 .x = margin + @as(f32, @floatFromInt(i % tool_cols)) * (tool_w + gap),
                 .y = ty + @as(f32, @floatFromInt(i / tool_cols)) * (tool_h + gap),
                 .width = tool_w,
                 .height = tool_h,
             };
-            if (self.drawToolCard(r, tool.icon, tool.title, tool.detail, tool.enabled)) self.runBarAction(tool.action);
+            if (self.drawToolCard(r, tool.icon, tool.title, tool.detail)) self.runBarAction(tool.action);
         }
     }
 
-    const tools_on_picker = 5;
     /// The ring around the card that has keyboard focus, a little outside
     /// the card so it shows even next to the hover border.
     fn drawFocusRing(self: *App, r: rl.Rectangle) void {
@@ -1400,22 +1410,21 @@ pub const App = struct {
     }
 
     /// A card on the drive list that opens a tool. Returns true when clicked.
-    fn drawToolCard(self: *App, r: rl.Rectangle, icon: Icon, title: []const u8, detail: []const u8, enabled: bool) bool {
-        const hovered = enabled and hovering(r);
-        const key = self.focusable(r, enabled);
+    fn drawToolCard(self: *App, r: rl.Rectangle, icon: Icon, title: []const u8, detail: []const u8) bool {
+        const hovered = hovering(r);
+        const key = self.focusable(r, true);
         const lit = hovered or key.focused;
         rl.drawRectangleRounded(r, 0.18, 8, if (lit) theme.panel_alt else theme.panel);
         rl.drawRectangleLines(r, if (lit) 2 else 1, if (lit) theme.accent else theme.border);
         const pad_x = self.s(16);
         const icon_size = @round(self.s(26));
-        const dim = rl.fade(theme.text_dim, 0.7);
-        self.drawIcon(icon, r.x + pad_x, @round(r.y + (r.height - icon_size) / 2), icon_size, if (!enabled) dim else if (lit) theme.accent else theme.text);
+        self.drawIcon(icon, r.x + pad_x, @round(r.y + (r.height - icon_size) / 2), icon_size, if (lit) theme.accent else theme.text);
         const text_x = r.x + pad_x * 2 + icon_size;
         const text_w = r.x + r.width - pad_x - text_x;
         const block_h = self.typo.pxF(text_body) + self.s(4) + self.typo.pxF(text_small);
         const ty = @round(r.y + (r.height - block_h) / 2);
         var buf: [128]u8 = undefined;
-        self.typo.draw(self.typo.fit(&buf, title, text_w, text_body), text_x, ty, text_body, if (enabled) theme.text else dim);
+        self.typo.draw(self.typo.fit(&buf, title, text_w, text_body), text_x, ty, text_body, theme.text);
         self.typo.draw(self.typo.fit(&buf, detail, text_w, text_small), text_x, ty + self.typo.pxF(text_body) + self.s(4), text_small, theme.text_dim);
         return (hovered and clicked()) or key.pressed;
     }
@@ -1869,6 +1878,12 @@ pub const App = struct {
     /// label, or both, as chosen in Settings. With the icon alone, `tip`
     /// pops up under the button while the mouse is on it.
     fn toolButton(self: *App, right: *f32, y: f32, icon: Icon, label: [*:0]const u8, tip: [*:0]const u8) bool {
+        return self.toolButtonEnabled(right, y, icon, label, tip, true);
+    }
+
+    /// `toolButton` that can be greyed out. A disabled one ignores the
+    /// mouse and keyboard but keeps its place in the Tab order count.
+    fn toolButtonEnabled(self: *App, right: *f32, y: f32, icon: Icon, label: [*:0]const u8, tip: [*:0]const u8, enabled: bool) bool {
         const choice = self.settings.buttons;
         const h = self.typo.pxF(text_body) + self.s(16);
         const icon_size = @round(self.typo.pxF(text_body) + self.s(2));
@@ -1883,17 +1898,18 @@ pub const App = struct {
         const r = rl.Rectangle{ .x = right.* - w, .y = y, .width = w, .height = h };
         right.* = r.x - self.s(8);
 
-        const hovered = hovering(r);
-        const key = self.focusable(r, true);
+        const hovered = enabled and hovering(r);
+        const key = self.focusable(r, enabled);
         rl.drawRectangleRounded(r, 0.25, 6, if (hovered) theme.panel_alt else theme.bar);
         rl.drawRectangleLines(r, 1, if (hovered) theme.accent else theme.border);
+        const color = if (enabled) theme.text else rl.fade(theme.text_dim, 0.6);
 
         var x = r.x + pad;
         if (choice.showsIcon()) {
-            self.drawIcon(icon, x, @round(r.y + (h - icon_size) / 2), icon_size, theme.text);
+            self.drawIcon(icon, x, @round(r.y + (h - icon_size) / 2), icon_size, color);
             x += icon_size + gap;
         }
-        if (choice.showsText()) self.typo.drawCentered(label, x, r.y, r.height, text_body, theme.text);
+        if (choice.showsText()) self.typo.drawCentered(label, x, r.y, r.height, text_body, color);
 
         if (hovered and choice == .icon) self.button_tip = .{ .text = tip, .anchor = r };
         return (hovered and clicked()) or key.pressed;
@@ -3329,6 +3345,9 @@ pub const App = struct {
 
     const AnalysisState = struct {
         report: advice.Report,
+        /// The page of cards on show, counted from 0.
+        page: usize = 0,
+        /// Scrolls a page only when one card is taller than the list.
         scroll: f32 = 0,
     };
 
@@ -3416,8 +3435,37 @@ pub const App = struct {
         rl.drawLine(.{ .x = panel.x + 1, .y = list.y }, .{ .x = panel.x + panel.width - 1, .y = list.y }, 1, theme.border);
         rl.drawLine(.{ .x = panel.x + 1, .y = list.y + list.height }, .{ .x = panel.x + panel.width - 1, .y = list.y + list.height }, 1, theme.border);
 
+        // Split the cards into pages that fit the list, so nothing needs
+        // scrolling.
+        const card_gap = self.s(10);
+        var pager: layout.Pager = .{ .avail = list.height, .gap = card_gap };
+        for (findings) |f| _ = pager.place(self.cardHeight(f, content_w));
+        const page_count = pager.pageCount();
+        const old_page = state.page;
+        if (keys_enabled) {
+            if (rl.keyPressedOrRepeat(rl.key_page_down)) {
+                state.page += 1;
+            } else if (rl.keyPressedOrRepeat(rl.key_page_up)) {
+                state.page -|= 1;
+            } else if (rl.keyPressed(rl.key_home)) {
+                state.page = 0;
+            } else if (rl.keyPressed(rl.key_end)) {
+                state.page = page_count - 1;
+            }
+        }
+
         var right = panel.x + panel.width - pad;
         const close = self.toolButton(&right, footer_y, .close, "Close", "Close");
+        if (page_count > 1) {
+            if (self.toolButtonEnabled(&right, footer_y, .next, "Next", "Next page", state.page + 1 < page_count)) state.page += 1;
+            const page_label = printZ(&buf, "Page {d} of {d}", .{ @min(state.page, page_count - 1) + 1, page_count });
+            const label_w = self.typo.measure(page_label, text_small);
+            self.typo.drawCentered(page_label, right - label_w, footer_y, btn_h, text_small, theme.text_dim);
+            right -= label_w + self.s(8);
+            if (self.toolButtonEnabled(&right, footer_y, .previous, "Previous", "Previous page", state.page > 0)) state.page -|= 1;
+        }
+        state.page = @min(state.page, page_count - 1);
+        if (state.page != old_page) state.scroll = 0;
         self.typo.drawCentered(
             self.typo.fit(&buf, "These are rules of thumb. Check a folder before deleting it.", right - x - self.s(10), text_small),
             x,
@@ -3427,13 +3475,16 @@ pub const App = struct {
             theme.text_dim,
         );
 
-        // Scrollable list of suggestion cards.
-        const card_gap = self.s(10);
+        // The cards on this page. The wheel scrolls only when a card is
+        // taller than the list.
         var total_h: f32 = card_gap;
-        for (findings) |f| total_h += self.cardHeight(f, content_w) + card_gap;
+        var page_pager: layout.Pager = .{ .avail = list.height, .gap = card_gap };
+        for (findings) |f| {
+            const h = self.cardHeight(f, content_w);
+            if (page_pager.place(h) == state.page) total_h += h + card_gap;
+        }
         const max_scroll = @max(0, total_h - list.height);
         if (hovering(list)) state.scroll -= wheel() * self.s(60);
-        keyScroll(&state.scroll, list.height);
         state.scroll = std.math.clamp(state.scroll, 0, max_scroll);
 
         // Only the visible part of the list reacts to the mouse.
@@ -3442,8 +3493,10 @@ pub const App = struct {
         rl.beginScissor(@intFromFloat(list.x), @intFromFloat(list.y + 1), @intFromFloat(list.width), @intFromFloat(@max(0, list.height - 1)));
         var cy = list.y + card_gap - state.scroll;
         var action: ?struct { kind: CardAction, finding: advice.Finding } = null;
+        var draw_pager: layout.Pager = .{ .avail = list.height, .gap = card_gap };
         for (findings) |f| {
             const h = self.cardHeight(f, content_w);
+            if (draw_pager.place(h) != state.page) continue;
             if (cy + h >= list.y and cy <= list.y + list.height) {
                 if (self.drawCard(f, x, cy, content_w, h)) |kind| action = .{ .kind = kind, .finding = f };
             }
@@ -3458,6 +3511,13 @@ pub const App = struct {
                     if (a.finding.rule.command) |command| {
                         rl.setClipboardText(command.ptr);
                         self.notify(.success, "Command copied", .{}, "{s}", .{command});
+                    }
+                },
+                .run_command => if (a.finding.rule.command) |command| {
+                    if (shell.runInTerminal(self.gpa, command)) {
+                        self.notify(.info, "Command Prompt opened", .{}, "When {s} finishes, click Rescan Drive to update the sizes.", .{command});
+                    } else |_| {
+                        self.notify(.failure, "Couldn't open Command Prompt", .{}, "Copy the command and run it yourself: {s}", .{command});
                     }
                 },
                 .open => self.runOpen(.{ .node = a.finding.node, .size = a.finding.bytes }),
@@ -5191,7 +5251,7 @@ pub const App = struct {
         self.notify(.info, "{s} opened", .{name}, "Click Rescan Drive afterwards to update the sizes.", .{});
     }
 
-    const CardAction = enum { copy_command, open, show, tool };
+    const CardAction = enum { copy_command, run_command, open, show, tool };
 
     fn cardHeight(self: *App, f: advice.Finding, w: f32) f32 {
         const inner = w - self.s(28);
@@ -5257,6 +5317,7 @@ pub const App = struct {
         if (f.node.is_dir and self.toolButton(&right, cy, .show, "Show in DiskMosaic", "Show in DiskMosaic")) result = .show;
         if (self.toolButton(&right, cy, .open_folder, "Open Folder", "Open Folder")) result = .open;
         if (f.rule.command != null and self.toolButton(&right, cy, .copy, "Copy Command", "Copy Command")) result = .copy_command;
+        if (f.rule.command != null and shell.terminal_supported and self.toolButton(&right, cy, .terminal, "Run in Terminal", "Run the command in a Command Prompt window")) result = .run_command;
         if (f.rule.action) |tool| {
             if (self.actionButton(&right, cy, tool)) result = .tool;
         }
