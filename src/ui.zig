@@ -511,6 +511,9 @@ pub const App = struct {
     bar_menu: ?BarMenu = null,
     /// The item picked with the arrow keys in the open menu, if any.
     bar_highlight: ?usize = null,
+    /// The drive or tool card picked with Tab on the drive list, if any:
+    /// drives first, then tools.
+    picker_focus: ?usize = null,
     about_open: bool = false,
     /// Set by File > Quit; the main loop ends after this frame.
     quit: bool = false,
@@ -1197,11 +1200,52 @@ pub const App = struct {
         const btn_w = self.s(260) * grid.scale;
         const btn_h = self.s(64) * grid.scale;
 
+        const scanned = self.hasFinishedScan();
+        const tools = [tools_on_picker]struct { icon: Icon, title: []const u8, detail: []const u8, enabled: bool, action: BarAction }{
+            .{ .icon = .analyze, .title = "Analyze Drive", .detail = if (scanned) "What is safe to clean up or move" else "Scan a drive first", .enabled = scanned, .action = .analyze },
+            .{ .icon = .changes, .title = "What Changed", .detail = if (self.hasComparison()) "What grew since the scan before" else self.changesHint(), .enabled = self.hasComparison(), .action = .changes },
+            .{ .icon = .apps, .title = "Installed Apps", .detail = "Which apps take the most space", .enabled = true, .action = .apps },
+            .{ .icon = .files, .title = "Largest Files", .detail = if (scanned) "The biggest files in the last scan" else "Scan a drive first", .enabled = scanned, .action = .files },
+            .{ .icon = .duplicates, .title = "Duplicate Finder", .detail = "Photos, videos and files saved twice", .enabled = true, .action = .dupes },
+        };
+
+        // Tab and Shift+Tab (or Left and Right) move a focus ring through the
+        // drives and the usable tools; Enter or Space opens the one in focus.
+        var enabled_buf: [max_picker_focus]bool = undefined;
+        const focus_count = @min(self.roots.len + tools.len, enabled_buf.len);
+        for (enabled_buf[0..focus_count], 0..) |*on, k| on.* = k < self.roots.len or tools[k - self.roots.len].enabled;
+        const focus_enabled = enabled_buf[0..focus_count];
+        if (self.picker_focus) |f| {
+            if (f >= focus_count or !focus_enabled[f]) self.picker_focus = null;
+        }
+        var activate = false;
+        if (input_enabled) {
+            const shift = rl.keyDown(rl.key_left_shift) or rl.keyDown(rl.key_right_shift);
+            const alt = rl.keyDown(rl.key_left_alt) or rl.keyDown(rl.key_right_alt);
+            if (rl.keyPressedOrRepeat(rl.key_tab) and !alt) {
+                self.picker_focus = layout.stepFocus(focus_enabled, self.picker_focus, if (shift) -1 else 1);
+            } else if (rl.keyPressedOrRepeat(rl.key_right)) {
+                self.picker_focus = layout.stepFocus(focus_enabled, self.picker_focus, 1);
+            } else if (rl.keyPressedOrRepeat(rl.key_left)) {
+                self.picker_focus = layout.stepFocus(focus_enabled, self.picker_focus, -1);
+            } else if (self.picker_focus != null) {
+                if (rl.keyPressed(rl.key_enter) or rl.keyPressed(rl.key_kp_enter) or rl.keyPressed(rl.key_space)) {
+                    activate = true;
+                } else if (rl.keyPressed(rl.key_escape) or rl.mousePressedLeft()) {
+                    // A click hides the ring, as it would in other apps.
+                    self.picker_focus = null;
+                }
+            }
+        }
+        const focus_at_start = self.picker_focus;
+        if (activate) self.picker_focus = null;
+
         for (self.roots, 0..) |root_entry, i| {
             const cx = margin + @as(f32, @floatFromInt(i % cols)) * (btn_w + gap);
             const cy = start_y + @as(f32, @floatFromInt(i / cols)) * (btn_h + gap);
             const r = rl.Rectangle{ .x = cx, .y = cy, .width = btn_w, .height = btn_h };
-            if (self.drawDriveButton(r, root_entry, grid.scale)) {
+            const focused = focus_at_start == i;
+            if (self.drawDriveButton(r, root_entry, grid.scale, focused) or (activate and focused)) {
                 self.startScan(root_entry.path) catch {};
             }
         }
@@ -1214,14 +1258,6 @@ pub const App = struct {
         var ty = start_y + drive_rows * (btn_h + gap) + self.s(28) - gap;
         self.typo.draw("Tools", margin, ty, text_subtitle, theme.text_dim);
         ty += self.typo.pxF(text_subtitle) + self.s(12);
-        const scanned = self.hasFinishedScan();
-        const tools = [tools_on_picker]struct { icon: Icon, title: []const u8, detail: []const u8, enabled: bool, action: BarAction }{
-            .{ .icon = .analyze, .title = "Analyze Drive", .detail = if (scanned) "What is safe to clean up or move" else "Scan a drive first", .enabled = scanned, .action = .analyze },
-            .{ .icon = .changes, .title = "What Changed", .detail = if (self.hasComparison()) "What grew since the scan before" else self.changesHint(), .enabled = self.hasComparison(), .action = .changes },
-            .{ .icon = .apps, .title = "Installed Apps", .detail = "Which apps take the most space", .enabled = true, .action = .apps },
-            .{ .icon = .files, .title = "Largest Files", .detail = if (scanned) "The biggest files in the last scan" else "Scan a drive first", .enabled = scanned, .action = .files },
-            .{ .icon = .duplicates, .title = "Duplicate Finder", .detail = "Photos, videos and files saved twice", .enabled = true, .action = .dupes },
-        };
         for (tools, 0..) |tool, i| {
             const r = rl.Rectangle{
                 .x = margin + @as(f32, @floatFromInt(i % tool_cols)) * (tool_w + gap),
@@ -1229,21 +1265,34 @@ pub const App = struct {
                 .width = tool_w,
                 .height = tool_h,
             };
-            if (self.drawToolCard(r, tool.icon, tool.title, tool.detail, tool.enabled)) self.runBarAction(tool.action);
+            const focused = focus_at_start == self.roots.len + i;
+            if (self.drawToolCard(r, tool.icon, tool.title, tool.detail, tool.enabled, focused) or (activate and focused)) self.runBarAction(tool.action);
         }
     }
 
     const tools_on_picker = 5;
+    /// Drives past this many can't take keyboard focus (they still click).
+    const max_picker_focus = 64;
+
+    /// The ring around the card that has keyboard focus, a little outside
+    /// the card so it shows even next to the hover border.
+    fn drawFocusRing(self: *App, r: rl.Rectangle) void {
+        const out = self.s(4);
+        const ring = rl.Rectangle{ .x = r.x - out, .y = r.y - out, .width = r.width + out * 2, .height = r.height + out * 2 };
+        rl.drawRectangleRoundedLines(ring, 0.22, 8, @max(2, @round(self.s(2))), theme.accent);
+    }
 
     /// A card on the drive list that opens a tool. Returns true when clicked.
-    fn drawToolCard(self: *App, r: rl.Rectangle, icon: Icon, title: []const u8, detail: []const u8, enabled: bool) bool {
+    fn drawToolCard(self: *App, r: rl.Rectangle, icon: Icon, title: []const u8, detail: []const u8, enabled: bool, focused: bool) bool {
         const hovered = enabled and hovering(r);
-        rl.drawRectangleRounded(r, 0.18, 8, if (hovered) theme.panel_alt else theme.panel);
-        rl.drawRectangleLines(r, if (hovered) 2 else 1, if (hovered) theme.accent else theme.border);
+        if (focused) self.drawFocusRing(r);
+        const lit = hovered or focused;
+        rl.drawRectangleRounded(r, 0.18, 8, if (lit) theme.panel_alt else theme.panel);
+        rl.drawRectangleLines(r, if (lit) 2 else 1, if (lit) theme.accent else theme.border);
         const pad_x = self.s(16);
         const icon_size = @round(self.s(26));
         const dim = rl.fade(theme.text_dim, 0.7);
-        self.drawIcon(icon, r.x + pad_x, @round(r.y + (r.height - icon_size) / 2), icon_size, if (!enabled) dim else if (hovered) theme.accent else theme.text);
+        self.drawIcon(icon, r.x + pad_x, @round(r.y + (r.height - icon_size) / 2), icon_size, if (!enabled) dim else if (lit) theme.accent else theme.text);
         const text_x = r.x + pad_x * 2 + icon_size;
         const text_w = r.x + r.width - pad_x - text_x;
         const block_h = self.typo.pxF(text_body) + self.s(4) + self.typo.pxF(text_small);
@@ -1283,9 +1332,20 @@ pub const App = struct {
             const r = self.barTitleRect(i);
             const hovered = hovering(r);
             if (hovered) rl.drawRectangleRec(r, theme.panel_alt);
-            self.typo.drawCentered(title, r.x + self.s(10), r.y, r.height, text_body, theme.text);
+            self.drawBarTitle(title, r, theme.text);
             if (hovered and clicked()) self.openBarMenu(@enumFromInt(i), false);
         }
+    }
+
+    /// A menu title with its first letter underlined, since Alt plus that
+    /// letter opens the menu (Alt+F for File).
+    fn drawBarTitle(self: *App, title: [:0]const u8, r: rl.Rectangle, color: rl.Color) void {
+        const x = r.x + self.s(10);
+        self.typo.drawCentered(title, x, r.y, r.height, text_body, color);
+        const first = [_:0]u8{title[0]};
+        const px = self.typo.pxF(text_body);
+        const y = @round(r.y + (r.height - px) / 2 + px * 0.9);
+        rl.drawLine(.{ .x = x, .y = y }, .{ .x = x + self.typo.measure(&first, text_body), .y = y }, @max(1, @round(self.s(1))), color);
     }
 
     /// Open `menu`. From the keyboard, its first usable item is picked so
@@ -1411,7 +1471,7 @@ pub const App = struct {
             }
             if (is_open) {
                 rl.drawRectangleRec(r, theme.accent);
-                self.typo.drawCentered(title, r.x + self.s(10), r.y, r.height, text_body, theme.on_accent);
+                self.drawBarTitle(title, r, theme.on_accent);
                 if (hovering(r) and clicked()) {
                     self.bar_menu = null;
                     return;
@@ -1548,10 +1608,12 @@ pub const App = struct {
     }
 
     /// `scale` is the card grid's size multiplier; text and padding follow it.
-    fn drawDriveButton(self: *App, r: rl.Rectangle, root_entry: drives.Root, scale: f32) bool {
+    fn drawDriveButton(self: *App, r: rl.Rectangle, root_entry: drives.Root, scale: f32, focused: bool) bool {
         const hovered = hovering(r);
-        rl.drawRectangleRounded(r, 0.18, 8, if (hovered) theme.panel_alt else theme.panel);
-        rl.drawRectangleLines(r, if (hovered) 2 else 1, if (hovered) theme.accent else theme.border);
+        const lit = hovered or focused;
+        if (focused) self.drawFocusRing(r);
+        rl.drawRectangleRounded(r, 0.18, 8, if (lit) theme.panel_alt else theme.panel);
+        rl.drawRectangleLines(r, if (lit) 2 else 1, if (lit) theme.accent else theme.border);
 
         const label_size = 24 * scale;
         const hint_size = text_tile * scale;
@@ -1560,7 +1622,7 @@ pub const App = struct {
 
         // "Scan" on the right, as an icon, text, or both, like the toolbar.
         const choice = self.settings.buttons;
-        const cue_color = if (hovered) theme.accent else theme.text_dim;
+        const cue_color = if (lit) theme.accent else theme.text_dim;
         const icon_size = @round(28 * scale * self.typo.factor());
         const cue_text = "Scan";
         const cue_gap = self.s(8) * scale;
