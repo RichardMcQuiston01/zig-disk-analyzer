@@ -83,7 +83,7 @@ Click a menu's name to open it, then move along the bar to open the others. Each
 | Tab, Shift+Tab | Move between the buttons and choices on the screen or in the open window, in reading order. A ring shows the one in focus; anything that can't be used yet is skipped |
 | Enter or Space | Press the button in focus, or pick the choice in focus. While a text box takes typing, Space types a space instead |
 | Right, Left | On the drive list, also move between the drive and tool cards |
-| Page Up, Page Down, Home, End | Scroll the list in an open window, such as Largest Files, so Tab can reach rows further down |
+| Page Up, Page Down, Home, End | Scroll the list in an open window, such as Largest Files, so Tab can reach rows further down. In Cleanup Suggestions, they turn the pages. |
 | Alt+F, Alt+E, Alt+T, Alt+H | Open the File, Edit, Tools or Help menu |
 | Up, Down | Move between a menu's items |
 | Left, Right | Move to the next menu |
@@ -165,6 +165,8 @@ Each suggestion shows its size, where it is, and what to do. The buttons on it s
 - **Run in Terminal** (Windows) opens a Command Prompt in your user folder that shows the command, runs it, and stays open so you can read the output. Click **Rescan Drive** afterwards to update the sizes.
 - **Open Folder** opens it in File Explorer.
 - **Show in DiskMosaic** closes the list and opens that folder in the main view.
+
+When the suggestions don't fit in the window, they are split into pages. Use the **Previous** and **Next** buttons next to **Close**, or Page Up, Page Down, Home and End.
 
 **Adobe Creative Cloud apps.** Creative Cloud installs to `C:` unless told otherwise. In the Creative Cloud app, open **Preferences > Apps** and change **Installation location** to another drive. Apps already installed don't move: uninstall each one, choosing to keep its preferences, then install it again.
 It is suggested when `C:\Program Files\Adobe` holds an `Adobe ...` app folder and is 2 GB or more.

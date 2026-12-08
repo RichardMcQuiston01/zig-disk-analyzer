@@ -1878,6 +1878,12 @@ pub const App = struct {
     /// label, or both, as chosen in Settings. With the icon alone, `tip`
     /// pops up under the button while the mouse is on it.
     fn toolButton(self: *App, right: *f32, y: f32, icon: Icon, label: [*:0]const u8, tip: [*:0]const u8) bool {
+        return self.toolButtonEnabled(right, y, icon, label, tip, true);
+    }
+
+    /// `toolButton` that can be greyed out. A disabled one ignores the
+    /// mouse and keyboard but keeps its place in the Tab order count.
+    fn toolButtonEnabled(self: *App, right: *f32, y: f32, icon: Icon, label: [*:0]const u8, tip: [*:0]const u8, enabled: bool) bool {
         const choice = self.settings.buttons;
         const h = self.typo.pxF(text_body) + self.s(16);
         const icon_size = @round(self.typo.pxF(text_body) + self.s(2));
@@ -1892,17 +1898,18 @@ pub const App = struct {
         const r = rl.Rectangle{ .x = right.* - w, .y = y, .width = w, .height = h };
         right.* = r.x - self.s(8);
 
-        const hovered = hovering(r);
-        const key = self.focusable(r, true);
+        const hovered = enabled and hovering(r);
+        const key = self.focusable(r, enabled);
         rl.drawRectangleRounded(r, 0.25, 6, if (hovered) theme.panel_alt else theme.bar);
         rl.drawRectangleLines(r, 1, if (hovered) theme.accent else theme.border);
+        const color = if (enabled) theme.text else rl.fade(theme.text_dim, 0.6);
 
         var x = r.x + pad;
         if (choice.showsIcon()) {
-            self.drawIcon(icon, x, @round(r.y + (h - icon_size) / 2), icon_size, theme.text);
+            self.drawIcon(icon, x, @round(r.y + (h - icon_size) / 2), icon_size, color);
             x += icon_size + gap;
         }
-        if (choice.showsText()) self.typo.drawCentered(label, x, r.y, r.height, text_body, theme.text);
+        if (choice.showsText()) self.typo.drawCentered(label, x, r.y, r.height, text_body, color);
 
         if (hovered and choice == .icon) self.button_tip = .{ .text = tip, .anchor = r };
         return (hovered and clicked()) or key.pressed;
@@ -3338,6 +3345,9 @@ pub const App = struct {
 
     const AnalysisState = struct {
         report: advice.Report,
+        /// The page of cards on show, counted from 0.
+        page: usize = 0,
+        /// Scrolls a page only when one card is taller than the list.
         scroll: f32 = 0,
     };
 
@@ -3425,8 +3435,37 @@ pub const App = struct {
         rl.drawLine(.{ .x = panel.x + 1, .y = list.y }, .{ .x = panel.x + panel.width - 1, .y = list.y }, 1, theme.border);
         rl.drawLine(.{ .x = panel.x + 1, .y = list.y + list.height }, .{ .x = panel.x + panel.width - 1, .y = list.y + list.height }, 1, theme.border);
 
+        // Split the cards into pages that fit the list, so nothing needs
+        // scrolling.
+        const card_gap = self.s(10);
+        var pager: layout.Pager = .{ .avail = list.height, .gap = card_gap };
+        for (findings) |f| _ = pager.place(self.cardHeight(f, content_w));
+        const page_count = pager.pageCount();
+        const old_page = state.page;
+        if (keys_enabled) {
+            if (rl.keyPressedOrRepeat(rl.key_page_down)) {
+                state.page += 1;
+            } else if (rl.keyPressedOrRepeat(rl.key_page_up)) {
+                state.page -|= 1;
+            } else if (rl.keyPressed(rl.key_home)) {
+                state.page = 0;
+            } else if (rl.keyPressed(rl.key_end)) {
+                state.page = page_count - 1;
+            }
+        }
+
         var right = panel.x + panel.width - pad;
         const close = self.toolButton(&right, footer_y, .close, "Close", "Close");
+        if (page_count > 1) {
+            if (self.toolButtonEnabled(&right, footer_y, .next, "Next", "Next page", state.page + 1 < page_count)) state.page += 1;
+            const page_label = printZ(&buf, "Page {d} of {d}", .{ @min(state.page, page_count - 1) + 1, page_count });
+            const label_w = self.typo.measure(page_label, text_small);
+            self.typo.drawCentered(page_label, right - label_w, footer_y, btn_h, text_small, theme.text_dim);
+            right -= label_w + self.s(8);
+            if (self.toolButtonEnabled(&right, footer_y, .previous, "Previous", "Previous page", state.page > 0)) state.page -|= 1;
+        }
+        state.page = @min(state.page, page_count - 1);
+        if (state.page != old_page) state.scroll = 0;
         self.typo.drawCentered(
             self.typo.fit(&buf, "These are rules of thumb. Check a folder before deleting it.", right - x - self.s(10), text_small),
             x,
@@ -3436,13 +3475,16 @@ pub const App = struct {
             theme.text_dim,
         );
 
-        // Scrollable list of suggestion cards.
-        const card_gap = self.s(10);
+        // The cards on this page. The wheel scrolls only when a card is
+        // taller than the list.
         var total_h: f32 = card_gap;
-        for (findings) |f| total_h += self.cardHeight(f, content_w) + card_gap;
+        var page_pager: layout.Pager = .{ .avail = list.height, .gap = card_gap };
+        for (findings) |f| {
+            const h = self.cardHeight(f, content_w);
+            if (page_pager.place(h) == state.page) total_h += h + card_gap;
+        }
         const max_scroll = @max(0, total_h - list.height);
         if (hovering(list)) state.scroll -= wheel() * self.s(60);
-        keyScroll(&state.scroll, list.height);
         state.scroll = std.math.clamp(state.scroll, 0, max_scroll);
 
         // Only the visible part of the list reacts to the mouse.
@@ -3451,8 +3493,10 @@ pub const App = struct {
         rl.beginScissor(@intFromFloat(list.x), @intFromFloat(list.y + 1), @intFromFloat(list.width), @intFromFloat(@max(0, list.height - 1)));
         var cy = list.y + card_gap - state.scroll;
         var action: ?struct { kind: CardAction, finding: advice.Finding } = null;
+        var draw_pager: layout.Pager = .{ .avail = list.height, .gap = card_gap };
         for (findings) |f| {
             const h = self.cardHeight(f, content_w);
+            if (draw_pager.place(h) != state.page) continue;
             if (cy + h >= list.y and cy <= list.y + list.height) {
                 if (self.drawCard(f, x, cy, content_w, h)) |kind| action = .{ .kind = kind, .finding = f };
             }
