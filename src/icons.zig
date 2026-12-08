@@ -40,6 +40,9 @@ pub const Icon = enum {
     terminal,
     previous,
     next,
+    new_folder,
+    move_files,
+    file_manager,
 
     pub fn shapes(self: Icon) []const Shape {
         return switch (self) {
@@ -75,6 +78,9 @@ pub const Icon = enum {
             .terminal => &terminal_shapes,
             .previous => &previous_shapes,
             .next => &next_shapes,
+            .new_folder => &new_folder_shapes,
+            .move_files => &move_files_shapes,
+            .file_manager => &file_manager_shapes,
         };
     }
 };
@@ -311,6 +317,42 @@ const previous_shapes = [_]Shape{head(0.34, 0.5, 180, 0.42)};
 
 // A chevron pointing right: the next page.
 const next_shapes = [_]Shape{head(0.66, 0.5, 0, 0.42)};
+
+// A folder with a plus at its upper right: make a new folder.
+const new_folder_shapes = [_]Shape{
+    line(0.06, 0.30, 0.30, 0.30),
+    line(0.30, 0.30, 0.38, 0.40),
+    line(0.38, 0.40, 0.70, 0.40),
+    line(0.70, 0.40, 0.70, 0.84),
+    line(0.70, 0.84, 0.06, 0.84),
+    line(0.06, 0.84, 0.06, 0.30),
+    line(0.67, 0.22, 0.93, 0.22),
+    line(0.80, 0.09, 0.80, 0.35),
+};
+
+// A page with an arrow leaving it to the right: move to the other side.
+const move_files_shapes = [_]Shape{
+    line(0.08, 0.14, 0.48, 0.14),
+    line(0.48, 0.14, 0.48, 0.36),
+    line(0.48, 0.64, 0.48, 0.86),
+    line(0.48, 0.86, 0.08, 0.86),
+    line(0.08, 0.86, 0.08, 0.14),
+    line(0.28, 0.50, 0.90, 0.50),
+    head(0.92, 0.50, 0, 0.22),
+};
+
+// Two panes side by side, each with rows: the File Manager.
+const file_manager_shapes = [_]Shape{
+    line(0.06, 0.14, 0.94, 0.14),
+    line(0.94, 0.14, 0.94, 0.86),
+    line(0.94, 0.86, 0.06, 0.86),
+    line(0.06, 0.86, 0.06, 0.14),
+    line(0.50, 0.14, 0.50, 0.86),
+    line(0.16, 0.36, 0.40, 0.36),
+    line(0.16, 0.54, 0.40, 0.54),
+    line(0.60, 0.36, 0.84, 0.36),
+    line(0.60, 0.54, 0.84, 0.54),
+};
 
 // An X.
 const close_shapes = [_]Shape{
