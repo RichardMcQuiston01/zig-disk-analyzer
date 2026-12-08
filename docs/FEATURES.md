@@ -80,15 +80,17 @@ Click a menu's name to open it, then move along the bar to open the others. Each
 | Backspace | Go up one folder; the folder you left stays picked |
 | Delete | Delete the picked item, after asking |
 | Shift+F10 or the Menu key | Open the right-click menu for the picked item |
-| Tab, Shift+Tab (or Right, Left) | On the drive list, move between the drive and tool cards. A ring shows the card in focus; tools that can't be used yet are skipped |
-| Enter or Space | On the drive list, scan the drive or open the tool in focus |
+| Tab, Shift+Tab | Move between the buttons and choices on the screen or in the open window, in reading order. A ring shows the one in focus; anything that can't be used yet is skipped |
+| Enter or Space | Press the button in focus, or pick the choice in focus. While a text box takes typing, Space types a space instead |
+| Right, Left | On the drive list, also move between the drive and tool cards |
+| Page Up, Page Down, Home, End | Scroll the list in an open window, such as Largest Files, so Tab can reach rows further down |
 | Alt+F, Alt+E, Alt+T, Alt+H | Open the File, Edit, Tools or Help menu |
 | Up, Down | Move between a menu's items |
 | Left, Right | Move to the next menu |
 | Enter | Run the picked menu item |
 | Esc | Close the menu |
 
-On macOS, use Cmd in place of Ctrl. A menu item shows its shortcut on the right. The shortcuts work on the main screen, not while a window such as Settings is open. The picked row is highlighted in the list and outlined in the treemap. Clicking a file also picks it.
+On macOS, use Cmd in place of Ctrl. A menu item shows its shortcut on the right. The shortcuts work on the main screen, not while a window such as Settings is open. The picked row is highlighted in the list and outlined in the treemap. Clicking a file also picks it. While a button has the focus ring, Enter presses it instead of opening the picked folder; a click or Esc (on the main screen) hides the ring.
 
 The drive list has the same tools as cards under the drives, under **Tools**, so you can use them without scanning first.
 
