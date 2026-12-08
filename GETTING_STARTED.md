@@ -24,6 +24,22 @@ Two scripts build the app for you. They check your Zig version, ask a few questi
 | Windows (PowerShell) | `powershell -ExecutionPolicy Bypass -File .\build.ps1` |
 | PowerShell 7 on any system | `pwsh ./build.ps1` |
 
+### If Zig Is Missing
+
+If `zig` isn't installed, or isn't version 0.16 or 0.17, `build.sh` offers three choices on Linux and macOS:
+
+| Choice | What it does |
+|---|---|
+| 1. Download from ziglang.org (default) | Reads the official list at `https://ziglang.org/download/index.json`, downloads the newest 0.17 (or 0.16) for your system, checks its SHA-256 checksum, unpacks it into `~/.local/share/zig`, and links it as `~/.local/bin/zig`. No admin rights needed. If `~/.local/bin` isn't on your PATH, the script says how to add it. Needs `curl` or `wget`, `tar`, `xz`, and `python3` or `jq`. |
+| 2. Install with your package manager | Offered when it finds `brew`, `pacman`, `dnf`, `zypper`, `apk`, or `snap`, and asks for your password through `sudo`. Some systems package an older Zig, so the script checks the version afterward. `apt` isn't offered because Debian and Ubuntu don't package Zig 0.16. |
+| 3. Show the steps | Prints how to install Zig yourself and stops. |
+
+With `-y`, or on Windows, the script prints the steps and stops instead of asking. On Windows, run `winget install -e --id zig.zig`.
+
+Set `ZIG_INDEX_URL` to use a mirror of the download list.
+
+### Questions
+
 They detect your system and ask:
 
 | Question | Default | Notes |

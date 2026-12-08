@@ -48,7 +48,7 @@ function Stop-Build([string]$Message) {
 # --- Zig -----------------------------------------------------------------------
 
 if (-not (Get-Command zig -ErrorAction SilentlyContinue)) {
-    Stop-Build 'zig was not found. Install Zig 0.16 or 0.17 from https://ziglang.org/download/ and add it to your PATH.'
+    Stop-Build 'zig was not found. Install Zig 0.16 or 0.17 with "winget install -e --id zig.zig", or download it from https://ziglang.org/download/ and add it to your PATH. Then open a new terminal and run this script again.'
 }
 $zigVersion = (& zig version).Trim()
 if ($zigVersion -match '^0\.1[67]\.') {
