@@ -54,21 +54,227 @@ fail() {
 
 # --- Zig -----------------------------------------------------------------------
 
-command -v zig >/dev/null 2>&1 || fail "zig was not found. Install Zig 0.16 or 0.17 from https://ziglang.org/download/ and add it to your PATH."
-zig_version="$(zig version)"
-case "$zig_version" in
-    0.16.* | 0.17.*) echo "Zig $zig_version" ;;
-    *) echo "Warning: Zig $zig_version is not tested. DiskMosaic needs Zig 0.16 or 0.17." >&2 ;;
-esac
-
-# --- What to build for -------------------------------------------------------------
-
 case "$(uname -s)" in
     Linux*) host=linux ;;
     Darwin*) host=macos ;;
     MINGW* | MSYS* | CYGWIN*) host=windows ;;
     *) host=unknown ;;
 esac
+
+# Where Zig's releases are listed. Each entry gives the download address
+# and SHA-256 checksum for every system. Can be pointed at a mirror.
+zig_index_url="${ZIG_INDEX_URL:-https://ziglang.org/download/index.json}"
+# Where a downloaded Zig is unpacked, and where its link goes.
+zig_home="${XDG_DATA_HOME:-$HOME/.local/share}/zig"
+zig_bin_dir="$HOME/.local/bin"
+
+zig_version_ok() {
+    case "$1" in
+        0.16.* | 0.17.*) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+have() { command -v "$1" >/dev/null 2>&1; }
+
+# sudo, unless already root.
+as_root() {
+    if [ "$(id -u)" = 0 ]; then "$@"; else sudo "$@"; fi
+}
+
+# The package manager command that installs Zig here, or nothing. apt is
+# left out: Debian and Ubuntu don't package Zig 0.16 or newer.
+package_install_command() {
+    if have brew; then echo "brew install zig"
+    elif have pacman; then echo "sudo pacman -S --needed zig"
+    elif have dnf; then echo "sudo dnf install -y zig"
+    elif have zypper; then echo "sudo zypper install -y zig"
+    elif have apk; then echo "sudo apk add zig"
+    elif have snap; then echo "sudo snap install zig --classic"
+    fi
+}
+
+zig_instructions() {
+    echo
+    echo "To install Zig 0.16 or 0.17 yourself:"
+    case "$host" in
+        windows)
+            echo "  - Run: winget install -e --id zig.zig"
+            echo "  - Or download it from https://ziglang.org/download/, unpack it, and add the folder to your PATH."
+            ;;
+        *)
+            echo "  - Download it from https://ziglang.org/download/, unpack it, and add the folder to your PATH."
+            local package_command
+            package_command="$(package_install_command)"
+            [ -n "$package_command" ] && echo "  - Or run: $package_command  (check that it gives 0.16 or newer)"
+            ;;
+    esac
+    echo "Then run ./build.sh again."
+}
+
+# fetch URL FILE: download with curl or wget.
+fetch() {
+    if have curl; then curl -fL --progress-bar -o "$2" "$1"
+    elif have wget; then wget -q --show-progress -O "$2" "$1"
+    else
+        echo "Neither curl nor wget is installed." >&2
+        return 1
+    fi
+}
+
+sha256_of() {
+    if have sha256sum; then sha256sum "$1" | cut -d' ' -f1
+    else shasum -a 256 "$1" | cut -d' ' -f1
+    fi
+}
+
+# Download the newest Zig 0.17.x or 0.16.x from the official index, check
+# its checksum, unpack it under $zig_home and link it into $zig_bin_dir.
+download_zig() {
+    local arch os
+    case "$(uname -m)" in
+        x86_64 | amd64) arch=x86_64 ;;
+        aarch64 | arm64) arch=aarch64 ;;
+        armv7* | armv6*) arch=arm ;;
+        i?86) arch=x86 ;;
+        riscv64 | loongarch64 | s390x) arch=$(uname -m) ;;
+        ppc64le) arch=powerpc64le ;;
+        *)
+            echo "No Zig download for this processor ($(uname -m))." >&2
+            return 1
+            ;;
+    esac
+    case "$host" in
+        linux | macos) os=$host ;;
+        *)
+            echo "Downloading Zig here is supported on Linux and macOS only." >&2
+            return 1
+            ;;
+    esac
+    have tar || { echo "tar is needed to unpack Zig." >&2; return 1; }
+    if [ "$os" = linux ] && ! have xz; then
+        echo "xz is needed to unpack Zig. Install the xz-utils (or xz) package first." >&2
+        return 1
+    fi
+
+    local work
+    work="$(mktemp -d)" || return 1
+    # Run in a subshell so the temporary folder is always removed.
+    (
+        set -e
+        echo "Reading $zig_index_url"
+        fetch "$zig_index_url" "$work/index.json"
+        # Pick the newest 0.17.x or 0.16.x that has a build for this system.
+        key="$arch-$os"
+        if have python3; then
+            release="$(python3 -c '
+import json, re, sys
+data = json.load(open(sys.argv[1]))
+key = sys.argv[2]
+versions = [v for v in data if re.fullmatch(r"0\.1[67]\.\d+", v) and key in data[v]]
+if versions:
+    v = max(versions, key=lambda v: [int(x) for x in v.split(".")])
+    print(v, data[v][key]["tarball"], data[v][key]["shasum"])
+' "$work/index.json" "$key")"
+        elif have jq; then
+            release="$(jq -r --arg k "$key" '
+                [to_entries[] | select((.key | test("^0\\.1[67]\\.[0-9]+$")) and .value[$k] != null)]
+                | sort_by(.key | split(".") | map(tonumber)) | last
+                | if . == null then empty else "\(.key) \(.value[$k].tarball) \(.value[$k].shasum)" end' "$work/index.json")"
+        else
+            echo "python3 or jq is needed to read the Zig download list." >&2
+            exit 1
+        fi
+        if [ -z "$release" ]; then
+            echo "No Zig 0.16 or 0.17 download was found for $key." >&2
+            exit 1
+        fi
+        read -r version tarball shasum <<<"$release"
+        echo "Downloading Zig $version"
+        fetch "$tarball" "$work/zig.tar.xz"
+        if [ "$(sha256_of "$work/zig.tar.xz")" != "$shasum" ]; then
+            echo "The download's checksum doesn't match, so it wasn't installed." >&2
+            exit 1
+        fi
+        mkdir -p "$zig_home" "$zig_bin_dir"
+        tar -xJf "$work/zig.tar.xz" -C "$zig_home"
+        folder="$(basename "$tarball" .tar.xz)"
+        [ -x "$zig_home/$folder/zig" ] || { echo "The download didn't hold a zig program." >&2; exit 1; }
+        ln -sf "$zig_home/$folder/zig" "$zig_bin_dir/zig"
+        echo "Installed Zig $version in $zig_home/$folder"
+    )
+    local status=$?
+    rm -rf "$work"
+    return $status
+}
+
+# Offer the ways to get Zig. Returns 0 once a usable zig is on the PATH.
+offer_zig_install() {
+    local package_command choice
+    package_command="$(package_install_command)"
+    if $assume_defaults || [ "$host" = windows ] || [ "$host" = unknown ]; then
+        zig_instructions
+        return 1
+    fi
+    echo
+    echo "How would you like to get Zig?"
+    echo "  1) Download it from ziglang.org into $zig_home (no admin rights needed)"
+    if [ -n "$package_command" ]; then
+        echo "  2) Install it with: $package_command  (may be older than 0.16)"
+    else
+        echo "  2) (No package manager with Zig 0.16 was found)"
+    fi
+    echo "  3) Show the steps to do it myself, and stop"
+    choice="$(ask "Choose 1, 2 or 3 [1]:" 1)"
+    case "$choice" in
+        1)
+            download_zig || return 1
+            case ":$PATH:" in
+                *":$zig_bin_dir:"*) ;;
+                *)
+                    echo "Note: add $zig_bin_dir to your PATH to use zig outside this script, for example:"
+                    echo "  echo 'export PATH=\"\$HOME/.local/bin:\$PATH\"' >> ~/.profile"
+                    ;;
+            esac
+            # Use it now, ahead of any older zig on the PATH.
+            export PATH="$zig_bin_dir:$PATH"
+            ;;
+        2)
+            [ -n "$package_command" ] || { zig_instructions; return 1; }
+            echo "> $package_command"
+            # shellcheck disable=SC2086 # the command is split on purpose
+            case "$package_command" in
+                sudo\ *) as_root ${package_command#sudo } ;;
+                *) $package_command ;; # brew refuses to run as root
+            esac || { echo "The install failed." >&2; return 1; }
+            ;;
+        *)
+            zig_instructions
+            return 1
+            ;;
+    esac
+    hash -r
+    have zig || { echo "zig still isn't on the PATH." >&2; return 1; }
+    zig_version_ok "$(zig version)" || {
+        echo "That installed Zig $(zig version), which is too old. Run ./build.sh again and choose 1 to download 0.16 or 0.17." >&2
+        return 1
+    }
+}
+
+if ! have zig; then
+    echo "Zig isn't installed. DiskMosaic needs Zig 0.16 or 0.17 to build."
+    offer_zig_install || exit 1
+elif ! zig_version_ok "$(zig version)"; then
+    echo "Zig $(zig version) is installed, but DiskMosaic needs Zig 0.16 or 0.17."
+    if ! $assume_defaults && yes_no "Get Zig 0.16 or 0.17 now?" y; then
+        offer_zig_install || exit 1
+    else
+        echo "Warning: going on with Zig $(zig version); the build will likely fail." >&2
+    fi
+fi
+echo "Zig $(zig version)"
+
+# --- What to build for -------------------------------------------------------------
 
 target_args=()
 target=$host
