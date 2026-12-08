@@ -229,21 +229,24 @@ offer_zig_install() {
     case "$choice" in
         1)
             download_zig || return 1
-            # Use it now, even before the PATH is updated.
             case ":$PATH:" in
                 *":$zig_bin_dir:"*) ;;
                 *)
-                    export PATH="$zig_bin_dir:$PATH"
                     echo "Note: add $zig_bin_dir to your PATH to use zig outside this script, for example:"
                     echo "  echo 'export PATH=\"\$HOME/.local/bin:\$PATH\"' >> ~/.profile"
                     ;;
             esac
+            # Use it now, ahead of any older zig on the PATH.
+            export PATH="$zig_bin_dir:$PATH"
             ;;
         2)
             [ -n "$package_command" ] || { zig_instructions; return 1; }
             echo "> $package_command"
             # shellcheck disable=SC2086 # the command is split on purpose
-            as_root ${package_command#sudo } || { echo "The install failed." >&2; return 1; }
+            case "$package_command" in
+                sudo\ *) as_root ${package_command#sudo } ;;
+                *) $package_command ;; # brew refuses to run as root
+            esac || { echo "The install failed." >&2; return 1; }
             ;;
         *)
             zig_instructions
@@ -253,7 +256,7 @@ offer_zig_install() {
     hash -r
     have zig || { echo "zig still isn't on the PATH." >&2; return 1; }
     zig_version_ok "$(zig version)" || {
-        echo "That installed Zig $(zig version), which is too old. Choose 1 to download 0.16 or 0.17." >&2
+        echo "That installed Zig $(zig version), which is too old. Run ./build.sh again and choose 1 to download 0.16 or 0.17." >&2
         return 1
     }
 }
