@@ -44,6 +44,7 @@ pub const ListError = error{ OutOfMemory, Unreadable };
 /// Read the folder at `path`. Links are listed, not followed, except to
 /// learn whether they point to a folder.
 pub fn list(gpa: std.mem.Allocator, io: Io, path: []const u8) ListError!Folder {
+    if (is_windows) return listWindows(gpa, path);
     var folder: Folder = .{ .arena = .init(gpa), .path = "", .entries = &.{} };
     errdefer folder.arena.deinit();
     const a = folder.arena.allocator();
@@ -75,6 +76,139 @@ pub fn list(gpa: std.mem.Allocator, io: Io, path: []const u8) ListError!Folder {
     folder.entries = entries.items;
     std.mem.sort(Entry, folder.entries, {}, entryLessThan);
     return folder;
+}
+
+/// One pass of FindFirstFileExW: names, sizes, dates and attributes come
+/// with the listing, so no file is opened. Opening each one, as a stat
+/// does, takes seconds in folders with thousands of files.
+fn listWindows(gpa: std.mem.Allocator, path: []const u8) ListError!Folder {
+    var folder: Folder = .{ .arena = .init(gpa), .path = "", .entries = &.{} };
+    errdefer folder.arena.deinit();
+    const a = folder.arena.allocator();
+    folder.path = try a.dupe(u8, path);
+
+    const units = try gpa.alloc(u16, relocate.max_path_units + 1);
+    defer gpa.free(units);
+    var buf: relocate.PathBuf = .{ .units = units };
+    // `\\?\` paths aren't tidied, so `C:\` + `\*` would not be found.
+    var trimmed = path;
+    while (trimmed.len > 0 and isSep(trimmed[trimmed.len - 1])) trimmed = trimmed[0 .. trimmed.len - 1];
+    if (!buf.set(trimmed)) return error.Unreadable;
+    var code: u32 = 0;
+    var listing = relocate.Listing.open(&buf, &code) orelse return error.Unreadable;
+    defer listing.close();
+
+    const attr_directory: u32 = 0x10;
+    const attr_reparse_point: u32 = 0x400;
+    var entries: std.ArrayList(Entry) = .empty;
+    while (listing.next() catch null) |item| {
+        const name = std.unicode.wtf16LeToWtf8Alloc(a, item.name) catch return error.OutOfMemory;
+        const is_dir = item.attributes & attr_directory != 0;
+        try entries.append(a, .{
+            .name = name,
+            .is_dir = is_dir,
+            .is_link = item.attributes & attr_reparse_point != 0,
+            .size = if (is_dir) 0 else item.size,
+            .modified = item.modified,
+        });
+    }
+    folder.entries = entries.items;
+    std.mem.sort(Entry, folder.entries, {}, entryLessThan);
+    return folder;
+}
+
+/// Lists a folder on its own thread, so a slow drive (one waking up, or
+/// on the network) never stops the window from drawing.
+///
+/// The owner either takes the result once `isDone`, or calls `abandon`
+/// and forgets the job; whichever side finishes last frees it.
+pub const ListJob = struct {
+    gpa: std.mem.Allocator,
+    io: Io,
+    path: []u8,
+    /// An item to put the cursor on once listed (owned; may be empty).
+    focus_name: []u8,
+    result: ListError!Folder = error.Unreadable,
+    state: std.atomic.Value(State) = .init(.running),
+
+    const State = enum(u8) { running, done, abandoned };
+
+    /// Start listing `path`. Null if out of memory or no thread could start.
+    pub fn start(gpa: std.mem.Allocator, io: Io, path: []const u8, focus_name: ?[]const u8) ?*ListJob {
+        const job = gpa.create(ListJob) catch return null;
+        const path_owned = gpa.dupe(u8, path) catch {
+            gpa.destroy(job);
+            return null;
+        };
+        const name_owned = gpa.dupe(u8, focus_name orelse "") catch {
+            gpa.free(path_owned);
+            gpa.destroy(job);
+            return null;
+        };
+        job.* = .{ .gpa = gpa, .io = io, .path = path_owned, .focus_name = name_owned };
+        const thread = std.Thread.spawn(.{}, run, .{job}) catch {
+            job.free();
+            return null;
+        };
+        thread.detach();
+        return job;
+    }
+
+    fn run(self: *ListJob) void {
+        self.result = list(self.gpa, self.io, self.path);
+        if (self.state.cmpxchgStrong(.running, .done, .acq_rel, .acquire) != null) {
+            // The owner moved on; the result is ours to throw away.
+            self.free();
+        }
+    }
+
+    pub fn isDone(self: *ListJob) bool {
+        return self.state.load(.acquire) == .done;
+    }
+
+    /// Stop caring about the result. The job may no longer be used.
+    pub fn abandon(self: *ListJob) void {
+        if (self.state.cmpxchgStrong(.running, .abandoned, .acq_rel, .acquire) != null) {
+            // Already done: nobody else will free it.
+            self.free();
+        }
+    }
+
+    /// Free the job, and the folder unless the owner took it with `take`.
+    pub fn free(self: *ListJob) void {
+        if (self.result) |*folder| folder.deinit() else |_| {}
+        self.gpa.free(self.path);
+        self.gpa.free(self.focus_name);
+        self.gpa.destroy(self);
+    }
+
+    /// The listing, which the caller now owns. Call once `isDone`.
+    pub fn take(self: *ListJob) ListError!Folder {
+        const result = self.result;
+        self.result = error.Unreadable;
+        return result;
+    }
+};
+
+test "a list job lists a folder off the calling thread" {
+    const gpa = std.testing.allocator;
+    const io = std.testing.io;
+    const job = ListJob.start(gpa, io, if (is_windows) "C:\\" else "/", "x") orelse return error.SkipZigTest;
+    var spins: usize = 0;
+    while (!job.isDone()) : (spins += 1) {
+        if (spins > 10_000_000) return error.Timeout;
+        std.atomic.spinLoopHint();
+    }
+    var folder = try job.take();
+    defer folder.deinit();
+    try std.testing.expectEqualStrings("x", job.focus_name);
+    job.free();
+    try std.testing.expect(folder.entries.len > 0);
+
+    // Abandoning a finished job frees it.
+    const other = ListJob.start(gpa, io, if (is_windows) "C:\\" else "/", null) orelse return error.SkipZigTest;
+    while (!other.isDone()) std.atomic.spinLoopHint();
+    other.abandon();
 }
 
 fn entryLessThan(_: void, x: Entry, y: Entry) bool {
