@@ -46,8 +46,12 @@ They detect your system and ask:
 |---|---|---|
 | Build for this computer, or for Windows | This computer | Asked on Linux and macOS only. Building for Windows uses the raylib copy in `vendor/raylib`, so it works from any system. |
 | Release build | Yes | No makes a debug build, which on Windows also opens a console window for error messages. |
-| raylib folder | Blank | Optional. Leave it blank to use `vendor/raylib` on Windows, Homebrew's raylib on macOS, or a raylib found with `pkg-config` on Linux. Otherwise give the folder that holds raylib's `lib` and `include` folders, as in step 2 of [Linux](#linux). |
+| raylib folder | Blank | Optional. Leave it blank to use `vendor/raylib` on Windows, Homebrew's raylib on macOS, or a raylib found with `pkg-config` on Linux. On 64-bit Intel/AMD Linux with no raylib found, the script offers to download raylib 5.5 from GitHub into `~/.local/share/raylib` (checksum verified) and reuses it on later runs. Otherwise give the folder that holds raylib's `lib` and `include` folders, as in step 2 of [Linux](#linux). |
 | Run the tests first | No | Runs `zig build test` before the build. |
+
+On Linux, the script also checks for the OpenGL and X11 development files that linking needs. If they're missing, it offers to install them with your package manager (for example `sudo apt-get install -y libgl-dev libx11-dev` on Ubuntu).
+
+On WSL, when the project is on a Windows drive (`/mnt/c`, `/mnt/d`, ...), the script keeps Zig's cache in `~/.cache/diskmosaic-zig`. Zig can't rename folders on Windows drives from WSL, so builds there would otherwise fail with `AccessDenied`. Building by hand, set `ZIG_LOCAL_CACHE_DIR` the same way.
 
 Press Enter to take a default.
 Once the build finishes, answer **Y** to start the app. It opens in its own process, so closing the terminal leaves it running.
