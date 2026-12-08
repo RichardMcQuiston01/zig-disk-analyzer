@@ -2,7 +2,7 @@
 
 [Back to README](./README.md)
 
-| [Two Views](#two-views) | [Live Scanning](#live-scanning) | [Moving Around](#moving-around) | [Right-Click Menu](#right-click-menu) | [Deleting Items](#deleting-items) | [Cleanup Suggestions](#cleanup-suggestions) | [Installed Apps](#installed-apps) | [Moving Apps to Another Drive](#moving-apps-to-another-drive) | [Largest Files](#largest-files) | [What Changed](#what-changed) | [Duplicate Finder](#duplicate-finder) | [Exporting for an AI Assistant](#exporting-for-an-ai-assistant) | [How Sizes Are Counted](#how-sizes-are-counted) | [Drives](#drives) |
+| [Two Views](#two-views) | [Live Scanning](#live-scanning) | [Moving Around](#moving-around) | [Right-Click Menu](#right-click-menu) | [Deleting Items](#deleting-items) | [Cleanup Suggestions](#cleanup-suggestions) | [Installed Apps](#installed-apps) | [Moving Apps to Another Drive](#moving-apps-to-another-drive) | [Largest Files](#largest-files) | [Find by Name](#find-by-name) | [What Changed](#what-changed) | [Duplicate Finder](#duplicate-finder) | [Exporting for an AI Assistant](#exporting-for-an-ai-assistant) | [How Sizes Are Counted](#how-sizes-are-counted) | [Drives](#drives) |
 
 ## Two Views
 
@@ -61,7 +61,7 @@ The menu bar along the top of the window holds what isn't needed all the time:
 |---|---|
 | **File** | **Export Folder...** (while a folder is open), **Quit** |
 | **Edit** | **Settings...** |
-| **Tools** | **Analyze Drive** and **Largest Files** (after a scan), **What Changed** (after a second scan of a drive), **Installed Apps**, **Duplicate Finder** |
+| **Tools** | **Analyze Drive**, **Largest Files** and **Find by Name...** (after a scan), **What Changed** (after a second scan of a drive), **Installed Apps**, **Duplicate Finder** |
 | **Help** | **About DiskMosaic**: the version, and a **GitHub** link that opens this project's page in your browser |
 
 Click a menu's name to open it, then move along the bar to open the others. An item that can't be used yet is grayed out and says why. Esc or a click elsewhere closes the menu.
@@ -73,6 +73,7 @@ Click a menu's name to open it, then move along the bar to open the others. An i
 | Ctrl+Q | Quit |
 | Ctrl+, | Open Settings |
 | Ctrl+E | Export the open folder |
+| Ctrl+F | Find by Name |
 | F5 | Rescan the open folder |
 | Up, Down, Page Up, Page Down, Home, End | Pick a row in the folder list (outside a menu) |
 | Enter | Open the picked folder |
@@ -298,6 +299,26 @@ Each row shows the file's name, its folder, when it last changed, its size and i
 - **Show** closes the list and opens the file's folder in the main view.
 - **Show in Folder** opens its folder in File Explorer with the file selected.
 - **Delete** moves it to the Recycle Bin (or Trash), after the usual confirmation.
+
+[Back to Top](#features)
+
+## Find by Name
+
+Pick **Tools > Find by Name...** or press Ctrl+F after a scan finishes to search the whole drive for files and folders by name. The list updates as you type and shows the largest matches first, up to 500.
+
+| Type | Finds |
+|---|---|
+| `backup` | Every name with "backup" in it, such as `old-backup.zip` |
+| `node_modules` | Every `node_modules` folder |
+| `*.iso` | Names ending in `.iso` |
+| `IMG_????.jpg` | `IMG_` and four characters, then `.jpg` |
+
+- `*` stands for any characters and `?` for exactly one. With either one, the pattern must match the whole name; without them, any part.
+- Case is ignored.
+- When a folder matches, the search doesn't look inside it, because its size already counts everything in it. So `node_modules` lists the outer folders, not each one nested in them.
+- The line under the box gives how many matches there are and their total size.
+
+The rows and their **Show**, **Show in Folder** and **Delete** buttons work as in [Largest Files](#largest-files). **Show** also picks the file in the list and outlines its tile. Find remembers what you last searched for.
 
 [Back to Top](#features)
 

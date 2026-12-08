@@ -21,7 +21,7 @@ pub const Top = struct {
     count: u64 = 0,
     bytes: u64 = 0,
 
-    fn offer(self: *Top, gpa: std.mem.Allocator, node: *Node) !void {
+    pub fn offer(self: *Top, gpa: std.mem.Allocator, node: *Node) !void {
         self.count += 1;
         self.bytes += node.size;
         const items = self.items.items;
@@ -38,7 +38,7 @@ pub const Top = struct {
         try self.items.insert(gpa, lo, node);
     }
 
-    fn deinit(self: *Top, gpa: std.mem.Allocator) void {
+    pub fn deinit(self: *Top, gpa: std.mem.Allocator) void {
         self.items.deinit(gpa);
     }
 };
