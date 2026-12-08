@@ -141,6 +141,7 @@ The buttons along the top show icons. Rest the mouse on one to see its name.
 | Find folders left by uninstalled apps | Scan a drive, pick **Tools > Installed Apps**, then **Leftovers** |
 | Get advice from an AI assistant | Open the folder, pick **File > Export Folder...** (Ctrl+E), and give the file to the assistant |
 | Scan only the open folder again | Click **Rescan Folder**, or press F5 |
+| Browse without the mouse | Use the arrow keys to pick a row, Enter to open it and Backspace to go up. See [Keyboard Shortcuts](FEATURES.md#keyboard-shortcuts) |
 | Use the menus from the keyboard | Press Alt plus the menu's first letter, then the arrow keys and Enter. See [Keyboard Shortcuts](FEATURES.md#keyboard-shortcuts) |
 | Scan the whole drive again | Click **Rescan Drive** |
 | Pick another drive | Click **Change Drive** |
