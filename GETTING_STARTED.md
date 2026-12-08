@@ -134,6 +134,7 @@ The buttons along the top show icons. Rest the mouse on one to see its name.
 | See what is safe to clean up | Pick **Tools > Analyze Drive** after a scan |
 | See which apps take the most space | Pick **Tools > Installed Apps**, or click it under **Tools** on the drive list |
 | Find the largest files on the drive | Pick **Tools > Largest Files** after a scan |
+| See how much space videos, photos, programs and so on take | Pick **Tools > File Types** after a scan, then click a kind to list its largest files |
 | Find large files you haven't touched in years | Pick **Tools > Old Files** after a scan |
 | Find files or folders by name | Press Ctrl+F (or pick **Tools > Find by Name...**) after a scan, then type part of a name or a pattern like `*.iso` |
 | See what grew since the last scan | Scan the drive again, then pick **Tools > What Changed** |

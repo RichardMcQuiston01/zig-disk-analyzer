@@ -2,7 +2,7 @@
 
 [Back to README](./README.md)
 
-| [Two Views](#two-views) | [Live Scanning](#live-scanning) | [Moving Around](#moving-around) | [Right-Click Menu](#right-click-menu) | [Deleting Items](#deleting-items) | [Cleanup Suggestions](#cleanup-suggestions) | [Installed Apps](#installed-apps) | [Moving Apps to Another Drive](#moving-apps-to-another-drive) | [Largest Files](#largest-files) | [Old Files](#old-files) | [Find by Name](#find-by-name) | [What Changed](#what-changed) | [Duplicate Finder](#duplicate-finder) | [Exporting for an AI Assistant](#exporting-for-an-ai-assistant) | [How Sizes Are Counted](#how-sizes-are-counted) | [Drives](#drives) |
+| [Two Views](#two-views) | [Live Scanning](#live-scanning) | [Moving Around](#moving-around) | [Right-Click Menu](#right-click-menu) | [Deleting Items](#deleting-items) | [Cleanup Suggestions](#cleanup-suggestions) | [Installed Apps](#installed-apps) | [Moving Apps to Another Drive](#moving-apps-to-another-drive) | [Largest Files](#largest-files) | [File Types](#file-types) | [Old Files](#old-files) | [Find by Name](#find-by-name) | [What Changed](#what-changed) | [Duplicate Finder](#duplicate-finder) | [Exporting for an AI Assistant](#exporting-for-an-ai-assistant) | [How Sizes Are Counted](#how-sizes-are-counted) | [Drives](#drives) |
 
 ## Two Views
 
@@ -61,7 +61,7 @@ The menu bar along the top of the window holds what isn't needed all the time:
 |---|---|
 | **File** | **Export Folder...** (while a folder is open), **Quit** |
 | **Edit** | **Settings...** |
-| **Tools** | **Analyze Drive**, **Largest Files**, **Old Files** and **Find by Name...** (after a scan), **What Changed** (after a second scan of a drive), **Installed Apps**, **Duplicate Finder** |
+| **Tools** | **Analyze Drive**, **Largest Files**, **File Types**, **Old Files** and **Find by Name...** (after a scan), **What Changed** (after a second scan of a drive), **Installed Apps**, **Duplicate Finder** |
 | **Help** | **About DiskMosaic**: the version, and a **GitHub** link that opens this project's page in your browser |
 
 Click a menu's name to open it, then move along the bar to open the others. An item that can't be used yet is grayed out and says why. Esc or a click elsewhere closes the menu.
@@ -299,6 +299,16 @@ Each row shows the file's name, its folder, when it last changed, its size and i
 - **Show** closes the list and opens the file's folder in the main view.
 - **Show in Folder** opens its folder in File Explorer with the file selected.
 - **Delete** moves it to the Recycle Bin (or Trash), after the usual confirmation.
+
+[Back to Top](#features)
+
+## File Types
+
+Pick **Tools > File Types** after a scan finishes to see how much of the drive each kind of file takes: **Video**, **Images**, **Audio**, **Documents**, **Archives**, **Disk images**, **Programs**, **Code** and **Other**.
+
+Each kind has a row with its color (the same as **Color tiles by > File type**), how many files it has, a bar, its total size and its share of the drive. The kind that takes the most space is at the top.
+
+Click a kind to open [Largest Files](#largest-files) with that kind already picked.
 
 [Back to Top](#features)
 
