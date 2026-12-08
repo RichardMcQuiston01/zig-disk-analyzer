@@ -23,7 +23,26 @@ The app stays free and open source, with the same features everywhere. The Micro
 | winget | Free | `winget install DiskMosaic`, with no SmartScreen warning. |
 | Microsoft Store | Small price, about $3 to $5 | Signed by Microsoft, so no SmartScreen warning; updates install automatically. |
 
-There is no paid tier and no license key. If a large, separate feature is built later (for example scheduled scans or scanning network drives), it could become a paid add-on kept in a private module. Existing features stay free.
+There is no paid tier and no license key yet. A large, separate feature built later can become a paid add-on kept in a private module; the first candidate is [Move to a NAS or Cloud Storage](#move-to-a-nas-or-cloud-storage). Existing features stay free.
+
+### Move to a NAS or Cloud Storage
+
+Free up local space by moving folders to a NAS or to Google Drive, and moving them back later. This builds on **Move to Another Drive**.
+
+| Part | Free or paid | Notes |
+|---|---|---|
+| Move to a mapped drive letter | Free | Today **Move** refuses network drives and drives that aren't NTFS or ReFS, so a mapped NAS drive and Google Drive for desktop's `G:` drive are both turned away. Allow them, linking with a symbolic link where a junction can't reach (junctions need a local NTFS drive). On `G:`, set Google Drive to stream files, so they don't take local space. |
+| Move to a NAS share (`\\nas\share`) without mapping a drive | Paid | A junction can't point to a network share. Use a symbolic link (needs Developer Mode or administrator rights), or move without a link and keep a record so **Move Back** works. |
+| Upload to Google Drive directly | Paid | Sign in with Google and use the Drive API, with resumable uploads and storage quota checks. Ask only for the `drive.file` permission (files the app itself creates), which keeps Google's app review lighter. |
+| OneDrive, Dropbox | Paid, later | Each is a separate integration. |
+
+Rules for every move:
+
+- **Copy, check, then delete.** Compare sizes, and ideally checksums, before removing the local copy. Networks and uploads can stop partway.
+- **Always reversible.** Keep a record of every move, so **Move Back** works even after a restart or with the network share mapped to a different letter.
+- **Say what changes.** Before moving, tell the user that files on a NAS or in the cloud aren't available offline or away from home.
+
+Paid parts live in a private module that only the Store build includes (see [Distribution](#distribution)). Start with the NAS share; it reuses the most code.
 
 ### winget
 
