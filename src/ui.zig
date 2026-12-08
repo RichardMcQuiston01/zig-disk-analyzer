@@ -474,6 +474,11 @@ const FmPane = struct {
     scroll: f32 = 0,
     /// Scroll the cursor's row into view next frame.
     reveal: bool = false,
+    /// The folder being listed, on its own thread. The old one stays on
+    /// show until it's ready.
+    job: ?*filemgr.ListJob = null,
+    /// When the listing started, to show "Loading" only if it is slow.
+    job_started: f64 = 0,
 };
 
 /// What the File Manager shows over its screen.
@@ -3326,8 +3331,8 @@ pub const App = struct {
         const right: []const u8 = if (self.roots.len > 1) self.roots[1].path else left;
         self.manager = m;
         self.mode = .manager;
-        _ = self.fmLoad(&m.panes[0], left, null);
-        _ = self.fmLoad(&m.panes[1], right, null);
+        self.fmLoad(&m.panes[0], left, null);
+        self.fmLoad(&m.panes[1], right, null);
     }
 
     fn closeManager(self: *App) void {
@@ -3339,7 +3344,11 @@ pub const App = struct {
 
     fn freeManager(self: *App) void {
         const m = self.manager orelse return;
-        for (&m.panes) |*pane| self.fmClearPane(pane);
+        for (&m.panes) |*pane| {
+            if (pane.job) |job| job.abandon();
+            pane.job = null;
+            self.fmClearPane(pane);
+        }
         if (m.pending) |*pending| pending.arena.deinit();
         if (m.rename_from.len > 0) self.gpa.free(m.rename_from);
         self.gpa.destroy(m);
@@ -3353,21 +3362,35 @@ pub const App = struct {
         pane.marks = &.{};
     }
 
-    /// Show `path` in `pane`. With `focus_name`, put the cursor on that
-    /// item, such as the folder just left by going up. Returns false and
-    /// keeps the folder on show if `path` can't be read.
-    fn fmLoad(self: *App, pane: *FmPane, path: []const u8, focus_name: ?[]const u8) bool {
-        var folder = filemgr.list(self.gpa, self.io, path) catch |err| {
+    /// Start listing `path` for `pane`, in the background. With
+    /// `focus_name`, the cursor goes on that item, such as the folder just
+    /// left by going up. The folder on show stays until the new one is
+    /// ready, and stays if `path` can't be read.
+    fn fmLoad(self: *App, pane: *FmPane, path: []const u8, focus_name: ?[]const u8) void {
+        if (pane.job) |old| old.abandon();
+        pane.job = filemgr.ListJob.start(self.gpa, self.io, path, focus_name);
+        pane.job_started = rl.time();
+        if (pane.job == null) self.notify(.failure, "Couldn't open the folder", .{}, "Out of memory.", .{});
+    }
+
+    /// Show a finished listing, or say why it failed.
+    fn fmFinishLoad(self: *App, pane: *FmPane) void {
+        const job = pane.job orelse return;
+        if (!job.isDone()) return;
+        pane.job = null;
+        defer job.free();
+        var folder = job.take() catch |err| {
             switch (err) {
                 error.OutOfMemory => self.notify(.failure, "Couldn't open the folder", .{}, "Out of memory.", .{}),
-                error.Unreadable => self.notify(.failure, "Couldn't open the folder", .{}, "{s} can't be read. It may be gone, or need permission.", .{path}),
+                error.Unreadable => self.notify(.failure, "Couldn't open the folder", .{}, "{s} can't be read. It may be gone, or need permission.", .{job.path}),
             }
-            return false;
+            return;
         };
+        const focus_name: ?[]const u8 = if (job.focus_name.len > 0) job.focus_name else null;
         const marks = self.gpa.alloc(bool, folder.entries.len) catch {
             folder.deinit();
             self.notify(.failure, "Couldn't open the folder", .{}, "Out of memory.", .{});
-            return false;
+            return;
         };
         @memset(marks, false);
         const same = if (pane.folder) |old| std.mem.eql(u8, old.path, folder.path) else false;
@@ -3394,14 +3417,15 @@ pub const App = struct {
                 }
             }
         }
-        return true;
     }
 
     fn fmReload(self: *App, pane: *FmPane) void {
+        // A listing on its way is as fresh as a reload.
+        if (pane.job != null) return;
         const folder = pane.folder orelse return;
         const path = self.gpa.dupe(u8, folder.path) catch return;
         defer self.gpa.free(path);
-        _ = self.fmLoad(pane, path, null);
+        self.fmLoad(pane, path, null);
     }
 
     fn fmReloadBoth(self: *App) void {
@@ -3430,7 +3454,7 @@ pub const App = struct {
         const path = filemgr.join(self.gpa, folder.path, entry.name) catch return;
         defer self.gpa.free(path);
         if (entry.is_dir) {
-            _ = self.fmLoad(pane, path, null);
+            self.fmLoad(pane, path, null);
         } else {
             shell.openFolder(self.gpa, path) catch self.notify(.failure, "Couldn't open the file", .{}, "{s}", .{path});
         }
@@ -3444,7 +3468,7 @@ pub const App = struct {
         defer self.gpa.free(up_owned);
         const name_owned = self.gpa.dupe(u8, leaving) catch return;
         defer self.gpa.free(name_owned);
-        _ = self.fmLoad(pane, up_owned, name_owned);
+        self.fmLoad(pane, up_owned, name_owned);
     }
 
     fn drawManager(self: *App) void {
@@ -3530,12 +3554,14 @@ pub const App = struct {
         var labels: [32][:0]const u8 = undefined;
         var label_bufs: [32][64]u8 = undefined;
         const root_count = @min(self.roots.len, labels.len);
+        // While a folder loads, show where it's going, not where it was.
+        const shown_path: ?[]const u8 = if (pane.job) |job| job.path else if (pane.folder) |folder| folder.path else null;
         var on_root: usize = std.math.maxInt(usize);
         var best_len: usize = 0;
         for (self.roots[0..root_count], 0..) |root, i| {
             labels[i] = printZ(&label_bufs[i], "{s}", .{root.label});
-            if (pane.folder) |folder| {
-                if (root.path.len >= best_len and filemgr.isInside(folder.path, root.path)) {
+            if (shown_path) |path| {
+                if (root.path.len >= best_len and filemgr.isInside(path, root.path)) {
                     on_root = i;
                     best_len = root.path.len;
                 }
@@ -3544,7 +3570,7 @@ pub const App = struct {
         const chips = self.drawChips(inner_x, y, inner_w, labels[0..root_count], on_root);
         if (chips.picked) |i| {
             m.active = index;
-            _ = self.fmLoad(pane, self.roots[i].path, null);
+            self.fmLoad(pane, self.roots[i].path, null);
         }
         y += chips.height + self.s(8);
 
@@ -3557,7 +3583,8 @@ pub const App = struct {
             self.fmUp(pane);
         }
         var buf: [512]u8 = undefined;
-        const path_text: []const u8 = if (pane.folder) |folder| folder.path else "";
+        // Read again: a drive or Up above may have started another listing.
+        const path_text: []const u8 = if (pane.job) |job| job.path else if (pane.folder) |folder| folder.path else "";
         self.typo.drawCentered(self.typo.fit(&buf, path_text, right - inner_x - self.s(4), text_body), inner_x, y, btn_h, text_body, theme.text);
         y += btn_h + self.s(8);
 
@@ -3566,8 +3593,12 @@ pub const App = struct {
         const list = rl.Rectangle{ .x = r.x, .y = y, .width = r.width, .height = r.y + r.height - status_h - y };
         const keys = self.drawPaneList(m, pane, index, list);
 
-        // How many items, and how many picked.
-        if (pane.folder) |folder| {
+        // How many items, and how many picked; or that a slow folder is
+        // still loading.
+        const slow = pane.job != null and rl.time() - pane.job_started > 0.2;
+        if (slow) {
+            self.typo.drawCentered("Loading...", inner_x, r.y + r.height - status_h, status_h, text_small, theme.text_dim);
+        } else if (pane.folder) |folder| {
             const marked = fmMarkedCount(pane);
             var size_buf: [32]u8 = undefined;
             const status = if (marked > 0) blk: {
@@ -3907,6 +3938,7 @@ pub const App = struct {
     /// Finish a copy, move or delete once its thread is done.
     fn pollManagerJobs(self: *App) void {
         const m = self.manager orelse return;
+        for (&m.panes) |*pane| self.fmFinishLoad(pane);
         if (m.transfer) |run| {
             if (run.job.done.load(.acquire)) {
                 run.job.thread.join();
@@ -4054,7 +4086,7 @@ pub const App = struct {
                         return;
                     };
                     m.dialog = .none;
-                    _ = self.fmLoad(pane, dir, name);
+                    self.fmLoad(pane, dir, name);
                 }
             },
             .confirm_delete => {

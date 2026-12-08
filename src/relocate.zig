@@ -1017,7 +1017,8 @@ pub const Listing = struct {
     /// The Win32 error when `open` or `next` fails.
     code: u32 = 0,
 
-    pub const Entry = struct { name: []const u16, attributes: u32, size: u64 };
+    /// `modified` is Unix seconds.
+    pub const Entry = struct { name: []const u16, attributes: u32, size: u64, modified: i64 };
 
     /// Null on failure, with the error in `code`.
     pub fn open(path: *PathBuf, code: *u32) ?Listing {
@@ -1058,10 +1059,18 @@ pub const Listing = struct {
                 .name = name,
                 .attributes = self.data.dwFileAttributes,
                 .size = (@as(u64, self.data.nFileSizeHigh) << 32) | self.data.nFileSizeLow,
+                .modified = unixSeconds(self.data.ftLastWriteTime),
             };
         }
     }
 };
+
+/// A FILETIME (100 ns ticks since 1601, low word first) as Unix seconds.
+fn unixSeconds(time: [2]u32) i64 {
+    const ticks = (@as(u64, time[1]) << 32) | time[0];
+    if (ticks == 0) return 0;
+    return @as(i64, @intCast(ticks / 10_000_000)) - 11_644_473_600;
+}
 
 const win32 = struct {
     const invalid_handle: ?*anyopaque = @ptrFromInt(std.math.maxInt(usize));
