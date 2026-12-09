@@ -90,7 +90,7 @@ Click a menu's name to open it, then move along the bar to open the others. Each
 | Enter | Run the picked menu item |
 | Esc | Close the menu |
 
-The [File Manager](#file-manager) has its own keys: F2, F5, F6, F7, Delete, Backspace and Ctrl+A.
+The [File Manager](#file-manager) has its own keys: F2, F5, F6, F7, Delete, Backspace, Ctrl+A, and Tab, Left and Right to switch sides.
 
 On macOS, use Cmd in place of Ctrl. A menu item shows its shortcut on the right. The shortcuts work on the main screen, not while a window such as Settings is open. The picked row is highlighted in the list and outlined in the treemap. Clicking a file also picks it. While a button has the focus ring, Enter presses it instead of opening the picked folder; a click or Esc (on the main screen) hides the ring.
 
@@ -416,7 +416,7 @@ The side you last clicked or tabbed to is outlined, and the buttons along the to
 | **Refresh** | | Reads both folders again. |
 | **Close** | | Goes back to the screen you came from. |
 
-Selecting works as in File Explorer: click an item, Ctrl+click to add or remove one, Shift+click (or Shift with the arrow keys) to select a range, and Ctrl+A to select everything. Double-click or Enter opens a folder, or opens a file in its usual app. Backspace goes up a folder. Tab moves to the other side.
+Selecting works as in File Explorer: click an item, Ctrl+click to add or remove one, Shift+click (or Shift with the arrow keys) to select a range, and Ctrl+A to select everything. Double-click or Enter opens a folder, or opens a file in its usual app. Backspace goes up a folder. Tab switches between the two sides, and Left and Right pick the left or right side. Shift+Tab goes back through the buttons.
 
 **Copying and moving.** A progress bar shows the bytes and files done, and **Cancel** stops it. A move within the same drive is instant. A move to another drive copies each item, then deletes the original once the copy is complete. When an item with the same name is already there, you choose:
 

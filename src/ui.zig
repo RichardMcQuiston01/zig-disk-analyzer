@@ -479,6 +479,9 @@ const FmPane = struct {
     job: ?*filemgr.ListJob = null,
     /// When the listing started, to show "Loading" only if it is slow.
     job_started: f64 = 0,
+    /// The list's place in the Tab order, so Left and Right can move the
+    /// focus ring to the other side's list.
+    focus_slot: ?usize = null,
 };
 
 /// What the File Manager shows over its screen.
@@ -3517,6 +3520,7 @@ pub const App = struct {
             const pane_keys = self.drawPane(m, pane, i, r);
             if (i == m.active) keys = pane_keys;
         }
+        self.fmTabBetweenSides(m);
 
         // Act once both sides are drawn, so nothing is swapped mid-draw.
         const act_active = &m.panes[m.active];
@@ -3540,6 +3544,31 @@ pub const App = struct {
 
     /// One side: its drives, its path, and its list. Returns the keys
     /// pressed for the buttons while it is the active side.
+    /// Tab goes from one side's list to the other's, as in two-pane file
+    /// managers, instead of through every button between them. With nothing
+    /// in focus it goes to the active side. Shift+Tab still walks back
+    /// through the buttons.
+    fn fmTabBetweenSides(self: *App, m: *Manager) void {
+        const f = &self.focus;
+        if (f.step != 1 or m.dialog != .none) return;
+        const left = m.panes[0].focus_slot orelse return;
+        const right = m.panes[1].focus_slot orelse return;
+        const target = if (f.index == null)
+            m.panes[m.active].focus_slot.?
+        else if (f.index == left)
+            right
+        else if (f.index == right)
+            left
+        else
+            return;
+        if (target >= Focus.max) return;
+        f.index = target;
+        f.step = 0;
+        const b = f.boxes[target];
+        f.ring = .{ .x = b.x, .y = b.y, .width = b.w, .height = b.h };
+        m.active = if (target == left) 0 else 1;
+    }
+
     fn drawPane(self: *App, m: *Manager, pane: *FmPane, index: usize, r: rl.Rectangle) FmKeys {
         const pad = self.s(10);
         const is_active = m.active == index;
@@ -3644,6 +3673,7 @@ pub const App = struct {
         // The list is one stop in the Tab order: focused, it is the active
         // side and the arrow keys move in it.
         const focus = self.focusable(view, true);
+        pane.focus_slot = self.focus.count - 1;
         if (focus.focused) m.active = index;
 
         const folder = pane.folder orelse return .{};
@@ -3673,6 +3703,14 @@ pub const App = struct {
             if ((list_keys.open or focus.pressed) and pane.cursor != null) open_index = pane.cursor;
             if (rl.keyPressedOrRepeat(rl.key_backspace)) go_up = true;
             if (command and rl.keyPressed(rl.key_a)) @memset(pane.marks, true);
+            // Left and Right pick a side, taking the focus ring along.
+            const side: ?usize = if (rl.keyPressed(rl.key_left)) 0 else if (rl.keyPressed(rl.key_right)) 1 else null;
+            if (side) |other| {
+                if (other != index) {
+                    m.active = other;
+                    if (focus.focused) self.focus.index = m.panes[other].focus_slot;
+                }
+            }
             keys = .{
                 .copy = rl.keyPressed(rl.key_f5),
                 .move = rl.keyPressed(rl.key_f6),
