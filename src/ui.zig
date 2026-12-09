@@ -485,7 +485,7 @@ const FmPane = struct {
 };
 
 /// What the File Manager shows over its screen.
-const FmDialog = enum { none, rename, new_folder, confirm_delete, conflict, transfer, recycle };
+const FmDialog = enum { none, menu, rename, new_folder, confirm_delete, conflict, transfer, recycle };
 
 /// A copy or move waiting for answers about names already taken.
 const FmPending = struct {
@@ -524,6 +524,15 @@ const Manager = struct {
     last_click_time: f64 = -1,
     last_click_row: ?usize = null,
     last_click_pane: usize = 0,
+    /// The right-click menu: where it opens, and whether it is for the
+    /// selected items or the folder itself (a click on empty space).
+    menu_x: f32 = 0,
+    menu_y: f32 = 0,
+    menu_on_items: bool = false,
+    /// Opened this frame: the click that opened it is not a click outside.
+    menu_fresh: bool = false,
+    /// Opened from the keyboard: the first item takes the focus.
+    menu_keyboard: bool = false,
 };
 
 /// The tabs of the Settings dialog.
@@ -3672,8 +3681,10 @@ pub const App = struct {
         const view = rl.Rectangle{ .x = area.x, .y = list_top, .width = area.width, .height = @max(0, area.height - header_h) };
         // The list is one stop in the Tab order: focused, it is the active
         // side and the arrow keys move in it.
+        const slot = self.focus.count;
         const focus = self.focusable(view, true);
-        pane.focus_slot = self.focus.count - 1;
+        // Under a dialog nothing joins the Tab order; keep the last slot.
+        if (self.focus.count > slot) pane.focus_slot = slot;
         if (focus.focused) m.active = index;
 
         const folder = pane.folder orelse return .{};
@@ -3685,6 +3696,7 @@ pub const App = struct {
         const take_keys = m.active == index and keys_enabled and (focus.focused or !self.hasFocus());
         var open_index: ?usize = null;
         var go_up = false;
+        var menu_key = false;
         if (take_keys) {
             const list_keys = listKeys(pane.cursor, count, view.height / row_h);
             const shift = rl.keyDown(rl.key_left_shift) or rl.keyDown(rl.key_right_shift);
@@ -3718,6 +3730,7 @@ pub const App = struct {
                 .delete = list_keys.delete,
                 .new_folder = rl.keyPressed(rl.key_f7),
             };
+            menu_key = list_keys.menu;
         }
 
         // Scrolling, then the cursor's row brought into view.
@@ -3737,6 +3750,7 @@ pub const App = struct {
         rl.beginScissor(@intFromFloat(view.x), @intFromFloat(view.y), @intFromFloat(view.width), @intFromFloat(view.height));
         const now = Io.Timestamp.now(self.io, .real).toSeconds();
         var clicked_row: ?usize = null;
+        var right_row: ?usize = null;
         for (entries, 0..) |entry, i| {
             const ry = list_top - pane.scroll + @as(f32, @floatFromInt(i)) * row_h;
             if (ry + row_h < list_top or ry > view.y + view.height) continue;
@@ -3753,6 +3767,7 @@ pub const App = struct {
                 rl.drawRectangleRec(.{ .x = area.x, .y = ry, .width = @max(2, self.s(3)), .height = row_h }, theme.accent);
             }
             if (hovered and clicked()) clicked_row = i;
+            if (hovered and input_enabled and rl.mousePressedRight()) right_row = i;
 
             const icon_y = ry + (row_h - self.s(14)) / 2;
             if (entry.is_dir) self.drawFolderIcon(area.x + pad, icon_y) else self.drawFileIcon(area.x + pad, icon_y);
@@ -3804,12 +3819,266 @@ pub const App = struct {
             pane.anchor = null;
         }
 
+        // The right-click menu: on a row, for the selection (the row joins
+        // it, or replaces it if it wasn't selected); on empty space, for
+        // the folder. Shift+F10 or the Menu key opens it at the cursor.
+        if (right_row) |i| {
+            if (!pane.marks[i]) {
+                @memset(pane.marks, false);
+                pane.marks[i] = true;
+            }
+            pane.cursor = i;
+            pane.anchor = i;
+            m.active = index;
+            const mouse = rl.mousePosition();
+            self.fmOpenMenu(true, mouse.x, mouse.y, false);
+        } else if (hovering(view) and input_enabled and rl.mousePressedRight()) {
+            @memset(pane.marks, false);
+            pane.anchor = null;
+            m.active = index;
+            const mouse = rl.mousePosition();
+            self.fmOpenMenu(false, mouse.x, mouse.y, false);
+        } else if (menu_key) {
+            const on_items = fmMarkedCount(pane) > 0;
+            const row = if (on_items) (pane.cursor orelse fmFirstMarked(pane).?) else 0;
+            const ry = list_top - pane.scroll + @as(f32, @floatFromInt(row + @intFromBool(on_items))) * row_h;
+            self.fmOpenMenu(on_items, name_x + self.s(40), std.math.clamp(ry, list_top, view.y + view.height), true);
+        }
+
         if (open_index) |i| {
             self.fmOpen(pane, i);
         } else if (go_up) {
             self.fmUp(pane);
         }
         return keys;
+    }
+
+    fn fmOpenMenu(self: *App, on_items: bool, x: f32, y: f32, keyboard: bool) void {
+        const m = self.manager orelse return;
+        m.menu_on_items = on_items;
+        m.menu_x = x;
+        m.menu_y = y;
+        m.menu_fresh = true;
+        m.menu_keyboard = keyboard;
+        m.dialog = .menu;
+    }
+
+    const FmMenuAction = enum { open, open_other_side, show_in_folder, copy, move, copy_path, rename, delete, new_folder, refresh, open_here };
+
+    /// The File Manager's right-click menu, for the selected items or, on
+    /// empty space, for the folder.
+    fn drawManagerMenu(self: *App, m: *Manager) void {
+        const pane = &m.panes[m.active];
+        const folder = pane.folder orelse {
+            m.dialog = .none;
+            return;
+        };
+        const sw: f32 = @floatFromInt(rl.screenWidth());
+        const sh: f32 = @floatFromInt(rl.screenHeight());
+        const marked = fmMarkedCount(pane);
+        const on_items = m.menu_on_items and marked > 0;
+        const first: ?filemgr.Entry = if (fmFirstMarked(pane)) |i| folder.entries[i] else null;
+        const other_loaded = m.panes[1 - m.active].folder != null;
+        const can_transfer = filemgr.transfer_supported and other_loaded;
+        const show_label: [:0]const u8 = if (builtin.os.tag == .windows) "Show in File Explorer" else "Show in Folder";
+        const open_here_label: [:0]const u8 = if (builtin.os.tag == .windows) "Open in File Explorer" else "Open in File Browser";
+
+        const Item = struct { label: [:0]const u8, keys: [:0]const u8 = "", enabled: bool = true, action: FmMenuAction, separator_before: bool = false };
+        var item_buf: [10]Item = undefined;
+        var n: usize = 0;
+        if (on_items) {
+            const single = marked == 1;
+            const single_dir = single and first.?.is_dir;
+            item_buf[n] = .{ .label = "Open", .keys = "Enter", .enabled = single, .action = .open };
+            n += 1;
+            if (single_dir) {
+                item_buf[n] = .{ .label = "Open on the Other Side", .action = .open_other_side };
+                n += 1;
+            }
+            item_buf[n] = .{ .label = show_label, .enabled = single, .action = .show_in_folder };
+            n += 1;
+            item_buf[n] = .{ .label = "Copy to Other Side", .keys = "F5", .enabled = can_transfer, .action = .copy, .separator_before = true };
+            n += 1;
+            item_buf[n] = .{ .label = "Move to Other Side", .keys = "F6", .enabled = can_transfer, .action = .move };
+            n += 1;
+            item_buf[n] = .{ .label = if (single) "Copy Path" else "Copy Paths", .action = .copy_path };
+            n += 1;
+            item_buf[n] = .{ .label = "Rename", .keys = "F2", .enabled = single, .action = .rename, .separator_before = true };
+            n += 1;
+            item_buf[n] = .{ .label = "Delete", .keys = "Del", .enabled = shell.recycleSupported(), .action = .delete };
+            n += 1;
+        } else {
+            item_buf[n] = .{ .label = "New Folder", .keys = "F7", .action = .new_folder };
+            n += 1;
+            item_buf[n] = .{ .label = "Refresh", .action = .refresh };
+            n += 1;
+            item_buf[n] = .{ .label = "Copy Path", .action = .copy_path, .separator_before = true };
+            n += 1;
+            item_buf[n] = .{ .label = open_here_label, .action = .open_here };
+            n += 1;
+        }
+        const items = item_buf[0..n];
+
+        // Size: the widest label plus its keys, kept on screen.
+        const pad_x = self.s(12);
+        const item_h = self.typo.pxF(text_body) + self.s(12);
+        const header_h = self.typo.pxF(text_small) + self.s(14);
+        const sep_h = self.s(7);
+        var w = self.s(220);
+        var h = header_h + self.s(6);
+        for (items) |item| {
+            const keys_w = if (item.keys.len > 0) self.typo.measure(item.keys, text_small) + self.s(24) else 0;
+            w = @max(w, self.typo.measure(item.label, text_body) + keys_w + pad_x * 2);
+            h += item_h + (if (item.separator_before) sep_h else 0);
+        }
+        w = @min(w, @min(self.s(400), sw - 8));
+        const x = std.math.clamp(m.menu_x, 4, @max(4, sw - w - 4));
+        const y = std.math.clamp(m.menu_y, 4, @max(4, sh - h - 4));
+        const panel = rl.Rectangle{ .x = x, .y = y, .width = w, .height = h };
+        rl.drawRectangleRounded(panel, 0.06, 6, theme.tooltip);
+        rl.drawRectangleLines(panel, 1, theme.border);
+
+        // Header: what the menu is for.
+        var head_buf: [512]u8 = undefined;
+        const head: []const u8 = if (!on_items)
+            std.fs.path.basename(folder.path)
+        else if (marked == 1)
+            first.?.name
+        else
+            printZ(&head_buf, "{d} items", .{marked});
+        var fit_buf: [512]u8 = undefined;
+        self.typo.drawCentered(self.typo.fit(&fit_buf, if (head.len > 0) head else folder.path, w - pad_x * 2, text_small), x + pad_x, y, header_h, text_small, theme.text_dim);
+        rl.drawLine(.{ .x = x + 1, .y = y + header_h }, .{ .x = x + w - 1, .y = y + header_h }, 1, theme.border);
+
+        // The items, each a stop in the Tab order; Up and Down move too.
+        const first_slot = self.focus.count;
+        // Not on the first frame: the focus resets as the menu takes over.
+        if (m.menu_keyboard and !m.menu_fresh) {
+            m.menu_keyboard = false;
+            for (items, 0..) |item, i| {
+                if (item.enabled) {
+                    self.focus.index = first_slot + i;
+                    break;
+                }
+            }
+        }
+        if (input_enabled and (rl.keyPressedOrRepeat(rl.key_down) or rl.keyPressedOrRepeat(rl.key_up))) {
+            const down = rl.keyPressedOrRepeat(rl.key_down);
+            const at: ?usize = if (self.focus.index) |fi| (if (fi >= first_slot and fi < first_slot + n) fi - first_slot else null) else null;
+            var step: usize = 0;
+            var i: usize = at orelse (if (down) n - 1 else 0);
+            while (step < n) : (step += 1) {
+                i = if (down) (i + 1) % n else (i + n - 1) % n;
+                if (items[i].enabled) {
+                    self.focus.index = first_slot + i;
+                    break;
+                }
+            }
+        }
+
+        var chosen: ?FmMenuAction = null;
+        var iy = y + header_h + self.s(3);
+        for (items) |item| {
+            if (item.separator_before) {
+                const ly = iy + sep_h / 2;
+                rl.drawLine(.{ .x = x + pad_x, .y = ly }, .{ .x = x + w - pad_x, .y = ly }, 1, theme.border);
+                iy += sep_h;
+            }
+            const r = rl.Rectangle{ .x = x + self.s(3), .y = iy, .width = w - self.s(6), .height = item_h };
+            const focus = self.focusable(r, item.enabled);
+            const hovered = item.enabled and hovering(r);
+            if (hovered or focus.focused) rl.drawRectangleRounded(r, 0.2, 4, theme.panel_alt);
+            const color = if (item.enabled) theme.text else rl.fade(theme.text_dim, 0.7);
+            self.typo.drawCentered(item.label, x + pad_x, iy, item_h, text_body, color);
+            if (item.keys.len > 0) {
+                const kw = self.typo.measure(item.keys, text_small);
+                self.typo.drawCentered(item.keys, x + w - pad_x - kw, iy, item_h, text_small, theme.text_dim);
+            }
+            if ((hovered and clicked()) or focus.pressed) chosen = item.action;
+            iy += item_h;
+        }
+
+        if (chosen) |action| {
+            m.dialog = .none;
+            self.fmRunMenuAction(action);
+            return;
+        }
+
+        // A click (either button) outside, or Esc, closes it.
+        const fresh = m.menu_fresh;
+        m.menu_fresh = false;
+        const outside_click = !fresh and input_enabled and (rl.mousePressedLeft() or rl.mousePressedRight()) and
+            !rl.pointInRect(rl.mousePosition(), panel);
+        const escape = input_enabled and rl.keyPressed(rl.key_escape);
+        if (outside_click or escape) m.dialog = .none;
+    }
+
+    fn fmRunMenuAction(self: *App, action: FmMenuAction) void {
+        const m = self.manager orelse return;
+        const pane = &m.panes[m.active];
+        const folder = pane.folder orelse return;
+        const index = fmFirstMarked(pane);
+        switch (action) {
+            .open => if (index) |i| self.fmOpen(pane, i),
+            .open_other_side => if (index) |i| {
+                const path = filemgr.join(self.gpa, folder.path, folder.entries[i].name) catch return;
+                defer self.gpa.free(path);
+                self.fmLoad(&m.panes[1 - m.active], path, null);
+            },
+            .show_in_folder => if (index) |i| {
+                const path = filemgr.join(self.gpa, folder.path, folder.entries[i].name) catch return;
+                defer self.gpa.free(path);
+                shell.revealInFolder(self.gpa, path) catch self.notify(.failure, "Couldn't show the item", .{}, "{s}", .{path});
+            },
+            .open_here => shell.openFolder(self.gpa, folder.path) catch self.notify(.failure, "Couldn't open the folder", .{}, "{s}", .{folder.path}),
+            .copy => self.fmStartTransfer(.copy),
+            .move => self.fmStartTransfer(.move),
+            .copy_path => self.fmCopyPaths(m.menu_on_items),
+            .rename => self.fmAskRename(),
+            .delete => if (fmMarkedCount(pane) > 0 and shell.recycleSupported()) {
+                m.dialog = .confirm_delete;
+            },
+            .new_folder => self.fmAskNewFolder(),
+            .refresh => self.fmReloadBoth(),
+        }
+    }
+
+    /// Put the selected items' full paths on the clipboard, one per line,
+    /// or the folder's own path.
+    fn fmCopyPaths(self: *App, on_items: bool) void {
+        const m = self.manager orelse return;
+        const pane = &m.panes[m.active];
+        const folder = pane.folder orelse return;
+        var text: std.ArrayList(u8) = .empty;
+        defer text.deinit(self.gpa);
+        var count: usize = 0;
+        const failed = blk: {
+            if (on_items) {
+                for (folder.entries, pane.marks) |entry, marked| {
+                    if (!marked) continue;
+                    const path = filemgr.join(self.gpa, folder.path, entry.name) catch break :blk true;
+                    defer self.gpa.free(path);
+                    if (count > 0) text.appendSlice(self.gpa, if (builtin.os.tag == .windows) "\r\n" else "\n") catch break :blk true;
+                    text.appendSlice(self.gpa, path) catch break :blk true;
+                    count += 1;
+                }
+            } else {
+                text.appendSlice(self.gpa, folder.path) catch break :blk true;
+                count = 1;
+            }
+            text.append(self.gpa, 0) catch break :blk true;
+            break :blk false;
+        };
+        if (failed or count == 0) {
+            self.notify(.failure, "Couldn't copy the path", .{}, "Out of memory.", .{});
+            return;
+        }
+        rl.setClipboardText(text.items[0 .. text.items.len - 1 :0]);
+        if (count == 1) {
+            self.notify(.success, "Path copied", .{}, "{s}", .{text.items[0 .. text.items.len - 1]});
+        } else {
+            self.notify(.success, "{d} paths copied", .{count}, "One per line.", .{});
+        }
     }
 
     fn fmMarkRange(pane: *FmPane, from: usize, to: usize) void {
@@ -4033,6 +4302,10 @@ pub const App = struct {
     /// The File Manager's questions and progress, over its screen.
     fn drawManagerDialog(self: *App) void {
         const m = self.manager orelse return;
+        if (m.dialog == .menu) {
+            self.drawManagerMenu(m);
+            return;
+        }
         const sw: f32 = @floatFromInt(rl.screenWidth());
         const sh: f32 = @floatFromInt(rl.screenHeight());
         rl.drawRectangle(0, 0, @intFromFloat(sw), @intFromFloat(sh), theme.overlay);
@@ -4051,7 +4324,7 @@ pub const App = struct {
         const pane = &m.panes[m.active];
 
         switch (m.dialog) {
-            .none => {},
+            .none, .menu => {},
             .rename, .new_folder => {
                 const is_rename = m.dialog == .rename;
                 const h = pad * 2 + heading_h + btn_h + gap + line_h + gap + btn_h;

@@ -418,6 +418,16 @@ The side you last clicked or tabbed to is outlined, and the buttons along the to
 
 Selecting works as in File Explorer: click an item, Ctrl+click to add or remove one, Shift+click (or Shift with the arrow keys) to select a range, and Ctrl+A to select everything. Double-click or Enter opens a folder, or opens a file in its usual app. Backspace goes up a folder. Tab switches between the two sides, and Left and Right pick the left or right side. Shift+Tab goes back through the buttons.
 
+**Right-click menu.** Right-click an item, or press Shift+F10 or the Menu key, for:
+
+- **Open**, and for a folder **Open on the Other Side**.
+- **Show in File Explorer** (**Show in Folder** on Linux and macOS): opens the item's folder with it selected.
+- **Copy to Other Side** and **Move to Other Side**.
+- **Copy Path**: the full path, or one per line for several items.
+- **Rename** and **Delete**.
+
+A right-click on an item that isn't selected selects just that item first. A right-click on empty space offers **New Folder**, **Refresh**, **Copy Path** for the folder, and **Open in File Explorer**. Up, Down and Enter work in the menu; Esc closes it.
+
 **Copying and moving.** A progress bar shows the bytes and files done, and **Cancel** stops it. A move within the same drive is instant. A move to another drive copies each item, then deletes the original once the copy is complete. When an item with the same name is already there, you choose:
 
 - **Replace**: overwrite it. For folders, the contents are merged and same-named files are replaced.
