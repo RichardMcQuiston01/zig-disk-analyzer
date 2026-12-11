@@ -216,6 +216,98 @@ fn entryLessThan(_: void, x: Entry, y: Entry) bool {
     return std.ascii.lessThanIgnoreCase(x.name, y.name);
 }
 
+/// The column a folder's list is sorted by.
+pub const SortKey = enum { name, size, modified };
+
+pub const Sort = struct {
+    key: SortKey = .name,
+    descending: bool = false,
+
+    /// The order after clicking `key`'s column: the same column turns the
+    /// order round; another starts with names A to Z, and with sizes and
+    /// dates largest and newest first.
+    pub fn pick(self: Sort, key: SortKey) Sort {
+        if (key == self.key) return .{ .key = key, .descending = !self.descending };
+        return .{ .key = key, .descending = key != .name };
+    }
+};
+
+/// Sort `entries` by `sort`, folders first whatever the order, and ties by
+/// name. `marks`, when not empty, is one per entry and moves with it.
+pub fn sortEntries(entries: []Entry, marks: []bool, sort: Sort) void {
+    std.debug.assert(marks.len == 0 or marks.len == entries.len);
+    const Context = struct {
+        entries: []Entry,
+        marks: []bool,
+        sort: Sort,
+
+        pub fn lessThan(ctx: @This(), a: usize, b: usize) bool {
+            return sortedBefore(ctx.entries[a], ctx.entries[b], ctx.sort);
+        }
+
+        pub fn swap(ctx: @This(), a: usize, b: usize) void {
+            std.mem.swap(Entry, &ctx.entries[a], &ctx.entries[b]);
+            if (ctx.marks.len > 0) std.mem.swap(bool, &ctx.marks[a], &ctx.marks[b]);
+        }
+    };
+    std.mem.sortContext(0, entries.len, Context{ .entries = entries, .marks = marks, .sort = sort });
+}
+
+fn sortedBefore(x: Entry, y: Entry, sort: Sort) bool {
+    if (x.is_dir != y.is_dir) return x.is_dir;
+    var order: std.math.Order = switch (sort.key) {
+        .name => std.ascii.orderIgnoreCase(x.name, y.name),
+        .size => std.math.order(x.size, y.size),
+        .modified => std.math.order(x.modified, y.modified),
+    };
+    if (sort.descending) order = order.invert();
+    if (order == .eq and sort.key != .name) order = std.ascii.orderIgnoreCase(x.name, y.name);
+    return order == .lt;
+}
+
+test "sorting by size or date keeps folders first and marks with their entries" {
+    var entries = [_]Entry{
+        .{ .name = "small.txt", .is_dir = false, .size = 10, .modified = 300 },
+        .{ .name = "Zeta", .is_dir = true, .modified = 100 },
+        .{ .name = "big.iso", .is_dir = false, .size = 9000, .modified = 100 },
+        .{ .name = "alpha", .is_dir = true, .modified = 200 },
+        .{ .name = "also-10.txt", .is_dir = false, .size = 10, .modified = 200 },
+    };
+    var marks = [_]bool{ false, false, true, false, false };
+
+    // Size, largest first: folders (no size) by name, then files.
+    sortEntries(&entries, &marks, Sort.pick(.{}, .size));
+    try std.testing.expectEqualStrings("alpha", entries[0].name);
+    try std.testing.expectEqualStrings("Zeta", entries[1].name);
+    try std.testing.expectEqualStrings("big.iso", entries[2].name);
+    try std.testing.expect(marks[2]);
+    // Equal sizes fall back to the name.
+    try std.testing.expectEqualStrings("also-10.txt", entries[3].name);
+    try std.testing.expectEqualStrings("small.txt", entries[4].name);
+
+    // Date, oldest first.
+    sortEntries(&entries, &marks, .{ .key = .modified, .descending = false });
+    try std.testing.expectEqualStrings("Zeta", entries[0].name);
+    try std.testing.expectEqualStrings("alpha", entries[1].name);
+    try std.testing.expectEqualStrings("big.iso", entries[2].name);
+    try std.testing.expect(marks[2]);
+    try std.testing.expectEqualStrings("small.txt", entries[4].name);
+
+    // Names Z to A, still folders first.
+    sortEntries(&entries, &.{}, .{ .key = .name, .descending = true });
+    try std.testing.expectEqualStrings("Zeta", entries[0].name);
+    try std.testing.expectEqualStrings("small.txt", entries[2].name);
+}
+
+test "picking a column again turns its order round" {
+    const by_name: Sort = .{};
+    const by_size = by_name.pick(.size);
+    try std.testing.expect(by_size.key == .size and by_size.descending);
+    const by_size_up = by_size.pick(.size);
+    try std.testing.expect(!by_size_up.descending);
+    try std.testing.expect(!by_size_up.pick(.name).descending);
+}
+
 test "folders come first, then names in any case" {
     var entries = [_]Entry{
         .{ .name = "b.txt", .is_dir = false },
