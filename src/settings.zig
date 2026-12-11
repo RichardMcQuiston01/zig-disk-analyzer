@@ -183,6 +183,29 @@ pub const Settings = struct {
     size: SizeChoice = .normal,
     min_size: MinSizeChoice = .off,
     buttons: ButtonChoice = .icon,
+    /// The File Manager's sort order, left side then right side.
+    fm_sort: [2]FmSort = .{ .{}, .{} },
+};
+
+pub const FmSortKey = enum { name, size, modified };
+
+/// How one File Manager side is sorted. Stored as `size_desc` and the like.
+pub const FmSort = struct {
+    key: FmSortKey = .name,
+    descending: bool = false,
+
+    pub fn init(text: []const u8) ?FmSort {
+        const sep = std.mem.lastIndexOfScalar(u8, text, '_') orelse return null;
+        const key = std.meta.stringToEnum(FmSortKey, text[0..sep]) orelse return null;
+        const dir = text[sep + 1 ..];
+        if (std.mem.eql(u8, dir, "asc")) return .{ .key = key, .descending = false };
+        if (std.mem.eql(u8, dir, "desc")) return .{ .key = key, .descending = true };
+        return null;
+    }
+
+    fn direction(self: FmSort) []const u8 {
+        return if (self.descending) "desc" else "asc";
+    }
 };
 
 pub const file_name = "diskmosaic.ini";
@@ -218,6 +241,10 @@ pub fn parse(text: []const u8) Settings {
             if (std.meta.stringToEnum(MinSizeChoice, value)) |m| result.min_size = m;
         } else if (std.mem.eql(u8, key, "buttons")) {
             if (std.meta.stringToEnum(ButtonChoice, value)) |b| result.buttons = b;
+        } else if (std.mem.eql(u8, key, "fm_sort_left")) {
+            if (FmSort.init(value)) |v| result.fm_sort[0] = v;
+        } else if (std.mem.eql(u8, key, "fm_sort_right")) {
+            if (FmSort.init(value)) |v| result.fm_sort[1] = v;
         }
     }
     return result;
@@ -227,8 +254,13 @@ pub fn parse(text: []const u8) Settings {
 pub fn format(buf: []u8, settings: Settings) ?[:0]u8 {
     const written = std.fmt.bufPrint(
         buf[0 .. buf.len - 1],
-        "# DiskMosaic settings\ntheme={s}\ntiles={s}\ncolor_by={s}\nshape={s}\nfont={s}\nsize={s}\nmin_size={s}\nbuttons={s}\n",
-        .{ @tagName(settings.theme), settings.tiles.slice(), @tagName(settings.color_by), @tagName(settings.shape), @tagName(settings.font), @tagName(settings.size), @tagName(settings.min_size), @tagName(settings.buttons) },
+        "# DiskMosaic settings\ntheme={s}\ntiles={s}\ncolor_by={s}\nshape={s}\nfont={s}\nsize={s}\nmin_size={s}\nbuttons={s}\nfm_sort_left={s}_{s}\nfm_sort_right={s}_{s}\n",
+        .{
+            @tagName(settings.theme),        settings.tiles.slice(),            @tagName(settings.color_by),
+            @tagName(settings.shape),        @tagName(settings.font),           @tagName(settings.size),
+            @tagName(settings.min_size),     @tagName(settings.buttons),        @tagName(settings.fm_sort[0].key),
+            settings.fm_sort[0].direction(), @tagName(settings.fm_sort[1].key), settings.fm_sort[1].direction(),
+        },
     ) catch return null;
     buf[written.len] = 0;
     return buf[0..written.len :0];
@@ -236,7 +268,7 @@ pub fn format(buf: []u8, settings: Settings) ?[:0]u8 {
 
 test "parse round-trips format" {
     var buf: [256]u8 = undefined;
-    const original = Settings{ .theme = .system, .tiles = TileKey.init("custom:My palette").?, .color_by = .type, .shape = .spheres, .font = .courier, .size = .larger, .min_size = .mb100, .buttons = .both };
+    const original = Settings{ .theme = .system, .tiles = TileKey.init("custom:My palette").?, .color_by = .type, .shape = .spheres, .font = .courier, .size = .larger, .min_size = .mb100, .buttons = .both, .fm_sort = .{ .{ .key = .size, .descending = true }, .{ .key = .modified } } };
     const text = format(&buf, original).?;
     const parsed = parse(text);
     try std.testing.expectEqual(original, parsed);
@@ -265,6 +297,19 @@ test "parse tolerates junk and keeps defaults" {
     try std.testing.expectEqual(ShapeChoice.squares, parse("font=times\nshape=hexagons\n").shape);
     try std.testing.expectEqual(ShapeChoice.circles, parse("shape=circles\n").shape);
     try std.testing.expectEqual(Settings{}, parse(""));
+}
+
+test "File Manager sort order" {
+    // A file written before the sort was saved lists by name, A to Z.
+    try std.testing.expectEqual([2]FmSort{ .{}, .{} }, parse("font=times\n").fm_sort);
+    const parsed = parse("fm_sort_left=size_desc\nfm_sort_right=modified_asc\n");
+    try std.testing.expectEqual(FmSort{ .key = .size, .descending = true }, parsed.fm_sort[0]);
+    try std.testing.expectEqual(FmSort{ .key = .modified, .descending = false }, parsed.fm_sort[1]);
+    // Bad values keep the default for that side only.
+    const bad = parse("fm_sort_left=size\nfm_sort_right=colour_desc\n");
+    try std.testing.expectEqual([2]FmSort{ .{}, .{} }, bad.fm_sort);
+    try std.testing.expectEqual(@as(?FmSort, null), FmSort.init("name_up"));
+    try std.testing.expectEqual(@as(?FmSort, null), FmSort.init(""));
 }
 
 test "minimum size cutoffs" {
