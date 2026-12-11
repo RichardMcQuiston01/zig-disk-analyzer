@@ -1457,7 +1457,6 @@ pub const App = struct {
         const btn_w = self.s(260) * grid.scale;
         const btn_h = self.s(64) * grid.scale;
 
-
         // Left and Right also move focus here, along the cards.
         if (input_enabled) {
             if (rl.keyPressedOrRepeat(rl.key_right)) self.focus.step = 1;
@@ -3330,6 +3329,13 @@ pub const App = struct {
             return;
         };
         m.* = .{ .return_mode = self.mode };
+        for (&m.panes, self.settings.fm_sort) |*pane, saved| {
+            pane.sort = .{ .key = switch (saved.key) {
+                .name => .name,
+                .size => .size,
+                .modified => .modified,
+            }, .descending = saved.descending };
+        }
 
         var left_owned: ?[]u8 = null;
         defer if (left_owned) |p| self.gpa.free(p);
@@ -3712,6 +3718,12 @@ pub const App = struct {
         if (sort_by) |key| {
             m.active = index;
             fmResort(pane, pane.sort.pick(key));
+            self.settings.fm_sort[index] = .{ .key = switch (pane.sort.key) {
+                .name => .name,
+                .size => .size,
+                .modified => .modified,
+            }, .descending = pane.sort.descending };
+            self.saveConfig();
         }
 
         const list_top = area.y + header_h;
