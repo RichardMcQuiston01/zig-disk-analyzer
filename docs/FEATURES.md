@@ -401,7 +401,7 @@ Each side has:
 
 - **Drive buttons** along the top. The drive you're on is highlighted.
 - **The folder's path**, with an **Up** button.
-- **The list**: name, size and date changed, folders first. A file's size is shown; a folder's is not, since that needs a scan.
+- **The list**: name, size and date changed, folders first. A file's size is shown; a folder's is not, since that needs a scan. Click a column heading (or Tab to it and press Enter) to sort by it; click again to reverse the order. Size and date start with the largest and newest first. An arrow marks the column in use. Folders stay at the top in every order, and each side keeps its own order as you move between folders.
 - **A status line**: how many items there are, or how many are selected and how much space the selected files take.
 
 The side you last clicked or tabbed to is outlined, and the buttons along the top act on it:

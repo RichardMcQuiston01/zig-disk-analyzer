@@ -482,6 +482,8 @@ const FmPane = struct {
     /// The list's place in the Tab order, so Left and Right can move the
     /// focus ring to the other side's list.
     focus_slot: ?usize = null,
+    /// The column this side is sorted by, kept as folders change.
+    sort: filemgr.Sort = .{},
 };
 
 /// What the File Manager shows over its screen.
@@ -3399,6 +3401,7 @@ pub const App = struct {
             return;
         };
         const focus_name: ?[]const u8 = if (job.focus_name.len > 0) job.focus_name else null;
+        filemgr.sortEntries(folder.entries, &.{}, pane.sort);
         const marks = self.gpa.alloc(bool, folder.entries.len) catch {
             folder.deinit();
             self.notify(.failure, "Couldn't open the folder", .{}, "Out of memory.", .{});
@@ -3673,9 +3676,43 @@ pub const App = struct {
         const name_max_w = size_right - size_w - name_x;
 
         rl.drawLine(.{ .x = area.x, .y = area.y }, .{ .x = area.x + area.width, .y = area.y }, 1, theme.border);
-        self.typo.drawCentered("NAME", name_x, area.y, header_h, text_small, theme.text_dim);
-        self.typo.drawCentered("SIZE", size_right - self.typo.measure("SIZE", text_small), area.y, header_h, text_small, theme.text_dim);
-        self.typo.drawCentered("MODIFIED", date_x, area.y, header_h, text_small, theme.text_dim);
+
+        // The column headings sort the list: click one, or Tab to it and
+        // press Enter; again to turn the order round.
+        const Heading = struct { label: [:0]const u8, key: filemgr.SortKey, rect: rl.Rectangle, right_aligned: bool };
+        const headings = [_]Heading{
+            .{ .label = "NAME", .key = .name, .rect = .{ .x = name_x - self.s(6), .y = area.y, .width = size_right - size_w - name_x, .height = header_h }, .right_aligned = false },
+            .{ .label = "SIZE", .key = .size, .rect = .{ .x = size_right - size_w, .y = area.y, .width = size_w + self.s(6), .height = header_h }, .right_aligned = true },
+            .{ .label = "MODIFIED", .key = .modified, .rect = .{ .x = date_x - self.s(6), .y = area.y, .width = right_edge - date_x + self.s(6), .height = header_h }, .right_aligned = false },
+        };
+        var sort_by: ?filemgr.SortKey = null;
+        for (headings) |heading| {
+            const hit = self.focusable(heading.rect, true);
+            const hovered = hovering(heading.rect);
+            const sorted_here = pane.sort.key == heading.key;
+            const color = if (sorted_here or hovered or hit.focused) theme.text else theme.text_dim;
+            const label_w = self.typo.measure(heading.label, text_small);
+            const arrow_w = self.s(8);
+            const arrow_gap = self.s(5);
+            const label_x = if (heading.right_aligned) size_right - label_w else heading.rect.x + self.s(6);
+            self.typo.drawCentered(heading.label, label_x, area.y, header_h, text_small, color);
+            if (sorted_here) {
+                // A small chevron: up for A to Z and smallest or oldest first.
+                const ax = if (heading.right_aligned) label_x - arrow_gap - arrow_w else label_x + label_w + arrow_gap;
+                const cy = area.y + header_h / 2;
+                const half = arrow_w / 2;
+                const rise = self.s(2.5);
+                const tip_y = if (pane.sort.descending) cy + rise else cy - rise;
+                const base_y = if (pane.sort.descending) cy - rise else cy + rise;
+                rl.drawLine(.{ .x = ax, .y = base_y }, .{ .x = ax + half, .y = tip_y }, @max(1, self.s(1.5)), theme.text);
+                rl.drawLine(.{ .x = ax + half, .y = tip_y }, .{ .x = ax + arrow_w, .y = base_y }, @max(1, self.s(1.5)), theme.text);
+            }
+            if ((hovered and clicked()) or hit.pressed) sort_by = heading.key;
+        }
+        if (sort_by) |key| {
+            m.active = index;
+            fmResort(pane, pane.sort.pick(key));
+        }
 
         const list_top = area.y + header_h;
         const view = rl.Rectangle{ .x = area.x, .y = list_top, .width = area.width, .height = @max(0, area.height - header_h) };
@@ -3851,6 +3888,26 @@ pub const App = struct {
             self.fmUp(pane);
         }
         return keys;
+    }
+
+    /// Sort a side's list again, keeping the selection, the cursor and its
+    /// row in view.
+    fn fmResort(pane: *FmPane, sort: filemgr.Sort) void {
+        pane.sort = sort;
+        const folder = pane.folder orelse return;
+        const entries = folder.entries;
+        // Names live in the listing's arena and don't move, so their
+        // addresses find the cursor and the anchor again.
+        const cursor_name: ?[*]const u8 = if (pane.cursor) |c| entries[c].name.ptr else null;
+        const anchor_name: ?[*]const u8 = if (pane.anchor) |a| entries[a].name.ptr else null;
+        filemgr.sortEntries(entries, pane.marks, sort);
+        pane.cursor = null;
+        pane.anchor = null;
+        for (entries, 0..) |entry, i| {
+            if (cursor_name == entry.name.ptr) pane.cursor = i;
+            if (anchor_name == entry.name.ptr) pane.anchor = i;
+        }
+        pane.reveal = pane.cursor != null;
     }
 
     fn fmOpenMenu(self: *App, on_items: bool, x: f32, y: f32, keyboard: bool) void {
