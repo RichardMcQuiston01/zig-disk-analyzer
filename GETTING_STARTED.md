@@ -58,6 +58,8 @@ Once the build finishes, answer **Y** to start the app. It opens in its own proc
 
 To take every default without questions, run `./build.sh -y` or `.\build.ps1 -Yes`. This builds but doesn't start the app.
 
+To see a script's options, run `./build.sh --help` (or `-h`), or `Get-Help .\build.ps1 -Detailed` in PowerShell.
+
 [Back to Top](#getting-started)
 
 ## Windows
