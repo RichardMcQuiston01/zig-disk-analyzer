@@ -420,6 +420,8 @@ The side you last clicked or tabbed to is outlined, and the buttons along the to
 
 Selecting works as in File Explorer: click an item, Ctrl+click to add or remove one, Shift+click (or Shift with the arrow keys) to select a range, and Ctrl+A to select everything. Double-click or Enter opens a folder, or opens a file in its usual app. Backspace goes up a folder. Tab switches between the two sides, and Left and Right pick the left or right side. Shift+Tab goes back through the buttons.
 
+**Drag and drop.** Drag selected items onto the other side to move them into its folder, or onto a folder (on either side) to move them into it. Hold Ctrl (Cmd on macOS) as you let go to copy instead. A label by the mouse says what will happen, and the place they'll go is outlined. Press Esc, or let go anywhere else, to cancel. Drag and drop asks about names already taken, just like **Copy** and **Move**. Windows only, for now.
+
 **Right-click menu.** Right-click an item, or press Shift+F10 or the Menu key, for:
 
 - **Open**, and for a folder **Open on the Other Side**.
