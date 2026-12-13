@@ -395,7 +395,7 @@ The kind buttons along the top work as in **Largest Files**. Nothing is deleted 
 
 ## File Manager
 
-Pick **Tools > File Manager**, or click **File Manager** under **Tools** on the drive list, to browse two folders side by side and copy or move files between them. You don't need to scan a drive first. The left side opens on the folder you were viewing, or on your first drive; the right side opens on your second drive.
+Pick **Tools > File Manager**, or click **File Manager** under **Tools** on the drive list, to browse two folders side by side and copy or move files between them. You don't need to scan a drive first. Each side opens on the folder it was on last time. If you open it while viewing a scan, the left side opens on the folder you were viewing instead. The first time, or if the last folder is gone (say, an unplugged drive), the left side opens on your first drive and the right side on your second.
 
 Each side has:
 

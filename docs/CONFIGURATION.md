@@ -292,6 +292,8 @@ min_size=off
 buttons=icon
 fm_sort_left=name_asc
 fm_sort_right=size_desc
+fm_folder_left=C:\Users\me\Downloads
+fm_folder_right=D:\
 last_scan.\\?\Volume{0e5f6c3a-1b2c-4d5e-8f90-123456789abc}\=1796396700
 ```
 
@@ -306,6 +308,7 @@ last_scan.\\?\Volume{0e5f6c3a-1b2c-4d5e-8f90-123456789abc}\=1796396700
 | `min_size` | `off`, `mb1`, `mb10`, `mb100`, `gb1` |
 | `buttons` | `icon`, `text`, `both` |
 | `fm_sort_left`, `fm_sort_right` | How each side of the [File Manager](./FEATURES.md#file-manager) is sorted: `name`, `size` or `modified`, then `_asc` (A to Z, smallest or oldest first) or `_desc`. Written when you click a column heading. |
+| `fm_folder_left`, `fm_folder_right` | The folder each side of the File Manager was last on. Written when a side changes folder; missing until you first open the File Manager. |
 | `last_scan.<drive>` | When that drive was last scanned all the way through, in seconds since 1970 (UTC). Written by the app; see below. |
 
 The `last_scan.` lines feed **Last scanned** on the drive picker.
