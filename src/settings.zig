@@ -35,6 +35,27 @@ pub const TileKey = struct {
     }
 };
 
+/// A folder path kept in the settings, or none (empty).
+pub const FolderPath = struct {
+    pub const max_len = 1024;
+
+    buf: [max_len]u8 = @splat(0),
+    len: u16 = 0,
+
+    /// Null if `text` is empty, too long, or spans lines.
+    pub fn init(text: []const u8) ?FolderPath {
+        if (text.len == 0 or text.len > max_len) return null;
+        if (std.mem.indexOfAny(u8, text, "\r\n") != null) return null;
+        var path: FolderPath = .{ .len = @intCast(text.len) };
+        @memcpy(path.buf[0..text.len], text);
+        return path;
+    }
+
+    pub fn slice(self: *const FolderPath) []const u8 {
+        return self.buf[0..self.len];
+    }
+};
+
 pub const FontChoice = enum {
     arial,
     times,
@@ -185,6 +206,8 @@ pub const Settings = struct {
     buttons: ButtonChoice = .icon,
     /// The File Manager's sort order, left side then right side.
     fm_sort: [2]FmSort = .{ .{}, .{} },
+    /// The folder each File Manager side was last on, left then right.
+    fm_folder: [2]FolderPath = .{ .{}, .{} },
 };
 
 pub const FmSortKey = enum { name, size, modified };
@@ -245,6 +268,10 @@ pub fn parse(text: []const u8) Settings {
             if (FmSort.init(value)) |v| result.fm_sort[0] = v;
         } else if (std.mem.eql(u8, key, "fm_sort_right")) {
             if (FmSort.init(value)) |v| result.fm_sort[1] = v;
+        } else if (std.mem.eql(u8, key, "fm_folder_left")) {
+            if (FolderPath.init(value)) |v| result.fm_folder[0] = v;
+        } else if (std.mem.eql(u8, key, "fm_folder_right")) {
+            if (FolderPath.init(value)) |v| result.fm_folder[1] = v;
         }
     }
     return result;
@@ -262,16 +289,42 @@ pub fn format(buf: []u8, settings: Settings) ?[:0]u8 {
             settings.fm_sort[0].direction(), @tagName(settings.fm_sort[1].key), settings.fm_sort[1].direction(),
         },
     ) catch return null;
-    buf[written.len] = 0;
-    return buf[0..written.len :0];
+    var len = written.len;
+    // The folders only once the File Manager has been used.
+    const folder_keys = [_][]const u8{ "fm_folder_left", "fm_folder_right" };
+    for (folder_keys, settings.fm_folder) |key, folder| {
+        if (folder.len == 0) continue;
+        len += (std.fmt.bufPrint(buf[len .. buf.len - 1], "{s}={s}\n", .{ key, folder.slice() }) catch return null).len;
+    }
+    buf[len] = 0;
+    return buf[0..len :0];
 }
 
+/// The most `format` writes.
+pub const max_formatted_len = 512 + 2 * (FolderPath.max_len + 32);
+
 test "parse round-trips format" {
-    var buf: [256]u8 = undefined;
-    const original = Settings{ .theme = .system, .tiles = TileKey.init("custom:My palette").?, .color_by = .type, .shape = .spheres, .font = .courier, .size = .larger, .min_size = .mb100, .buttons = .both, .fm_sort = .{ .{ .key = .size, .descending = true }, .{ .key = .modified } } };
+    var buf: [max_formatted_len]u8 = undefined;
+    const original = Settings{
+        .theme = .system,
+        .tiles = TileKey.init("custom:My palette").?,
+        .color_by = .type,
+        .shape = .spheres,
+        .font = .courier,
+        .size = .larger,
+        .min_size = .mb100,
+        .buttons = .both,
+        .fm_sort = .{ .{ .key = .size, .descending = true }, .{ .key = .modified } },
+        .fm_folder = .{ FolderPath.init("C:\\Users\\Me\\Downloads").?, FolderPath.init("D:\\a=b folder").? },
+    };
     const text = format(&buf, original).?;
     const parsed = parse(text);
     try std.testing.expectEqual(original, parsed);
+    try std.testing.expectEqualStrings("D:\\a=b folder", parsed.fm_folder[1].slice());
+    // A path as long as allowed still fits.
+    var longest: Settings = .{};
+    longest.fm_folder = .{ .{ .buf = @splat('x'), .len = FolderPath.max_len }, .{ .buf = @splat('y'), .len = FolderPath.max_len } };
+    try std.testing.expectEqual(longest, parse(format(&buf, longest).?));
 }
 
 test "parse tolerates junk and keeps defaults" {
@@ -310,6 +363,17 @@ test "File Manager sort order" {
     try std.testing.expectEqual([2]FmSort{ .{}, .{} }, bad.fm_sort);
     try std.testing.expectEqual(@as(?FmSort, null), FmSort.init("name_up"));
     try std.testing.expectEqual(@as(?FmSort, null), FmSort.init(""));
+}
+
+test "File Manager folders" {
+    // Not written until the File Manager has been used.
+    var buf: [max_formatted_len]u8 = undefined;
+    try std.testing.expect(std.mem.indexOf(u8, format(&buf, .{}).?, "fm_folder") == null);
+    try std.testing.expectEqualStrings("", parse("font=times\n").fm_folder[0].slice());
+    const parsed = parse("fm_folder_left=/home/me\nfm_folder_right=\n");
+    try std.testing.expectEqualStrings("/home/me", parsed.fm_folder[0].slice());
+    try std.testing.expectEqualStrings("", parsed.fm_folder[1].slice());
+    try std.testing.expectEqual(@as(?FolderPath, null), FolderPath.init(&@as([FolderPath.max_len + 1]u8, @splat('x'))));
 }
 
 test "minimum size cutoffs" {

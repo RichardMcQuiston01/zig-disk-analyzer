@@ -3332,8 +3332,10 @@ pub const App = struct {
 
     // --- file manager ----------------------------------------------------------
 
-    /// Open the File Manager: the folder on show (or the first drive) on the
-    /// left, the next drive on the right.
+    /// Open the File Manager on the folders each side was last on. From a
+    /// scan, the left side opens on the folder on show instead. A side used
+    /// for the first time opens on a drive: the first on the left, the
+    /// next on the right.
     fn openManager(self: *App) void {
         if (self.mode == .manager) return;
         const m = self.gpa.create(Manager) catch {
@@ -3358,13 +3360,21 @@ pub const App = struct {
                     if (left_owned) |p| break :blk p;
                 }
             }
-            break :blk if (self.roots.len > 0) self.roots[0].path else "/";
+            const saved = self.settings.fm_folder[0].slice();
+            break :blk if (saved.len > 0) saved else self.fmDefaultPath(0);
         };
-        const right: []const u8 = if (self.roots.len > 1) self.roots[1].path else left;
+        const saved_right = self.settings.fm_folder[1].slice();
+        const right: []const u8 = if (saved_right.len > 0) saved_right else self.fmDefaultPath(1);
         self.manager = m;
         self.mode = .manager;
         self.fmLoad(&m.panes[0], left, null);
         self.fmLoad(&m.panes[1], right, null);
+    }
+
+    /// Where a side opens when it has no folder to go back to.
+    fn fmDefaultPath(self: *const App, index: usize) []const u8 {
+        if (self.roots.len == 0) return "/";
+        return self.roots[@min(index, self.roots.len - 1)].path;
     }
 
     fn closeManager(self: *App) void {
@@ -3412,7 +3422,15 @@ pub const App = struct {
         if (!job.isDone()) return;
         pane.job = null;
         defer job.free();
+        const index: usize = if (self.manager) |m| (if (pane == &m.panes[1]) 1 else 0) else 0;
         var folder = job.take() catch |err| {
+            // A remembered folder that is gone (or a drive unplugged):
+            // open the side on its drive instead, without a fuss.
+            const fallback = self.fmDefaultPath(index);
+            if (pane.folder == null and !std.mem.eql(u8, job.path, fallback)) {
+                self.fmLoad(pane, fallback, null);
+                return;
+            }
             switch (err) {
                 error.OutOfMemory => self.notify(.failure, "Couldn't open the folder", .{}, "Out of memory.", .{}),
                 error.Unreadable => self.notify(.failure, "Couldn't open the folder", .{}, "{s} can't be read. It may be gone, or need permission.", .{job.path}),
@@ -3446,6 +3464,7 @@ pub const App = struct {
         pane.folder = folder;
         pane.marks = marks;
         pane.shown = shown;
+        self.fmRememberFolder(index, folder.path);
         pane.anchor = null;
         if (same) {
             // A reload: stay where we were.
@@ -3465,6 +3484,14 @@ pub const App = struct {
                 }
             }
         }
+    }
+
+    /// Save the folder a side is on, for next time.
+    fn fmRememberFolder(self: *App, index: usize, path: []const u8) void {
+        const saved = &self.settings.fm_folder[index];
+        if (std.mem.eql(u8, saved.slice(), path)) return;
+        saved.* = settings_mod.FolderPath.init(path) orelse return;
+        self.saveConfig();
     }
 
     fn fmReload(self: *App, pane: *FmPane) void {
@@ -8522,7 +8549,7 @@ fn saveConfigFile(value: Settings, history: *const history_mod.History) void {
     var path_buf: [1024]u8 = undefined;
     const path = settingsPath(&path_buf) orelse return;
     // Room for every history line at its longest.
-    var text_buf: [256 + history_mod.max_entries * (history_mod.key_prefix.len + history_mod.max_key_len + 24)]u8 = undefined;
+    var text_buf: [settings_mod.max_formatted_len + history_mod.max_entries * (history_mod.key_prefix.len + history_mod.max_key_len + 24)]u8 = undefined;
     const settings_text = settings_mod.format(text_buf[0 .. text_buf.len - 1], value) orelse return;
     const used = settings_text.len + (history_mod.format(text_buf[settings_text.len .. text_buf.len - 1], history) orelse return);
     text_buf[used] = 0;
