@@ -9,6 +9,7 @@ const builtin = @import("builtin");
 const Io = std.Io;
 const relocate = @import("relocate.zig");
 const shell = @import("shell.zig");
+const search = @import("search.zig");
 
 const is_windows = builtin.os.tag == .windows;
 
@@ -235,14 +236,30 @@ pub const Sort = struct {
 /// Sort `entries` by `sort`, folders first whatever the order, and ties by
 /// name. `marks`, when not empty, is one per entry and moves with it.
 pub fn sortEntries(entries: []Entry, marks: []bool, sort: Sort) void {
+    _ = sortFiltered(entries, marks, sort, "");
+}
+
+/// Sort as `sortEntries` does, but with the names that match `filter`
+/// first (see `search.matches`: part of a name, or a pattern like
+/// `*.iso`). Returns how many match, which is all of them for an empty
+/// filter. Marks on the entries that don't match are cleared, so only
+/// what is on show can be acted on.
+pub fn sortFiltered(entries: []Entry, marks: []bool, sort: Sort, filter: []const u8) usize {
     std.debug.assert(marks.len == 0 or marks.len == entries.len);
     const Context = struct {
         entries: []Entry,
         marks: []bool,
         sort: Sort,
+        filter: []const u8,
 
         pub fn lessThan(ctx: @This(), a: usize, b: usize) bool {
-            return sortedBefore(ctx.entries[a], ctx.entries[b], ctx.sort);
+            const x = ctx.entries[a];
+            const y = ctx.entries[b];
+            if (ctx.filter.len > 0) {
+                const x_shown = search.matches(ctx.filter, x.name);
+                if (x_shown != search.matches(ctx.filter, y.name)) return x_shown;
+            }
+            return sortedBefore(x, y, ctx.sort);
         }
 
         pub fn swap(ctx: @This(), a: usize, b: usize) void {
@@ -250,7 +267,12 @@ pub fn sortEntries(entries: []Entry, marks: []bool, sort: Sort) void {
             if (ctx.marks.len > 0) std.mem.swap(bool, &ctx.marks[a], &ctx.marks[b]);
         }
     };
-    std.mem.sortContext(0, entries.len, Context{ .entries = entries, .marks = marks, .sort = sort });
+    std.mem.sortContext(0, entries.len, Context{ .entries = entries, .marks = marks, .sort = sort, .filter = filter });
+    if (filter.len == 0) return entries.len;
+    var shown: usize = 0;
+    while (shown < entries.len and search.matches(filter, entries[shown].name)) shown += 1;
+    if (marks.len > 0) @memset(marks[shown..], false);
+    return shown;
 }
 
 fn sortedBefore(x: Entry, y: Entry, sort: Sort) bool {
@@ -297,6 +319,37 @@ test "sorting by size or date keeps folders first and marks with their entries" 
     sortEntries(&entries, &.{}, .{ .key = .name, .descending = true });
     try std.testing.expectEqualStrings("Zeta", entries[0].name);
     try std.testing.expectEqualStrings("small.txt", entries[2].name);
+}
+
+test "a filter puts the matches first, in order, and unmarks the rest" {
+    var entries = [_]Entry{
+        .{ .name = "notes.TXT", .is_dir = false, .size = 5 },
+        .{ .name = "photos", .is_dir = true },
+        .{ .name = "big.iso", .is_dir = false, .size = 9000 },
+        .{ .name = "text", .is_dir = true },
+        .{ .name = "a.txt", .is_dir = false, .size = 50 },
+    };
+    var marks = [_]bool{ true, true, true, false, false };
+
+    // Part of a name, ignoring case: folders first, then by size.
+    try std.testing.expectEqual(@as(usize, 3), sortFiltered(&entries, &marks, .{ .key = .size, .descending = true }, "X"));
+    try std.testing.expectEqualStrings("text", entries[0].name);
+    try std.testing.expectEqualStrings("a.txt", entries[1].name);
+    try std.testing.expectEqualStrings("notes.TXT", entries[2].name);
+    try std.testing.expect(!marks[0] and !marks[1] and marks[2]);
+    // "photos" and "big.iso" are hidden, and no longer selected.
+    try std.testing.expect(!marks[3] and !marks[4]);
+
+    // A pattern must match the whole name.
+    try std.testing.expectEqual(@as(usize, 2), sortFiltered(&entries, &marks, .{}, "*.txt"));
+    try std.testing.expectEqualStrings("a.txt", entries[0].name);
+    try std.testing.expectEqualStrings("notes.TXT", entries[1].name);
+    try std.testing.expect(marks[1] and !marks[2]);
+
+    // Nothing matches; then no filter shows everything again.
+    try std.testing.expectEqual(@as(usize, 0), sortFiltered(&entries, &.{}, .{}, "zzz"));
+    try std.testing.expectEqual(@as(usize, 5), sortFiltered(&entries, &.{}, .{}, ""));
+    try std.testing.expectEqualStrings("photos", entries[0].name);
 }
 
 test "picking a column again turns its order round" {

@@ -484,6 +484,12 @@ const FmPane = struct {
     focus_slot: ?usize = null,
     /// The column this side is sorted by, kept as folders change.
     sort: filemgr.Sort = .{},
+    /// Only names that match this are listed (see `search.matches`).
+    /// Cleared on going to another folder.
+    filter: TextBuffer(64) = .{},
+    /// How many entries match the filter. They come first in the folder's
+    /// entries, so the list shows `entries[0..shown]`.
+    shown: usize = 0,
 };
 
 /// What the File Manager shows over its screen.
@@ -535,6 +541,11 @@ const Manager = struct {
     menu_fresh: bool = false,
     /// Opened from the keyboard: the first item takes the focus.
     menu_keyboard: bool = false,
+    /// The side whose filter box is being typed in.
+    filter_typing: ?usize = null,
+    /// Enter or Down just left a filter for its list, which mustn't act
+    /// on the same key press.
+    filter_handoff: bool = false,
 };
 
 /// The tabs of the Settings dialog.
@@ -1600,7 +1611,8 @@ pub const App = struct {
             if (rl.keyPressed(rl.key_q)) return self.runBarAction(.quit);
             if (rl.keyPressed(rl.key_comma)) return self.runBarAction(.settings);
             if (rl.keyPressed(rl.key_e) and self.canExport()) return self.runBarAction(.export_folder);
-            if (rl.keyPressed(rl.key_f) and self.hasFinishedScan()) return self.runBarAction(.find);
+            // In the File Manager, Ctrl+F is its filter.
+            if (rl.keyPressed(rl.key_f) and self.hasFinishedScan() and self.mode != .manager) return self.runBarAction(.find);
         }
         if (alt and !command) {
             const keys = [_]c_int{ rl.key_f, rl.key_e, rl.key_t, rl.key_h };
@@ -3380,6 +3392,7 @@ pub const App = struct {
         pane.folder = null;
         self.gpa.free(pane.marks);
         pane.marks = &.{};
+        pane.shown = 0;
     }
 
     /// Start listing `path` for `pane`, in the background. With
@@ -3407,28 +3420,42 @@ pub const App = struct {
             return;
         };
         const focus_name: ?[]const u8 = if (job.focus_name.len > 0) job.focus_name else null;
-        filemgr.sortEntries(folder.entries, &.{}, pane.sort);
+        const same = if (pane.folder) |old| std.mem.eql(u8, old.path, folder.path) else false;
+        // Another folder starts unfiltered.
+        if (!same) pane.filter.len = 0;
+        var shown = filemgr.sortFiltered(folder.entries, &.{}, pane.sort, pane.filter.slice());
+        if (focus_name) |name| {
+            // An item just made or renamed is shown, even if the filter
+            // would hide it.
+            for (folder.entries[shown..]) |entry| {
+                if (filemgr.namesEqual(entry.name, name)) {
+                    pane.filter.len = 0;
+                    shown = filemgr.sortFiltered(folder.entries, &.{}, pane.sort, "");
+                    break;
+                }
+            }
+        }
         const marks = self.gpa.alloc(bool, folder.entries.len) catch {
             folder.deinit();
             self.notify(.failure, "Couldn't open the folder", .{}, "Out of memory.", .{});
             return;
         };
         @memset(marks, false);
-        const same = if (pane.folder) |old| std.mem.eql(u8, old.path, folder.path) else false;
         const old_cursor = pane.cursor;
         self.fmClearPane(pane);
         pane.folder = folder;
         pane.marks = marks;
+        pane.shown = shown;
         pane.anchor = null;
         if (same) {
             // A reload: stay where we were.
-            pane.cursor = if (old_cursor) |c| (if (folder.entries.len == 0) null else @min(c, folder.entries.len - 1)) else null;
+            pane.cursor = if (old_cursor) |c| (if (shown == 0) null else @min(c, shown - 1)) else null;
         } else {
             pane.cursor = null;
             pane.scroll = 0;
         }
         if (focus_name) |name| {
-            for (folder.entries, 0..) |entry, i| {
+            for (folder.entries[0..shown], 0..) |entry, i| {
                 if (filemgr.namesEqual(entry.name, name)) {
                     pane.cursor = i;
                     pane.marks[i] = true;
@@ -3511,6 +3538,12 @@ pub const App = struct {
         const marked = fmMarkedCount(active);
         const loaded = active.folder != null and other.folder != null;
 
+        // Ctrl+F types in the active side's filter.
+        if (keys_enabled and commandKeyDown() and rl.keyPressed(rl.key_f)) {
+            m.filter_typing = m.active;
+            self.focus.index = null;
+        }
+
         // Title and the buttons that act on the active side.
         self.typo.drawCentered("File Manager", x, top, btn_h, text_heading, theme.text);
         var right = x + w;
@@ -3539,6 +3572,7 @@ pub const App = struct {
             if (i == m.active) keys = pane_keys;
         }
         self.fmTabBetweenSides(m);
+        m.filter_handoff = false;
 
         // Act once both sides are drawn, so nothing is swapped mid-draw.
         const act_active = &m.panes[m.active];
@@ -3629,10 +3663,19 @@ pub const App = struct {
             m.active = index;
             self.fmUp(pane);
         }
+        right -= self.s(8);
+        if (self.toolButtonEnabled(&right, y, .close, "Clear", "Clear the filter (Esc)", pane.filter.len > 0)) {
+            m.active = index;
+            pane.filter.len = 0;
+            fmResort(pane, pane.sort);
+        }
+        const filter_w = @min(self.s(220), inner_w * 0.35);
+        right -= filter_w + self.s(4);
+        self.drawPaneFilter(m, pane, index, .{ .x = right, .y = y, .width = filter_w, .height = btn_h });
         var buf: [512]u8 = undefined;
         // Read again: a drive or Up above may have started another listing.
         const path_text: []const u8 = if (pane.job) |job| job.path else if (pane.folder) |folder| folder.path else "";
-        self.typo.drawCentered(self.typo.fit(&buf, path_text, right - inner_x - self.s(4), text_body), inner_x, y, btn_h, text_body, theme.text);
+        self.typo.drawCentered(self.typo.fit(&buf, path_text, right - inner_x - self.s(12), text_body), inner_x, y, btn_h, text_body, theme.text);
         y += btn_h + self.s(8);
 
         // The list.
@@ -3648,14 +3691,18 @@ pub const App = struct {
         } else if (pane.folder) |folder| {
             const marked = fmMarkedCount(pane);
             var size_buf: [32]u8 = undefined;
+            const total = folder.entries.len;
             const status = if (marked > 0) blk: {
                 var bytes: u64 = 0;
                 for (folder.entries, pane.marks) |entry, picked| {
                     if (picked) bytes += entry.size;
                 }
-                if (bytes == 0) break :blk printZ(&buf, "{d} of {d} selected", .{ marked, folder.entries.len });
-                break :blk printZ(&buf, "{d} of {d} selected  ·  {s} in files", .{ marked, folder.entries.len, format.bytes(&size_buf, bytes) });
-            } else printZ(&buf, "{d} {s}", .{ folder.entries.len, if (folder.entries.len == 1) "item" else "items" });
+                if (bytes == 0) break :blk printZ(&buf, "{d} of {d} selected", .{ marked, pane.shown });
+                break :blk printZ(&buf, "{d} of {d} selected  ·  {s} in files", .{ marked, pane.shown, format.bytes(&size_buf, bytes) });
+            } else if (pane.filter.len > 0)
+                printZ(&buf, "{d} of {d} {s} match", .{ pane.shown, total, if (total == 1) "item" else "items" })
+            else
+                printZ(&buf, "{d} {s}", .{ total, if (total == 1) "item" else "items" });
             self.typo.drawCentered(status, inner_x, r.y + r.height - status_h, status_h, text_small, theme.text_dim);
         }
 
@@ -3666,6 +3713,75 @@ pub const App = struct {
             rl.drawRectangleLines(r, 1, theme.border);
         }
         return keys;
+    }
+
+    /// A side's filter box. Click it, Tab to it, or press Ctrl+F to type;
+    /// the list narrows as you type. Enter or Down goes to the list, Esc
+    /// clears the filter.
+    fn drawPaneFilter(self: *App, m: *Manager, pane: *FmPane, index: usize, box: rl.Rectangle) void {
+        const hit = self.focusable(box, true);
+        const hovered = hovering(box);
+        if (hit.focused and m.filter_typing != index) m.filter_typing = index;
+        if (hovered and clicked()) {
+            m.filter_typing = index;
+        } else if (m.filter_typing == index and clicked()) {
+            m.filter_typing = null;
+        }
+        if (m.filter_typing == index) m.active = index;
+
+        var changed = false;
+        if (m.filter_typing == index and keys_enabled) {
+            const enter = rl.keyPressed(rl.key_enter) or rl.keyPressed(rl.key_kp_enter);
+            if (rl.keyPressed(rl.key_escape)) {
+                changed = pane.filter.len > 0;
+                pane.filter.len = 0;
+                m.filter_typing = null;
+            } else if (enter or rl.keyPressed(rl.key_down)) {
+                // On to the list, with its first row picked.
+                m.filter_typing = null;
+                m.filter_handoff = true;
+                self.focus.press = false;
+                if (pane.focus_slot) |slot| self.focus.index = slot;
+                if (pane.shown > 0) {
+                    @memset(pane.marks, false);
+                    pane.marks[0] = true;
+                    pane.cursor = 0;
+                    pane.anchor = 0;
+                    pane.reveal = true;
+                }
+            } else if (self.focus.step != 0) {
+                // Tab moves on.
+                m.filter_typing = null;
+            } else {
+                changed = pane.filter.takeKeys(pane.filter.buf.len);
+            }
+        }
+        if (changed) {
+            fmResort(pane, pane.sort);
+            if (pane.cursor == null) pane.scroll = 0;
+        }
+
+        const typing = m.filter_typing == index;
+        rl.drawRectangleRounded(box, 0.2, 6, theme.bg);
+        rl.drawRectangleLines(box, if (typing) 2 else 1, if (typing or hovered or hit.focused) theme.accent else theme.border);
+        const icon_size = self.s(14);
+        const icon_x = box.x + self.s(8);
+        self.drawIcon(.analyze, icon_x, box.y + (box.height - icon_size) / 2, icon_size, theme.text_dim);
+        const text_x = icon_x + icon_size + self.s(6);
+        const text_room = box.x + box.width - self.s(8) - text_x;
+        var fit_buf: [96]u8 = undefined;
+        const shown = self.typo.fit(&fit_buf, pane.filter.slice(), text_room, text_body);
+        if (pane.filter.len == 0) {
+            if (!typing) self.typo.drawCentered("Filter (" ++ command_key ++ "+F)", text_x, box.y, box.height, text_body, theme.text_dim);
+        } else {
+            self.typo.drawCentered(shown, text_x, box.y, box.height, text_body, theme.text);
+        }
+        // A blinking caret after the text.
+        if (typing and @mod(rl.time(), 1.0) < 0.6) {
+            const cx = text_x + (if (pane.filter.len == 0) 0 else self.typo.measure(shown, text_body)) + self.s(1);
+            const ch = self.typo.pxF(text_body);
+            rl.drawRectangleRec(.{ .x = cx, .y = box.y + (box.height - ch) / 2, .width = @max(1, self.s(2)), .height = ch }, theme.text);
+        }
     }
 
     fn drawPaneList(self: *App, m: *Manager, pane: *FmPane, index: usize, area: rl.Rectangle) FmKeys {
@@ -3737,12 +3853,13 @@ pub const App = struct {
         if (focus.focused) m.active = index;
 
         const folder = pane.folder orelse return .{};
-        const entries = folder.entries;
+        // Only what the filter lets through.
+        const entries = folder.entries[0..pane.shown];
         const count = entries.len;
 
-        // The keyboard, for the active side.
+        // The keyboard, for the active side, unless a filter has it.
         var keys: FmKeys = .{};
-        const take_keys = m.active == index and keys_enabled and (focus.focused or !self.hasFocus());
+        const take_keys = m.active == index and keys_enabled and m.filter_typing == null and !m.filter_handoff and (focus.focused or !self.hasFocus());
         var open_index: ?usize = null;
         var go_up = false;
         var menu_key = false;
@@ -3763,7 +3880,7 @@ pub const App = struct {
             }
             if ((list_keys.open or focus.pressed) and pane.cursor != null) open_index = pane.cursor;
             if (rl.keyPressedOrRepeat(rl.key_backspace)) go_up = true;
-            if (command and rl.keyPressed(rl.key_a)) @memset(pane.marks, true);
+            if (command and rl.keyPressed(rl.key_a)) @memset(pane.marks[0..count], true);
             // Left and Right pick a side, taking the focus ring along.
             const side: ?usize = if (rl.keyPressed(rl.key_left)) 0 else if (rl.keyPressed(rl.key_right)) 1 else null;
             if (side) |other| {
@@ -3834,7 +3951,10 @@ pub const App = struct {
                 self.typo.drawCentered(self.typo.fit(&fit_buf, when, date_w, text_small), date_x, ry, row_h, text_small, theme.text_dim);
             }
         }
-        if (count == 0) self.typo.draw("(empty)", area.x + pad, list_top + pad, text_body, theme.text_dim);
+        if (count == 0) {
+            const empty_text = if (pane.filter.len > 0) "Nothing here matches the filter." else "(empty)";
+            self.typo.draw(empty_text, area.x + pad, list_top + pad, text_body, theme.text_dim);
+        }
         rl.endScissor();
 
         // The mouse: click picks one, Ctrl adds or removes, Shift picks a
@@ -3902,8 +4022,8 @@ pub const App = struct {
         return keys;
     }
 
-    /// Sort a side's list again, keeping the selection, the cursor and its
-    /// row in view.
+    /// Sort and filter a side's list again, keeping the selection, the
+    /// cursor and its row in view.
     fn fmResort(pane: *FmPane, sort: filemgr.Sort) void {
         pane.sort = sort;
         const folder = pane.folder orelse return;
@@ -3912,10 +4032,11 @@ pub const App = struct {
         // addresses find the cursor and the anchor again.
         const cursor_name: ?[*]const u8 = if (pane.cursor) |c| entries[c].name.ptr else null;
         const anchor_name: ?[*]const u8 = if (pane.anchor) |a| entries[a].name.ptr else null;
-        filemgr.sortEntries(entries, pane.marks, sort);
+        pane.shown = filemgr.sortFiltered(entries, pane.marks, sort, pane.filter.slice());
         pane.cursor = null;
         pane.anchor = null;
-        for (entries, 0..) |entry, i| {
+        // A cursor on a row the filter hides is gone.
+        for (entries[0..pane.shown], 0..) |entry, i| {
             if (cursor_name == entry.name.ptr) pane.cursor = i;
             if (anchor_name == entry.name.ptr) pane.anchor = i;
         }

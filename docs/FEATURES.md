@@ -400,9 +400,11 @@ Pick **Tools > File Manager**, or click **File Manager** under **Tools** on the 
 Each side has:
 
 - **Drive buttons** along the top. The drive you're on is highlighted.
-- **The folder's path**, with an **Up** button.
+- **The folder's path**, with a **Filter** box, a **Clear** button and an **Up** button.
 - **The list**: name, size and date changed, folders first. A file's size is shown; a folder's is not, since that needs a scan. Click a column heading (or Tab to it and press Enter) to sort by it; click again to reverse the order. Size and date start with the largest and newest first. An arrow marks the column in use. Folders stay at the top in every order, and each side keeps its own order as you move between folders. The app remembers each side's order for next time.
-- **A status line**: how many items there are, or how many are selected and how much space the selected files take.
+- **A status line**: how many items there are (or how many match the filter), or how many are selected and how much space the selected files take.
+
+**Filtering.** Click the **Filter** box, or press Ctrl+F (Cmd+F on macOS) for the outlined side, and type. The list narrows to the names that match as you type. Part of a name matches anywhere, ignoring case: `report` finds `Old Report.pdf`. Use `*` for any characters and `?` for one, as in Find by Name, so `*.iso` finds ISO files. Press Enter or Down to go to the list with its first item selected, or Esc to clear the filter. **Clear** clears it too. Items the filter hides are unselected, so Copy, Move and Delete only act on what you can see. The filter clears when you go to another folder.
 
 The side you last clicked or tabbed to is outlined, and the buttons along the top act on it:
 
