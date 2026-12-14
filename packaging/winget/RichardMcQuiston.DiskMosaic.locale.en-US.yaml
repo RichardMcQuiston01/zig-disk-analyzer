@@ -1,0 +1,30 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.6.0.schema.json
+PackageIdentifier: RichardMcQuiston.DiskMosaic
+PackageVersion: {{VERSION}}
+PackageLocale: en-US
+Publisher: Richard McQuiston
+PublisherUrl: https://richardmcquiston.com/
+PublisherSupportUrl: https://github.com/RichardMcQuiston01/zig-disk-analyzer/issues
+Author: Richard McQuiston
+PackageName: DiskMosaic
+PackageUrl: https://github.com/RichardMcQuiston01/zig-disk-analyzer
+License: Apache-2.0
+LicenseUrl: https://github.com/RichardMcQuiston01/zig-disk-analyzer/blob/main/LICENSE
+Copyright: Copyright (c) 2026 Richard McQuiston
+ShortDescription: See what is using the space on your drives, as a sorted list and a treemap.
+Description: |-
+  DiskMosaic scans a drive in the background and shows what is using the space, as a sorted list and a treemap that fill in live.
+  It also suggests what is safe to clean up, finds duplicate files, shows what changed since the last scan, lists installed apps by size, moves apps and folders to another drive, and has a side-by-side file manager.
+  It never sends anything over the internet.
+Moniker: diskmosaic
+Tags:
+  - disk-space
+  - disk-usage
+  - treemap
+  - storage
+  - cleanup
+  - duplicate-finder
+  - file-manager
+ReleaseNotesUrl: https://github.com/RichardMcQuiston01/zig-disk-analyzer/releases/tag/v{{VERSION}}
+ManifestType: defaultLocale
+ManifestVersion: 1.6.0

@@ -275,6 +275,7 @@ Other buttons, such as **Cancel**, **Import...** and **Empty Recycle Bin**, alwa
 
 Your choices are saved in `diskmosaic.ini`, in the same folder as the app. Folder sizes for [What Changed](./FEATURES.md#what-changed) go in a `snapshots` folder beside it.
 After a normal build, that is `zig-out\bin\diskmosaic.ini`.
+The Microsoft Store version can't write to its own folder, so it saves these in `%LOCALAPPDATA%\DiskMosaic` instead. See [Where Settings Are Saved](./DISTRIBUTION.md#where-settings-are-saved).
 
 The app used to be called `diskviz`. If it finds an old `diskviz.ini` and no `diskmosaic.ini`, it reads the old file, so your choices carry over.
 

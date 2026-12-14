@@ -1,0 +1,60 @@
+# Builds the Microsoft Store package (MSIX) and the winget manifests without
+# publishing anything, so changes to packaging can be checked in a pull
+# request. The same script runs for real in release.yml.
+name: Packaging
+
+on:
+  pull_request:
+    paths:
+      - "packaging/**"
+      - "src/app_paths.zig"
+      - ".github/workflows/packaging.yml"
+      - ".github/workflows/release.yml"
+  workflow_dispatch:
+
+jobs:
+  package:
+    runs-on: windows-latest
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v4
+
+      - name: Install Zig
+        uses: mlugg/setup-zig@v2
+        with:
+          version: 0.16.0
+
+      - name: Build the release exe
+        run: zig build -Doptimize=ReleaseFast
+
+      - name: Package
+        shell: pwsh
+        env:
+          MSIX_IDENTITY_NAME: ${{ vars.MSIX_IDENTITY_NAME }}
+          MSIX_PUBLISHER: ${{ vars.MSIX_PUBLISHER }}
+          MSIX_PUBLISHER_DISPLAY_NAME: ${{ vars.MSIX_PUBLISHER_DISPLAY_NAME }}
+        run: |
+          $zon = Get-Content build.zig.zon -Raw
+          if ($zon -notmatch '\.version\s*=\s*"([^"]+)"') { throw "Couldn't find .version in build.zig.zon." }
+          $version = $Matches[1]
+
+          # A zip like the release's, so the winget manifests can be checked.
+          $zip = "DiskMosaic-v$version-windows-x64.zip"
+          Compress-Archive -Path zig-out/bin/diskmosaic.exe, README.md, LICENSE -DestinationPath $zip
+
+          $identity = @{}
+          if ($env:MSIX_IDENTITY_NAME) { $identity.IdentityName = $env:MSIX_IDENTITY_NAME }
+          if ($env:MSIX_PUBLISHER) { $identity.Publisher = $env:MSIX_PUBLISHER }
+          if ($env:MSIX_PUBLISHER_DISPLAY_NAME) { $identity.PublisherDisplayName = $env:MSIX_PUBLISHER_DISPLAY_NAME }
+
+          ./packaging/package.ps1 -Version $version -OutDir packages -ZipPath $zip `
+            -ZipUrl "https://github.com/${{ github.repository }}/releases/download/v$version/$zip" @identity
+
+      - name: Keep the packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: packages
+          path: |
+            packages/*.msix
+            packages/winget/
+            packages/msix-layout/

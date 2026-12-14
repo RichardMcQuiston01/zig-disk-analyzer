@@ -45,7 +45,7 @@ To run it, click **More info**, then **Run anyway**. Windows remembers the choic
 If you would rather check first:
 
 - All the source code is in this repository. Every release zip is built from it by GitHub Actions, and the build log is public on the [Actions tab](https://github.com/RichardMcQuiston01/zig-disk-analyzer/actions).
-- The app only reads your drives. Apart from saving its settings file (`diskmosaic.ini`) and folder sizes for What Changed (`snapshots`) next to the exe, it changes something only when you choose **Delete** (to the Recycle Bin, or the Trash on Linux and macOS), **Export Folder**, or **Empty Recycle Bin**, or click a button that opens a Windows tool such as Disk Cleanup.
+- The app only reads your drives. Apart from saving its settings file (`diskmosaic.ini`) and folder sizes for What Changed (`snapshots`) next to the exe (or in `%LOCALAPPDATA%\DiskMosaic` for the Store version), it changes something only when you choose **Delete** (to the Recycle Bin, or the Trash on Linux and macOS), **Export Folder**, or **Empty Recycle Bin**, or click a button that opens a Windows tool such as Disk Cleanup.
 - It never sends anything over the internet. The only links it opens are the DiskMosaic page on Ko-fi and GitHub, and only when you click it.
 - You can also build it yourself from the source, as described below.
 
@@ -80,6 +80,8 @@ See [Features](./docs/FEATURES.md) for the full list and how each part works.
 - [Configuration](./docs/CONFIGURATION.md): the settings and the settings file.
 - [Tech Stack](./docs/TECH_STACK.md): the tools, the project layout, and design notes.
 - [Troubleshooting](./docs/TROUBLESHOOTING.md): fixes for common problems.
+- [Distribution](./docs/DISTRIBUTION.md): releases, winget, the Microsoft Store, and where settings are saved.
+- [Privacy Policy](./PRIVACY.md): DiskMosaic collects no data.
 - [Roadmap](./ROADMAP.md): planned features and how they could be built.
 
 [Back to Top](#table-of-contents)

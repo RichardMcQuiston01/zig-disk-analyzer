@@ -81,3 +81,49 @@ jobs:
           files: ${{ env.ZIP }}
           generate_release_notes: true
           body_path: release-notes.md
+
+      # The Store package and winget manifests are kept with the workflow run,
+      # not attached to the release: the MSIX is unsigned until the Store
+      # signs it. See docs/DISTRIBUTION.md.
+      - name: Build the Store package and winget manifests
+        shell: pwsh
+        env:
+          MSIX_IDENTITY_NAME: ${{ vars.MSIX_IDENTITY_NAME }}
+          MSIX_PUBLISHER: ${{ vars.MSIX_PUBLISHER }}
+          MSIX_PUBLISHER_DISPLAY_NAME: ${{ vars.MSIX_PUBLISHER_DISPLAY_NAME }}
+        run: |
+          $identity = @{}
+          if ($env:MSIX_IDENTITY_NAME) { $identity.IdentityName = $env:MSIX_IDENTITY_NAME }
+          if ($env:MSIX_PUBLISHER) { $identity.Publisher = $env:MSIX_PUBLISHER }
+          if ($env:MSIX_PUBLISHER_DISPLAY_NAME) { $identity.PublisherDisplayName = $env:MSIX_PUBLISHER_DISPLAY_NAME }
+          if (-not $env:MSIX_IDENTITY_NAME) {
+            Write-Host "::warning::MSIX_IDENTITY_NAME isn't set, so the Store package has a placeholder identity and can't be uploaded. See docs/DISTRIBUTION.md."
+          }
+          ./packaging/package.ps1 -Version $env:VERSION -OutDir packages -ZipPath $env:ZIP `
+            -ZipUrl "https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/$env:ZIP" @identity
+
+      - name: Keep the packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: packages
+          path: |
+            packages/*.msix
+            packages/winget/
+            packages/msix-layout/
+
+      # Once the first version is in winget, each release opens a pull request
+      # on microsoft/winget-pkgs for the new version. Needs the WINGET_TOKEN
+      # secret; without it this step does nothing.
+      - name: Submit the new version to winget
+        shell: pwsh
+        env:
+          WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}
+        run: |
+          if (-not $env:WINGET_TOKEN) {
+            Write-Host "WINGET_TOKEN isn't set; skipping the winget update."
+            exit 0
+          }
+          $url = "https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/$env:ZIP"
+          Invoke-WebRequest https://aka.ms/wingetcreate/latest -OutFile wingetcreate.exe
+          ./wingetcreate.exe update RichardMcQuiston.DiskMosaic --version $env:VERSION --urls $url --submit --token $env:WINGET_TOKEN
+          if ($LASTEXITCODE -ne 0) { throw "wingetcreate failed with exit code $LASTEXITCODE." }
