@@ -24,6 +24,8 @@ The raylib copy in `vendor/raylib` uses the zlib license. Its terms are in `vend
 | `build.zig` | Build steps, raylib linking, and the test list |
 | `build.sh`, `build.ps1` | Scripts that ask a few questions, run `zig build`, and offer to start the app |
 | `docs/` | The Features, Configuration, Tech Stack and Troubleshooting guides |
+| `docs/releases/` | Release notes, one file per version such as `v0.3.0.md`. The release workflow adds the file whose name matches the tag to the GitHub release |
+| `.github/workflows/release.yml` | Builds the Windows zip and publishes a GitHub release when a tag such as `v0.3.0` is pushed. The tag must match the version in `build.zig.zon` |
 | `build.zig.zon` | Package name, version, and minimum Zig version |
 | `assets/` | The app icon (`.png` and `.ico`) and the Windows resource file that puts it on the `.exe` and the window, along with the version details on the `.exe`'s **Properties > Details** tab |
 | `src/main.zig` | Opens the window and runs the main loop |
