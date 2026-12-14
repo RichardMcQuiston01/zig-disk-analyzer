@@ -9,7 +9,7 @@ Finished features are described in [Features](./docs/FEATURES.md) and [Configura
 
 ## Status
 
-Next up is [Distribution](#distribution): getting DiskMosaic into winget and the Microsoft Store. One app feature is planned: [moving package caches to another drive](#package-caches).
+Next up is [Distribution](#distribution): submitting DiskMosaic to winget and the Microsoft Store. The packages are built; the submissions are done by hand. One app feature is planned: [moving package caches to another drive](#package-caches).
 
 [Back to Top](#roadmap)
 
@@ -83,19 +83,12 @@ Rules for every move:
 
 Paid parts live in a private module that only the Store build includes (see [Distribution](#distribution)). Start with the NAS share; it reuses the most code.
 
-### winget
+### winget and the Microsoft Store
 
-Do this first; it's the least work and reuses the release zip.
+The packaging is built: see [Distribution](./docs/DISTRIBUTION.md). What's left is done by hand:
 
-- Write a manifest (package ID, version, the release zip's address and its SHA-256) and submit it as a pull request to Microsoft's `winget-pkgs` repository.
-- Each new release needs a new manifest. A GitHub Action such as `wingetcreate` can submit it.
-
-### Microsoft Store
-
-- **Settings location.** The Store installs apps in a read-only folder, so `diskmosaic.ini`, `palettes.json` and the `snapshots` folder can't be saved next to the app. Save them to `%LOCALAPPDATA%\DiskMosaic` when the app runs from a Store package, or when its own folder isn't writable. The zip version keeps saving next to the app.
-- **Package.** An MSIX package with an `AppxManifest.xml` that declares `runFullTrust`, Store-sized icons made from the app icon, and a `package-msix.ps1` script that runs `MakeAppx.exe` from the Windows SDK. Microsoft signs Store packages, so no certificate is needed.
-- **Store listing.** A free individual Partner Center account, the reserved name "DiskMosaic", screenshots, the age-rating questions, and a privacy policy page saying the app collects no data.
-- **Check before release.** Scanning whole drives, Delete to the Recycle Bin, and opening links all work from the packaged app.
+- **winget:** submit the first version to `microsoft/winget-pkgs`, then add the `WINGET_TOKEN` secret so later versions are submitted automatically.
+- **Microsoft Store:** set up the Partner Center account, reserve the name, add the identity variables, check the packaged app on Windows, and make the first submission.
 
 [Back to Top](#roadmap)
 

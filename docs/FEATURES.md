@@ -368,7 +368,7 @@ When the second scan finishes, a note says how much the drive grew or shrank. Pi
 
 Each scan is compared with the one just before it, so scan a drive again after a week or a month to see what built up. A Rescan Folder doesn't count; only a scan of the whole drive does.
 
-The sizes are saved in a `snapshots` folder next to the app, one small text file per drive. Deleting it only means the next scan has nothing to compare with.
+The sizes are saved in a `snapshots` folder next to the app (in `%LOCALAPPDATA%\DiskMosaic` for the Microsoft Store version), one small text file per drive. Deleting it only means the next scan has nothing to compare with.
 
 [Back to Top](#features)
 
@@ -451,7 +451,7 @@ A scan can hold millions of files, which is too much to paste into a chat.
 
 1. Open the folder you want advice on, for example `C:\Users`.
 2. Wait for the scan to finish, then pick **File > Export Folder...**.
-3. The app saves `diskmosaic-export-<folder>-<date>.json` next to the app and shows it in File Explorer.
+3. The app saves `diskmosaic-export-<folder>-<date>.json` next to the app (in Downloads for the Microsoft Store version) and shows it in File Explorer.
 4. Attach or paste the file into an AI assistant and ask what is safe to remove or move.
 
 The file contains:

@@ -37,6 +37,7 @@ const changes_mod = @import("changes.zig");
 const build_options = @import("build_options");
 const relocate = @import("relocate.zig");
 const filemgr = @import("filemgr.zig");
+const app_paths = @import("app_paths.zig");
 const palette_mod = @import("palette.zig");
 const calendar = @import("calendar.zig");
 
@@ -1010,7 +1011,8 @@ pub const App = struct {
         };
     }
 
-    /// Write a JSON summary of the open folder next to the app and show it
+    /// Write a JSON summary of the open folder to `app_paths.exportDir()` (next
+    /// to the app, or Downloads for the Store version) and show it
     /// in the file manager, ready to hand to an AI assistant.
     fn exportFolder(self: *App) void {
         const active = self.scan orelse return;
@@ -1043,10 +1045,10 @@ pub const App = struct {
         var name_buf: [128]u8 = undefined;
         const file_name = exporter.fileName(&name_buf, folder_path, now);
         var path_buf: [1024]u8 = undefined;
-        const out_path = printZ(&path_buf, "{s}{s}", .{ std.mem.span(rl.applicationDirectory()), file_name });
+        const out_path = printZ(&path_buf, "{s}{s}", .{ app_paths.exportDir(), file_name });
 
         if (file_name.len == 0 or out_path.len == 0 or !rl.saveFileText(out_path.ptr, text_z)) {
-            self.notify(.failure, "Couldn't save the export", .{}, "The app's folder may not be writable.", .{});
+            self.notify(.failure, "Couldn't save the export", .{}, "{s} may not be writable.", .{if (app_paths.isPackaged()) "The Downloads folder" else "The app's folder"});
             return;
         }
 
@@ -1055,8 +1057,8 @@ pub const App = struct {
             .success,
             "Exported \"{s}\"",
             .{node.name},
-            "{s} ({s}) is next to the app.",
-            .{ file_name, format.bytes(&size_buf, text_z.len) },
+            "{s} ({s}) is {s}.",
+            .{ file_name, format.bytes(&size_buf, text_z.len), if (app_paths.isPackaged()) "in Downloads" else "next to the app" },
         );
         // Best effort: the notice already says where the file is.
         shell.revealInFolder(self.gpa, out_path) catch {};
@@ -8013,7 +8015,7 @@ pub const App = struct {
         var path: []const u8 = undefined;
         const beside_app = !file_dialog.supported();
         if (beside_app) {
-            path = std.fmt.bufPrint(&path_buf, "{s}{s}", .{ std.mem.span(rl.applicationDirectory()), suggested }) catch return;
+            path = std.fmt.bufPrint(&path_buf, "{s}{s}", .{ app_paths.dataDir(), suggested }) catch return;
         } else {
             switch (file_dialog.saveJson(rl.windowHandle(), "Export palettes", suggested, &path_buf)) {
                 .picked => |picked| path = picked,
@@ -8668,14 +8670,14 @@ pub const App = struct {
 
 // --- settings persistence ----------------------------------------------------
 
-/// `<exe dir>/diskmosaic.ini`, NUL-terminated in `buf`.
+/// `diskmosaic.ini` in the data folder (see `app_paths`), NUL-terminated in
+/// `buf`.
 fn settingsPath(buf: []u8) ?[:0]const u8 {
     return settingsPathNamed(buf, settings_mod.file_name);
 }
 
 fn settingsPathNamed(buf: []u8, name: []const u8) ?[:0]const u8 {
-    const dir = std.mem.span(rl.applicationDirectory());
-    const written = std.fmt.bufPrint(buf[0 .. buf.len - 1], "{s}{s}", .{ dir, name }) catch return null;
+    const written = std.fmt.bufPrint(buf[0 .. buf.len - 1], "{s}{s}", .{ app_paths.dataDir(), name }) catch return null;
     buf[written.len] = 0;
     return buf[0..written.len :0];
 }

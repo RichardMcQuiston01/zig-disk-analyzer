@@ -25,6 +25,8 @@ The raylib copy in `vendor/raylib` uses the zlib license. Its terms are in `vend
 | `build.sh`, `build.ps1` | Scripts that ask a few questions, run `zig build`, and offer to start the app |
 | `docs/` | The Features, Configuration, Tech Stack and Troubleshooting guides |
 | `docs/releases/` | Release notes, one file per version such as `v0.3.0.md`. The release workflow adds the file whose name matches the tag to the GitHub release |
+| `packaging/` | The Microsoft Store package manifest and logos, the winget manifest templates, and `package.ps1`, which builds both. See [Distribution](./DISTRIBUTION.md) |
+| `.github/workflows/packaging.yml` | Builds the Store package and winget manifests on pull requests that change them, without publishing |
 | `.github/workflows/release.yml` | Builds the Windows zip and publishes a GitHub release when a tag such as `v0.3.0` is pushed. The tag must match the version in `build.zig.zon` |
 | `build.zig.zon` | Package name, version, and minimum Zig version |
 | `assets/` | The app icon (`.png` and `.ico`) and the Windows resource file that puts it on the `.exe` and the window, along with the version details on the `.exe`'s **Properties > Details** tab |
@@ -36,6 +38,7 @@ The raylib copy in `vendor/raylib` uses the zlib license. Its terms are in `vend
 | `src/circle_pack.zig` | The math that packs circles for the Circles and Spheres views |
 | `src/drives.zig` | Finds the drives you can scan |
 | `src/format.zig` | Turns byte counts into labels like `1.4 GB` |
+| `src/app_paths.zig` | Where the settings, palettes, snapshots and exports are saved: next to the app, or in `%LOCALAPPDATA%\DiskMosaic` for the Store version |
 | `src/settings.zig` | The Settings choices and the settings file format |
 | `src/system_theme.zig` | Reads Windows' light or dark app mode and contrast theme colors, and sets the title bar to match |
 | `src/palette.zig` | The tile palettes, which one **Seasonal** picks, and the WCAG contrast math that checks them |
