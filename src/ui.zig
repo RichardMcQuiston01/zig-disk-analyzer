@@ -208,8 +208,8 @@ const base_footer_h: f32 = 30;
 const base_footer_tall_h: f32 = 68;
 const footer_hold_seconds: f64 = 6;
 const footer_shrink_seconds: f64 = 0.9;
-const support_text = "Buy Me a Coffee at my Ko-Fi shop:";
-const support_url = "https://ko-fi.com/mcqforyoudesign";
+const support_text = "Support DiskMosaic on Ko-fi:";
+const support_url = "https://ko-fi.com/s/e2677a1b6c";
 const about_text = "Developed by Richard McQuiston using Zig. Available on";
 const about_link_label = "GitHub";
 const repo_url = "https://github.com/RichardMcQuiston01/zig-disk-analyzer";
@@ -512,6 +512,23 @@ const FmTransfer = struct {
     job: filemgr.Transfer,
 };
 
+/// A press on a selected row, which becomes a drag once the mouse moves.
+const FmPress = struct {
+    pane: usize,
+    x: f32,
+    y: f32,
+    dragging: bool = false,
+    /// Pressed on a row already in a larger selection: if this turns out
+    /// to be a plain click, not a drag, only that row stays selected.
+    select_only: ?usize = null,
+};
+
+/// Where a drag would drop: into a side's folder, or a folder row in it.
+const FmDropTarget = struct {
+    pane: usize,
+    row: ?usize = null,
+};
+
 /// The File Manager screen: two sides, and what is going on between them.
 const Manager = struct {
     panes: [2]FmPane = .{ .{}, .{} },
@@ -546,6 +563,11 @@ const Manager = struct {
     /// Enter or Down just left a filter for its list, which mustn't act
     /// on the same key press.
     filter_handoff: bool = false,
+    /// The mouse held down on selected items, maybe dragging them.
+    press: ?FmPress = null,
+    /// Where the items being dragged would go, worked out as the sides
+    /// are drawn.
+    drop: ?FmDropTarget = null,
 };
 
 /// The tabs of the Settings dialog.
@@ -3593,6 +3615,7 @@ pub const App = struct {
         const pane_w = @floor((w - gap) / 2);
         const pane_h = bottom - panes_top;
         var keys: FmKeys = .{};
+        m.drop = null;
         for (&m.panes, 0..) |*pane, i| {
             const r = rl.Rectangle{ .x = x + @as(f32, @floatFromInt(i)) * (pane_w + gap), .y = panes_top, .width = pane_w, .height = pane_h };
             const pane_keys = self.drawPane(m, pane, i, r);
@@ -3600,6 +3623,7 @@ pub const App = struct {
         }
         self.fmTabBetweenSides(m);
         m.filter_handoff = false;
+        self.fmUpdateDrag(m);
 
         // Act once both sides are drawn, so nothing is swapped mid-draw.
         const act_active = &m.panes[m.active];
@@ -3982,7 +4006,31 @@ pub const App = struct {
             const empty_text = if (pane.filter.len > 0) "Nothing here matches the filter." else "(empty)";
             self.typo.draw(empty_text, area.x + pad, list_top + pad, text_body, theme.text_dim);
         }
+        // While dragging: a folder row under the mouse takes the items
+        // (unless it is one of them); anywhere else on the other side, its
+        // folder does.
+        const dragging = if (m.press) |press| press.dragging else false;
+        if (dragging and hovering(view)) {
+            const from = m.press.?.pane;
+            const mouse_y = rl.mousePosition().y;
+            const row_f = @floor((mouse_y - list_top + pane.scroll) / row_h);
+            const row: ?usize = if (row_f >= 0 and row_f < @as(f32, @floatFromInt(count))) @intFromFloat(row_f) else null;
+            const into_row = if (row) |r| entries[r].is_dir and !(from == index and pane.marks[r]) else false;
+            if (into_row) {
+                m.drop = .{ .pane = index, .row = row };
+                const ry = list_top - pane.scroll + @as(f32, @floatFromInt(row.?)) * row_h;
+                rl.drawRectangleRec(.{ .x = area.x, .y = ry, .width = area.width, .height = row_h }, rl.fade(theme.accent, 0.3));
+                rl.drawRectangleLines(.{ .x = area.x + 1, .y = ry, .width = area.width - 2, .height = row_h }, 2, theme.accent);
+            } else if (from != index) {
+                m.drop = .{ .pane = index };
+            }
+        }
         rl.endScissor();
+        if (m.drop) |drop| {
+            if (drop.pane == index and drop.row == null) {
+                rl.drawRectangleLines(.{ .x = view.x + 2, .y = view.y + 2, .width = view.width - 4, .height = view.height - 4 }, 2, theme.accent);
+            }
+        }
 
         // The mouse: click picks one, Ctrl adds or removes, Shift picks a
         // run, and a double click opens.
@@ -3990,17 +4038,26 @@ pub const App = struct {
             const shift = rl.keyDown(rl.key_left_shift) or rl.keyDown(rl.key_right_shift);
             const clock = rl.time();
             const double = m.last_click_pane == index and m.last_click_row == i and clock - m.last_click_time < 0.45;
+            var select_only: ?usize = null;
             if (commandKeyDown()) {
                 pane.marks[i] = !pane.marks[i];
                 pane.anchor = i;
             } else if (shift and pane.anchor != null) {
                 fmMarkRange(pane, pane.anchor.?, i);
+            } else if (pane.marks[i] and fmMarkedCount(pane) > 1) {
+                // Maybe the start of a drag: keep the selection for now.
+                select_only = i;
+                pane.anchor = i;
             } else {
                 @memset(pane.marks, false);
                 pane.marks[i] = true;
                 pane.anchor = i;
             }
             pane.cursor = i;
+            if (pane.marks[i]) {
+                const mouse = rl.mousePosition();
+                m.press = .{ .pane = index, .x = mouse.x, .y = mouse.y, .select_only = select_only };
+            }
             if (double) {
                 open_index = i;
                 m.last_click_row = null;
@@ -4328,12 +4385,111 @@ pub const App = struct {
 
     /// Copy or move the selected items to the other side, asking first
     /// about any name already taken there.
+    /// Follow a press on selected items: past a few pixels it is a drag,
+    /// and letting go drops the items on whatever is under the mouse. Esc
+    /// cancels. Hold Ctrl (Cmd on macOS) to copy rather than move.
+    fn fmUpdateDrag(self: *App, m: *Manager) void {
+        const press = &(m.press orelse return);
+        if (m.dialog != .none) {
+            m.press = null;
+            return;
+        }
+        const mouse = rl.mousePosition();
+        if (rl.mouseDownLeft()) {
+            const moved = @abs(mouse.x - press.x) + @abs(mouse.y - press.y);
+            if (!press.dragging and moved > self.s(6)) press.dragging = true;
+            if (press.dragging and rl.keyPressed(rl.key_escape)) {
+                m.press = null;
+                return;
+            }
+            if (press.dragging) self.drawDragLabel(m, press.*, mouse);
+            return;
+        }
+        // Let go.
+        const done = press.*;
+        m.press = null;
+        if (done.dragging) {
+            if (m.drop) |target| self.fmDrop(m, done.pane, target);
+        } else if (done.select_only) |row| {
+            const pane = &m.panes[done.pane];
+            if (row < pane.marks.len) {
+                @memset(pane.marks, false);
+                pane.marks[row] = true;
+            }
+        }
+    }
+
+    fn fmDragOp() filemgr.Op {
+        return if (commandKeyDown()) .copy else .move;
+    }
+
+    /// What is being dragged and where it would go, by the mouse.
+    fn drawDragLabel(self: *App, m: *Manager, press: FmPress, mouse: rl.Vector2) void {
+        const pane = &m.panes[press.pane];
+        const folder = pane.folder orelse return;
+        const count = fmMarkedCount(pane);
+        if (count == 0) return;
+        var what_buf: [128]u8 = undefined;
+        const what: []const u8 = if (count == 1)
+            (if (fmFirstMarked(pane)) |i| folder.entries[i].name else "1 item")
+        else
+            std.fmt.bufPrint(&what_buf, "{d} items", .{count}) catch "items";
+        var buf: [512]u8 = undefined;
+        const label: [:0]const u8 = if (m.drop) |drop| blk: {
+            if (!filemgr.transfer_supported) break :blk "Copying and moving work on Windows for now";
+            const to_folder = m.panes[drop.pane].folder orelse break :blk printZ(&buf, "{s}", .{what});
+            const place = if (drop.row) |row| to_folder.entries[row].name else std.fs.path.basename(to_folder.path);
+            const verb = if (fmDragOp() == .copy) "Copy" else "Move";
+            break :blk printZ(&buf, "{s} {s} to {s}", .{ verb, what, if (place.len > 0) place else to_folder.path });
+        } else printZ(&buf, "{s}", .{what});
+
+        var fit_buf: [512]u8 = undefined;
+        const shown = self.typo.fit(&fit_buf, label, self.s(360), text_small);
+        const pad = self.s(8);
+        const w = self.typo.measure(shown, text_small) + pad * 2;
+        const h = self.typo.pxF(text_small) + pad;
+        const sw: f32 = @floatFromInt(rl.screenWidth());
+        const r = rl.Rectangle{ .x = @min(mouse.x + self.s(14), sw - w - 2), .y = mouse.y + self.s(16), .width = w, .height = h };
+        rl.drawRectangleRounded(r, 0.3, 6, theme.tooltip);
+        rl.drawRectangleLines(r, 1, if (m.drop != null) theme.accent else theme.border);
+        self.typo.drawCentered(shown, r.x + pad, r.y, r.height, text_small, if (m.drop != null) theme.text else theme.text_dim);
+    }
+
+    /// Copy or move side `from`'s selection to where it was dropped.
+    fn fmDrop(self: *App, m: *Manager, from: usize, target: FmDropTarget) void {
+        if (!filemgr.transfer_supported) {
+            self.notify(.info, "Copying and moving work on Windows for now", .{}, "Browsing, Rename, New Folder and Delete work everywhere.", .{});
+            return;
+        }
+        const op = fmDragOp();
+        m.active = from;
+        const to_folder = m.panes[target.pane].folder orelse return;
+        const row = target.row orelse return self.fmTransferTo(op, from, to_folder.path, to_folder.entries);
+        // Into a folder: read what is in it, to ask about names already there.
+        const path = filemgr.join(self.gpa, to_folder.path, to_folder.entries[row].name) catch return;
+        defer self.gpa.free(path);
+        var listing = filemgr.list(self.gpa, self.io, path) catch {
+            self.notify(.failure, "Couldn't open the folder", .{}, "{s} can't be read. It may be gone, or need permission.", .{path});
+            return;
+        };
+        defer listing.deinit();
+        self.fmTransferTo(op, from, path, listing.entries);
+    }
+
+    /// Copy or move the active side's selection to the other side.
     fn fmStartTransfer(self: *App, op: filemgr.Op) void {
         const m = self.manager orelse return;
-        const from = &m.panes[m.active];
-        const to = &m.panes[1 - m.active];
+        const dest = m.panes[1 - m.active].folder orelse return;
+        self.fmTransferTo(op, m.active, dest.path, dest.entries);
+    }
+
+    /// Copy or move side `from_index`'s selection into `dest_path`, whose
+    /// contents are `dest_entries` (to ask about names already taken).
+    fn fmTransferTo(self: *App, op: filemgr.Op, from_index: usize, dest_path: []const u8, dest_entries: []const filemgr.Entry) void {
+        const m = self.manager orelse return;
+        const from = &m.panes[from_index];
         const source = from.folder orelse return;
-        const dest = to.folder orelse return;
+        const dest: struct { path: []const u8, entries: []const filemgr.Entry } = .{ .path = dest_path, .entries = dest_entries };
         if (fmMarkedCount(from) == 0) return;
         if (filemgr.namesEqual(source.path, dest.path)) {
             self.notify(.info, "Both sides show the same folder", .{}, "Open another folder on the other side first.", .{});
