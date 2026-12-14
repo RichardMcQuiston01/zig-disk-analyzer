@@ -53,11 +53,12 @@ Notes:
 
 ## Distribution
 
-The app stays free and open source, with the same features everywhere. The Microsoft Store version costs a small amount, paid for the convenience of the Store, not for extra features. Tips go through [Ko-fi](https://ko-fi.com/P1V529Z7ZP).
+The app stays free and open source, with the same features everywhere. The Microsoft Store version costs a small amount, paid for the convenience of the Store, not for extra features. Anyone who wants to support it can buy it on [Ko-fi](https://ko-fi.com/s/e2677a1b6c) and pay what they want, or [leave a tip](https://ko-fi.com/P1V529Z7ZP).
 
 | Channel | Price | Why use it |
 |---|---|---|
 | GitHub Releases (zip) | Free | Portable; settings saved next to the app. |
+| [Ko-fi](https://ko-fi.com/s/e2677a1b6c) (zip) | Pay what you want | The same zip, for people who want to support the app. |
 | winget | Free | `winget install DiskMosaic`, with no SmartScreen warning. |
 | Microsoft Store | Small price, about $3 to $5 | Signed by Microsoft, so no SmartScreen warning; updates install automatically. |
 

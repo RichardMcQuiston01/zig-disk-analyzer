@@ -5,11 +5,11 @@
 - Author: [Richard McQuiston](mailto:richard.mcquiston@gmail.com)
 - Website: https://richardmcquiston.com/
 
-[![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/P1V529Z7ZP)
+[![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/s/e2677a1b6c)
 
 ## Table of Contents
 
-| [Overview](#overview) | [Getting Started](#getting-started) | [Features](#features) | [More Information](#more-information) | [Buy Me a Coffee](#buy-me-a-coffee) | [License](#license) | [Copyright](#copyright) |
+| [Overview](#overview) | [Getting Started](#getting-started) | [Features](#features) | [More Information](#more-information) | [Support DiskMosaic](#support-diskmosaic) | [License](#license) | [Copyright](#copyright) |
 
 ## Overview
 
@@ -46,7 +46,7 @@ If you would rather check first:
 
 - All the source code is in this repository. Every release zip is built from it by GitHub Actions, and the build log is public on the [Actions tab](https://github.com/RichardMcQuiston01/zig-disk-analyzer/actions).
 - The app only reads your drives. Apart from saving its settings file (`diskmosaic.ini`) and folder sizes for What Changed (`snapshots`) next to the exe, it changes something only when you choose **Delete** (to the Recycle Bin, or the Trash on Linux and macOS), **Export Folder**, or **Empty Recycle Bin**, or click a button that opens a Windows tool such as Disk Cleanup.
-- It never sends anything over the internet. The only link it opens is the Ko-fi or GitHub page, and only when you click it.
+- It never sends anything over the internet. The only links it opens are the DiskMosaic page on Ko-fi and GitHub, and only when you click it.
 - You can also build it yourself from the source, as described below.
 
 ### Build It Yourself
@@ -84,11 +84,13 @@ See [Features](./docs/FEATURES.md) for the full list and how each part works.
 
 [Back to Top](#table-of-contents)
 
-## Buy Me a Coffee
+## Support DiskMosaic
 
-If this app, code, or repository has helped you or someone you know, please consider donating. I appreciate any help to offset the costs of development and/or AI Credits.
+DiskMosaic is free, and every feature is included. If it has helped you, you can [buy it on Ko-fi](https://ko-fi.com/s/e2677a1b6c) and pay what you want. You get the same Windows app, and your purchase helps pay for the time and tools that keep it improving.
 
-[![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/P1V529Z7ZP)
+[![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/s/e2677a1b6c)
+
+You can also leave a one-time tip on [my Ko-fi page](https://ko-fi.com/P1V529Z7ZP).
 
 [Back to Top](#table-of-contents)
 
