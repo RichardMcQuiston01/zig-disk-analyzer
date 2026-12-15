@@ -446,9 +446,9 @@ On Linux and macOS, Copy and Move are not available yet. Browsing, Rename, Batch
 
 Select several items and press F2 (or click **Rename**, or right-click and pick **Batch Rename**) to rename them all at once, much like PowerRename in PowerToys. Nothing changes until you click **Rename**, and the list below shows every name and what it will become as you type.
 
-- **Search for**: the text to find. It matches anywhere in the name, ignoring case unless **Match case** is ticked. Leave it empty to only change the case.
+- **Search for**: the text to find. It matches anywhere in the name, ignoring case unless **Match case** is ticked. Leave it empty to give every item a whole new name from **Replace with**, such as `photo_${start=1;padding=3}.jpg`, or to only change the case.
 - **Replace with**: what goes in its place. Leave it empty to remove the text.
-- **Regular expression**: read the search as a regular expression, such as `IMG_(\d+)`. It works like JavaScript's: `.`, `[a-z]`, `\d`, `\w`, `\s`, `^`, `$`, `\b`, `*`, `+`, `?`, `{2,4}`, `|`, `( )`, `(?: )` and lookahead `(?= )` and `(?! )`.
+- **Regular expression**: read the search as a regular expression, such as `IMG_(\d+)`. Like plain text, it can match part of a name, and only that part is replaced. Start it with `^` and end it with `$` to match the whole name. It works like JavaScript's: `.`, `[a-z]`, `\d`, `\w`, `\s`, `^`, `$`, `\b`, `*`, `+`, `?`, `{2,4}`, `|`, `( )`, `(?: )` and lookahead `(?= )` and `(?! )`.
 - **Every match**: replace each match in the name. Untick it to replace only the first.
 - **Apply to**: the whole name, the name without its extension, or only the extension.
 - **Text**: change the case afterwards: lowercase, UPPERCASE, Sentence case or Each Word.

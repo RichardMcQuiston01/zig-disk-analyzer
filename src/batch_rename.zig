@@ -61,6 +61,8 @@ pub const Preview = struct {
     rows: []Row,
     /// How many items get a new name.
     renamed: usize = 0,
+    /// How many items the search matched.
+    matched: usize = 0,
     /// How many new names can't be used.
     problems: usize = 0,
     /// Set when the search or replacement can't be used at all, such as a
@@ -85,8 +87,11 @@ pub fn preview(gpa: std.mem.Allocator, items: []const Item, others: []const []co
     // The search, as a regex either way: plain text is escaped.
     var re: ?regex.Regex = null;
     defer if (re) |*r| r.deinit();
-    if (options.search.len > 0) {
-        const pattern = if (options.use_regex) options.search else try escapeRegex(a, options.search);
+    // With nothing to search for, a replacement takes the place of the
+    // whole name (or the part picked in Apply to).
+    const whole = options.search.len == 0 and options.replace.len > 0;
+    if (options.search.len > 0 or whole) {
+        const pattern = if (whole) "^[\\s\\S]*$" else if (options.use_regex) options.search else try escapeRegex(a, options.search);
         var message: []const u8 = "";
         re = regex.compile(gpa, pattern, .{ .ignore_case = !options.match_case }, &message) catch |err| switch (err) {
             error.OutOfMemory => return error.OutOfMemory,
@@ -128,6 +133,7 @@ pub fn preview(gpa: std.mem.Allocator, items: []const Item, others: []const []co
             if (replaced) |text| {
                 part = text;
                 counter_index += 1;
+                result.matched += 1;
             }
         }
         part = try changeCase(a, part, options.case);
@@ -589,6 +595,16 @@ test "counters" {
     try expectNames(&items, .{ .search = "^.*$", .replace = "Photo ${start=1}", .use_regex = true, .apply_to = .name_only }, &.{ "Photo 1.jpg", "Photo 2.jpg", "Photo 3.jpg", "Photo 4.jpg" });
     try expectNames(&items, .{ .search = "a", .replace = "${}" }, &.{ "0.jpg", "1b.jpg", "2bc.jpg", "zzz.jpg" });
     try expectNames(&items, .{ .search = "a", .replace = "${start=1;increment=-2}" }, &.{ "1.jpg", "-1b.jpg", "-3bc.jpg", "zzz.jpg" });
+}
+
+test "an empty search renames the whole name, or the part picked" {
+    const items = files(&.{ "20200718_103516.jpg", "20201217_205941.JPG" });
+    try expectNames(&items, .{ .replace = "photo_${start=1;padding=3}.jpg" }, &.{ "photo_001.jpg", "photo_002.jpg" });
+    try expectNames(&items, .{ .replace = "photo_${start=1;padding=3}", .apply_to = .name_only }, &.{ "photo_001.jpg", "photo_002.JPG" });
+    try expectNames(&items, .{ .replace = "jpeg", .apply_to = .extension_only, .use_regex = true }, &.{ "20200718_103516.jpeg", "20201217_205941.jpeg" });
+    var p = try preview(testing.allocator, &items, &.{}, .{ .search = "x" }, 0);
+    defer p.deinit();
+    try testing.expectEqual(@as(usize, 0), p.matched);
 }
 
 test "dates from when each item was last changed" {

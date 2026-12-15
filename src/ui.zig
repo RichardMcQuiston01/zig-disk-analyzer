@@ -260,15 +260,60 @@ fn TextBuffer(comptime size: usize) type {
         const Self = @This();
         buf: [size]u8 = undefined,
         len: usize = 0,
+        /// Where typing goes, as a byte offset; null is the end, which
+        /// stays the end however `len` changes.
+        caret: ?usize = null,
 
         fn set(self: *Self, text: []const u8) void {
             const n = @min(text.len, self.buf.len);
             @memcpy(self.buf[0..n], text[0..n]);
             self.len = n;
+            self.caret = null;
         }
 
         fn slice(self: *const Self) []const u8 {
             return self.buf[0..self.len];
+        }
+
+        /// The caret's byte offset.
+        fn at(self: *const Self) usize {
+            return if (self.caret) |c| @min(c, self.len) else self.len;
+        }
+
+        /// The text before the caret, to place it when drawing.
+        fn beforeCaret(self: *const Self) []const u8 {
+            return self.buf[0..self.at()];
+        }
+
+        fn moveCaret(self: *Self, to: usize) void {
+            self.caret = if (to >= self.len) null else to;
+        }
+
+        /// The start of the character before byte `i`.
+        fn prevChar(self: *const Self, i: usize) usize {
+            if (i == 0) return 0;
+            var j = i - 1;
+            while (j > 0 and (self.buf[j] & 0xC0) == 0x80) j -= 1;
+            return j;
+        }
+
+        /// The byte after the character at `i`.
+        fn nextChar(self: *const Self, i: usize) usize {
+            if (i >= self.len) return self.len;
+            var j = i + 1;
+            while (j < self.len and (self.buf[j] & 0xC0) == 0x80) j += 1;
+            return j;
+        }
+
+        fn cut(self: *Self, from: usize, to: usize) void {
+            std.mem.copyForwards(u8, self.buf[from .. self.len - (to - from)], self.buf[to..self.len]);
+            self.len -= to - from;
+        }
+
+        /// Left, Right, Home or End is pressed: the caret moves.
+        fn navKeyPressed() bool {
+            return rl.keyPressedOrRepeat(rl.key_left) or rl.keyPressedOrRepeat(rl.key_right) or
+                rl.keyPressed(rl.key_home) or rl.keyPressed(rl.key_end);
         }
 
         /// Add typed characters, Backspace, and Ctrl+V paste, up to `max_len`
@@ -282,12 +327,25 @@ fn TextBuffer(comptime size: usize) type {
                 if (c == 0) break;
                 changed = self.append(c, limit) or changed;
             }
-            if (rl.keyPressedOrRepeat(rl.key_backspace) and self.len > 0) {
+            const caret = self.at();
+            if (rl.keyPressedOrRepeat(rl.key_backspace) and caret > 0) {
                 // Remove one whole UTF-8 character.
-                var cut = self.len - 1;
-                while (cut > 0 and (self.buf[cut] & 0xC0) == 0x80) cut -= 1;
-                self.len = cut;
+                const from = self.prevChar(caret);
+                self.cut(from, caret);
+                self.moveCaret(from);
                 changed = true;
+            } else if (rl.keyPressedOrRepeat(rl.key_delete) and caret < self.len) {
+                self.cut(caret, self.nextChar(caret));
+                self.moveCaret(caret);
+                changed = true;
+            } else if (rl.keyPressedOrRepeat(rl.key_left)) {
+                self.moveCaret(self.prevChar(caret));
+            } else if (rl.keyPressedOrRepeat(rl.key_right)) {
+                self.moveCaret(self.nextChar(caret));
+            } else if (rl.keyPressed(rl.key_home)) {
+                self.moveCaret(0);
+            } else if (rl.keyPressed(rl.key_end)) {
+                self.caret = null;
             }
             const ctrl = rl.keyDown(rl.key_left_control) or rl.keyDown(rl.key_right_control);
             if (ctrl and rl.keyPressed(rl.key_v)) {
@@ -309,8 +367,11 @@ fn TextBuffer(comptime size: usize) type {
             var encoded: [4]u8 = undefined;
             const n = std.unicode.utf8Encode(c, &encoded) catch return false;
             if (self.len + n > limit) return false;
-            @memcpy(self.buf[self.len .. self.len + n], encoded[0..n]);
+            const caret = self.at();
+            std.mem.copyBackwards(u8, self.buf[caret + n .. self.len + n], self.buf[caret..self.len]);
+            @memcpy(self.buf[caret .. caret + n], encoded[0..n]);
             self.len += n;
+            if (self.caret != null) self.caret = caret + n;
             return true;
         }
     };
@@ -1335,6 +1396,8 @@ pub const App = struct {
             scroll.* += page * 0.9;
         } else if (rl.keyPressedOrRepeat(rl.key_page_up)) {
             scroll.* -= page * 0.9;
+        } else if (typed_this_frame) {
+            // Home and End move the caret in the text box being typed in.
         } else if (rl.keyPressed(rl.key_home)) {
             scroll.* = 0;
         } else if (rl.keyPressed(rl.key_end)) {
@@ -3881,9 +3944,9 @@ pub const App = struct {
         } else {
             self.typo.drawCentered(shown, text_x, box.y, box.height, text_body, theme.text);
         }
-        // A blinking caret after the text.
+        // A blinking caret.
         if (typing and @mod(rl.time(), 1.0) < 0.6) {
-            const cx = text_x + (if (pane.filter.len == 0) 0 else self.typo.measure(shown, text_body)) + self.s(1);
+            const cx = text_x + self.caretOffset(pane.filter.slice(), pane.filter.beforeCaret(), shown) + self.s(1);
             const ch = self.typo.pxF(text_body);
             rl.drawRectangleRec(.{ .x = cx, .y = box.y + (box.height - ch) / 2, .width = @max(1, self.s(2)), .height = ch }, theme.text);
         }
@@ -4922,7 +4985,7 @@ pub const App = struct {
             if (hovering(field) and clicked()) b.typing = which;
             if (hit.pressed) apply_now = true;
             const text = if (which == .search) &b.search else &b.replace;
-            self.drawBatchField(field, text.slice(), b.typing == which, if (which == .search) "Text to find" else "New text (empty removes it)");
+            self.drawBatchField(field, text.slice(), text.beforeCaret(), b.typing == which, if (which == .search) "Text to find (empty: the whole name)" else "New text (empty removes it)");
             y += btn_h + self.s(8);
         }
         const on_field = if (self.focus.index) |fi| fi == field_slots[0] or fi == field_slots[1] else true;
@@ -4989,8 +5052,14 @@ pub const App = struct {
             .{ printZ(&buf, "{s}", .{why}), theme.error_text }
         else if (p.?.problems > 0)
             .{ printZ(&buf, "{d} will be renamed. {d} can't be: see the red names.", .{ p.?.renamed, p.?.problems }), theme.error_text }
+        else if (b.search.len == 0 and b.replace.len == 0 and b.case == .none)
+            .{ "Type a new name in Replace with to rename them all, or text to search for.", theme.text_dim }
+        else if (b.search.len > 0 and p.?.matched == 0)
+            .{ if (b.use_regex) "Nothing matches the regular expression." else "Nothing matches the search.", theme.error_text }
         else if (p.?.renamed == 0)
-            .{ if (b.search.len == 0 and b.case == .none) "Type something to search for." else "No names change yet.", theme.text_dim }
+            .{ "No names change.", theme.text_dim }
+        else if (b.search.len == 0 and b.replace.len > 0)
+            .{ printZ(&buf, "{d} of {d} will be renamed. With Search for empty, Replace with is the whole new name.", .{ p.?.renamed, b.items.len }), theme.text_dim }
         else
             .{ printZ(&buf, "{d} of {d} will be renamed.", .{ p.?.renamed, b.items.len }), theme.text_dim };
         self.typo.drawCentered(self.typo.fit(&fit_buf, summary, right - bx, text_small), bx, y, chip_h, text_small, summary_color);
@@ -5066,7 +5135,7 @@ pub const App = struct {
 
     /// A Batch Rename text box: the text, or a hint when empty, and a
     /// caret while it takes the typing.
-    fn drawBatchField(self: *App, field: rl.Rectangle, text: []const u8, typing: bool, hint: [:0]const u8) void {
+    fn drawBatchField(self: *App, field: rl.Rectangle, text: []const u8, before_caret: []const u8, typing: bool, hint: [:0]const u8) void {
         rl.drawRectangleRounded(field, 0.2, 6, theme.bg);
         rl.drawRectangleLines(field, if (typing) 2 else 1, if (typing or hovering(field)) theme.accent else theme.border);
         const text_x = field.x + self.s(10);
@@ -5078,10 +5147,19 @@ pub const App = struct {
             self.typo.drawCentered(shown, text_x, field.y, field.height, text_body, theme.text);
         }
         if (typing and @mod(rl.time(), 1.0) < 0.6) {
-            const cx = text_x + (if (text.len == 0) 0 else self.typo.measure(shown, text_body)) + self.s(1);
+            const cx = text_x + self.caretOffset(text, before_caret, shown) + self.s(1);
             const ch = self.typo.pxF(text_body);
             rl.drawRectangleRec(.{ .x = cx, .y = field.y + (field.height - ch) / 2, .width = @max(1, self.s(2)), .height = ch }, theme.text);
         }
+    }
+
+    /// How far into a text box the caret goes: after `before_caret`, or
+    /// at the end when the text is cut short to fit.
+    fn caretOffset(self: *App, text: []const u8, before_caret: []const u8, shown: [:0]const u8) f32 {
+        if (text.len == 0) return 0;
+        if (!std.mem.eql(u8, shown, text)) return self.typo.measure(shown, text_body);
+        var buf: [512]u8 = undefined;
+        return self.typo.measure(printZ(&buf, "{s}", .{before_caret}), text_body);
     }
 
     fn toggleChipWidth(self: *App, label: [:0]const u8) f32 {
@@ -5149,6 +5227,8 @@ pub const App = struct {
                 y += heading_h;
 
                 if (input_enabled) {
+                    // Moving the caret keeps the filled-in name.
+                    if (m.name_fresh and @TypeOf(m.name).navKeyPressed()) m.name_fresh = false;
                     const before = m.name.len;
                     if (m.name.takeKeys(m.name.buf.len) and m.name_fresh) {
                         // The first key replaces the filled-in name.
@@ -5175,7 +5255,7 @@ pub const App = struct {
                 }
                 self.typo.drawCentered(shown, text_x, field.y, field.height, text_body, theme.text);
                 if (@mod(rl.time(), 1.0) < 0.6) {
-                    const cx = text_x + (if (text.len == 0) 0 else self.typo.measure(shown, text_body)) + self.s(1);
+                    const cx = text_x + self.caretOffset(text, m.name.beforeCaret(), shown) + self.s(1);
                     const ch = self.typo.pxF(text_body);
                     rl.drawRectangleRec(.{ .x = cx, .y = field.y + (field.height - ch) / 2, .width = @max(1, self.s(2)), .height = ch }, theme.text);
                 }
@@ -7088,9 +7168,9 @@ pub const App = struct {
         } else {
             self.typo.drawCentered(shown, text_x, box.y, box.height, text_body, theme.text);
         }
-        // A blinking caret after the text.
+        // A blinking caret.
         if (@mod(now, 1.0) < 0.6) {
-            const cx = text_x + (if (self.find_query.len == 0) 0 else self.typo.measure(shown, text_body)) + self.s(1);
+            const cx = text_x + self.caretOffset(self.find_query.slice(), self.find_query.beforeCaret(), shown) + self.s(1);
             const ch = self.typo.pxF(text_body);
             rl.drawRectangleRec(.{ .x = cx, .y = box.y + (box.height - ch) / 2, .width = @max(1, self.s(2)), .height = ch }, theme.text);
         }
@@ -8019,6 +8099,8 @@ pub const App = struct {
         } else if (focused and clicked() and !ed.focus_set_by_code) {
             ed.focus = .none;
         }
+        // Moving the caret drops the selection.
+        if (ed.focus == which and ed.select_all and input_enabled and TextField.navKeyPressed()) ed.select_all = false;
         if (ed.focus == which and ed.select_all and input_enabled) {
             // Typing replaces the selected text; Backspace clears it.
             if (rl.keyPressedOrRepeat(rl.key_backspace)) {
@@ -8048,9 +8130,9 @@ pub const App = struct {
             rl.drawRectangleRec(.{ .x = r.x + pad - self.s(2), .y = r.y + (r.height - ch) / 2, .width = self.typo.measure(shown, text_body) + self.s(4), .height = ch }, rl.fade(theme.accent, 0.35));
         }
         self.typo.drawCentered(shown, r.x + pad, r.y, r.height, text_body, theme.text);
-        // A blinking caret at the end while typing.
+        // A blinking caret while typing.
         if (ed.focus == which and @mod(rl.time(), 1.0) < 0.6) {
-            const cx = r.x + pad + self.typo.measure(shown, text_body) + self.s(1);
+            const cx = r.x + pad + self.caretOffset(field.slice(), field.beforeCaret(), shown) + self.s(1);
             const ch = self.typo.pxF(text_body);
             rl.drawLine(.{ .x = cx, .y = r.y + (r.height - ch) / 2 }, .{ .x = cx, .y = r.y + (r.height + ch) / 2 }, 1, theme.text);
         }
