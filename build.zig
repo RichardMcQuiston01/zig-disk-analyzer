@@ -122,6 +122,8 @@ pub fn build(b: *std.Build) void {
         "src/relocate.zig",
         "src/filemgr.zig",
         "src/app_paths.zig",
+        "src/regex.zig",
+        "src/batch_rename.zig",
     }) |path| {
         const t = b.addTest(.{
             .root_module = b.createModule(.{

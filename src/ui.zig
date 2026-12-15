@@ -37,6 +37,7 @@ const changes_mod = @import("changes.zig");
 const build_options = @import("build_options");
 const relocate = @import("relocate.zig");
 const filemgr = @import("filemgr.zig");
+const batch_rename = @import("batch_rename.zig");
 const app_paths = @import("app_paths.zig");
 const palette_mod = @import("palette.zig");
 const calendar = @import("calendar.zig");
@@ -259,15 +260,60 @@ fn TextBuffer(comptime size: usize) type {
         const Self = @This();
         buf: [size]u8 = undefined,
         len: usize = 0,
+        /// Where typing goes, as a byte offset; null is the end, which
+        /// stays the end however `len` changes.
+        caret: ?usize = null,
 
         fn set(self: *Self, text: []const u8) void {
             const n = @min(text.len, self.buf.len);
             @memcpy(self.buf[0..n], text[0..n]);
             self.len = n;
+            self.caret = null;
         }
 
         fn slice(self: *const Self) []const u8 {
             return self.buf[0..self.len];
+        }
+
+        /// The caret's byte offset.
+        fn at(self: *const Self) usize {
+            return if (self.caret) |c| @min(c, self.len) else self.len;
+        }
+
+        /// The text before the caret, to place it when drawing.
+        fn beforeCaret(self: *const Self) []const u8 {
+            return self.buf[0..self.at()];
+        }
+
+        fn moveCaret(self: *Self, to: usize) void {
+            self.caret = if (to >= self.len) null else to;
+        }
+
+        /// The start of the character before byte `i`.
+        fn prevChar(self: *const Self, i: usize) usize {
+            if (i == 0) return 0;
+            var j = i - 1;
+            while (j > 0 and (self.buf[j] & 0xC0) == 0x80) j -= 1;
+            return j;
+        }
+
+        /// The byte after the character at `i`.
+        fn nextChar(self: *const Self, i: usize) usize {
+            if (i >= self.len) return self.len;
+            var j = i + 1;
+            while (j < self.len and (self.buf[j] & 0xC0) == 0x80) j += 1;
+            return j;
+        }
+
+        fn cut(self: *Self, from: usize, to: usize) void {
+            std.mem.copyForwards(u8, self.buf[from .. self.len - (to - from)], self.buf[to..self.len]);
+            self.len -= to - from;
+        }
+
+        /// Left, Right, Home or End is pressed: the caret moves.
+        fn navKeyPressed() bool {
+            return rl.keyPressedOrRepeat(rl.key_left) or rl.keyPressedOrRepeat(rl.key_right) or
+                rl.keyPressed(rl.key_home) or rl.keyPressed(rl.key_end);
         }
 
         /// Add typed characters, Backspace, and Ctrl+V paste, up to `max_len`
@@ -281,12 +327,25 @@ fn TextBuffer(comptime size: usize) type {
                 if (c == 0) break;
                 changed = self.append(c, limit) or changed;
             }
-            if (rl.keyPressedOrRepeat(rl.key_backspace) and self.len > 0) {
+            const caret = self.at();
+            if (rl.keyPressedOrRepeat(rl.key_backspace) and caret > 0) {
                 // Remove one whole UTF-8 character.
-                var cut = self.len - 1;
-                while (cut > 0 and (self.buf[cut] & 0xC0) == 0x80) cut -= 1;
-                self.len = cut;
+                const from = self.prevChar(caret);
+                self.cut(from, caret);
+                self.moveCaret(from);
                 changed = true;
+            } else if (rl.keyPressedOrRepeat(rl.key_delete) and caret < self.len) {
+                self.cut(caret, self.nextChar(caret));
+                self.moveCaret(caret);
+                changed = true;
+            } else if (rl.keyPressedOrRepeat(rl.key_left)) {
+                self.moveCaret(self.prevChar(caret));
+            } else if (rl.keyPressedOrRepeat(rl.key_right)) {
+                self.moveCaret(self.nextChar(caret));
+            } else if (rl.keyPressed(rl.key_home)) {
+                self.moveCaret(0);
+            } else if (rl.keyPressed(rl.key_end)) {
+                self.caret = null;
             }
             const ctrl = rl.keyDown(rl.key_left_control) or rl.keyDown(rl.key_right_control);
             if (ctrl and rl.keyPressed(rl.key_v)) {
@@ -308,8 +367,11 @@ fn TextBuffer(comptime size: usize) type {
             var encoded: [4]u8 = undefined;
             const n = std.unicode.utf8Encode(c, &encoded) catch return false;
             if (self.len + n > limit) return false;
-            @memcpy(self.buf[self.len .. self.len + n], encoded[0..n]);
+            const caret = self.at();
+            std.mem.copyBackwards(u8, self.buf[caret + n .. self.len + n], self.buf[caret..self.len]);
+            @memcpy(self.buf[caret .. caret + n], encoded[0..n]);
             self.len += n;
+            if (self.caret != null) self.caret = caret + n;
             return true;
         }
     };
@@ -494,7 +556,52 @@ const FmPane = struct {
 };
 
 /// What the File Manager shows over its screen.
-const FmDialog = enum { none, menu, rename, new_folder, confirm_delete, conflict, transfer, recycle };
+const FmDialog = enum { none, menu, rename, batch_rename, new_folder, confirm_delete, conflict, transfer, recycle };
+
+/// The Batch Rename dialog. The search, replacement and options stay as
+/// they were for the next time it opens.
+const FmBatch = struct {
+    search: TextBuffer(255) = .{},
+    replace: TextBuffer(255) = .{},
+    /// The text box being typed in.
+    typing: enum { search, replace } = .search,
+    use_regex: bool = false,
+    match_case: bool = false,
+    all_matches: bool = true,
+    apply_to: batch_rename.ApplyTo = .name_and_extension,
+    case: batch_rename.Case = .none,
+    only_changes: bool = false,
+    scroll: f32 = 0,
+    /// The items being renamed and the rest of the folder, copied so a
+    /// reload doesn't pull them away. Freed with `arena`.
+    arena: ?std.heap.ArenaAllocator = null,
+    dir: []const u8 = "",
+    items: []batch_rename.Item = &.{},
+    others: [][]const u8 = &.{},
+    preview: ?batch_rename.Preview = null,
+    /// The text or options changed: work out the names again.
+    stale: bool = true,
+    /// Why a red name can't be used, for its tooltip, which is drawn
+    /// after the dialog.
+    tip_buf: [160]u8 = undefined,
+
+    fn free(self: *FmBatch) void {
+        if (self.preview) |*p| p.deinit();
+        self.preview = null;
+        if (self.arena) |*a| a.deinit();
+        self.arena = null;
+        self.items = &.{};
+        self.others = &.{};
+    }
+};
+
+/// The last rename, to undo with Ctrl+Z: the folder, and each new name
+/// with the name it had.
+const FmUndo = struct {
+    arena: std.heap.ArenaAllocator,
+    dir: []const u8,
+    pairs: []batch_rename.Pair,
+};
 
 /// A copy or move waiting for answers about names already taken.
 const FmPending = struct {
@@ -544,6 +651,8 @@ const Manager = struct {
     name_fresh: bool = false,
     /// The item being renamed (owned).
     rename_from: []u8 = &.{},
+    batch: FmBatch = .{},
+    undo: ?FmUndo = null,
     pending: ?FmPending = null,
     transfer: ?*FmTransfer = null,
     recycle: ?*filemgr.RecycleJob = null,
@@ -1287,6 +1396,8 @@ pub const App = struct {
             scroll.* += page * 0.9;
         } else if (rl.keyPressedOrRepeat(rl.key_page_up)) {
             scroll.* -= page * 0.9;
+        } else if (typed_this_frame) {
+            // Home and End move the caret in the text box being typed in.
         } else if (rl.keyPressed(rl.key_home)) {
             scroll.* = 0;
         } else if (rl.keyPressed(rl.key_end)) {
@@ -3417,6 +3528,8 @@ pub const App = struct {
         }
         if (m.pending) |*pending| pending.arena.deinit();
         if (m.rename_from.len > 0) self.gpa.free(m.rename_from);
+        m.batch.free();
+        if (m.undo) |*undo| undo.arena.deinit();
         self.gpa.destroy(m);
         self.manager = null;
     }
@@ -3594,6 +3707,8 @@ pub const App = struct {
             m.filter_typing = m.active;
             self.focus.index = null;
         }
+        // Ctrl+Z undoes the last rename.
+        if (keys_enabled and commandKeyDown() and rl.keyPressed(rl.key_z) and m.filter_typing == null) self.fmUndoRename();
 
         // Title and the buttons that act on the active side.
         self.typo.drawCentered("File Manager", x, top, btn_h, text_heading, theme.text);
@@ -3605,7 +3720,7 @@ pub const App = struct {
         right -= self.s(12);
         const refresh = self.toolButton(&right, top, .refresh, "Refresh", "Read both folders again");
         const new_folder = self.toolButtonEnabled(&right, top, .new_folder, "New Folder", "Make a folder here (F7)", active.folder != null);
-        const rename = self.toolButtonEnabled(&right, top, .edit, "Rename", "Rename the selected item (F2)", marked == 1);
+        const rename = self.toolButtonEnabled(&right, top, .edit, "Rename", "Rename the selected items (F2)", marked > 0);
         const delete = self.toolButtonEnabled(&right, top, .trash, "Delete", "Move the selected items to the " ++ shell.bin_name ++ " (Delete)", marked > 0 and shell.recycleSupported());
         const can_transfer = filemgr.transfer_supported and marked > 0 and loaded;
         const move = self.toolButtonEnabled(&right, top, .move_files, "Move", if (filemgr.transfer_supported) "Move the selected items to the other side (F6)" else "Moving works on Windows for now", can_transfer);
@@ -3631,7 +3746,7 @@ pub const App = struct {
         const act_active = &m.panes[m.active];
         if (refresh) self.fmReloadBoth();
         if (new_folder or (keys.new_folder and act_active.folder != null)) self.fmAskNewFolder();
-        if (rename or (keys.rename and fmMarkedCount(act_active) == 1)) self.fmAskRename();
+        if (rename or (keys.rename and fmMarkedCount(act_active) > 0)) self.fmAskRename();
         if ((delete or keys.delete) and fmMarkedCount(act_active) > 0 and shell.recycleSupported()) m.dialog = .confirm_delete;
         if (filemgr.transfer_supported and loaded) {
             if (copy or keys.copy) self.fmStartTransfer(.copy);
@@ -3829,9 +3944,9 @@ pub const App = struct {
         } else {
             self.typo.drawCentered(shown, text_x, box.y, box.height, text_body, theme.text);
         }
-        // A blinking caret after the text.
+        // A blinking caret.
         if (typing and @mod(rl.time(), 1.0) < 0.6) {
-            const cx = text_x + (if (pane.filter.len == 0) 0 else self.typo.measure(shown, text_body)) + self.s(1);
+            const cx = text_x + self.caretOffset(pane.filter.slice(), pane.filter.beforeCaret(), shown) + self.s(1);
             const ch = self.typo.pxF(text_body);
             rl.drawRectangleRec(.{ .x = cx, .y = box.y + (box.height - ch) / 2, .width = @max(1, self.s(2)), .height = ch }, theme.text);
         }
@@ -4139,7 +4254,7 @@ pub const App = struct {
         m.dialog = .menu;
     }
 
-    const FmMenuAction = enum { open, open_other_side, show_in_folder, copy, move, copy_path, rename, delete, new_folder, refresh, open_here };
+    const FmMenuAction = enum { open, open_other_side, show_in_folder, copy, move, copy_path, rename, delete, new_folder, refresh, open_here, undo_rename };
 
     /// The File Manager's right-click menu, for the selected items or, on
     /// empty space, for the folder.
@@ -4179,7 +4294,7 @@ pub const App = struct {
             n += 1;
             item_buf[n] = .{ .label = if (single) "Copy Path" else "Copy Paths", .action = .copy_path };
             n += 1;
-            item_buf[n] = .{ .label = "Rename", .keys = "F2", .enabled = single, .action = .rename, .separator_before = true };
+            item_buf[n] = .{ .label = if (single) "Rename" else "Batch Rename", .keys = "F2", .action = .rename, .separator_before = true };
             n += 1;
             item_buf[n] = .{ .label = "Delete", .keys = "Del", .enabled = shell.recycleSupported(), .action = .delete };
             n += 1;
@@ -4191,6 +4306,8 @@ pub const App = struct {
             item_buf[n] = .{ .label = "Copy Path", .action = .copy_path, .separator_before = true };
             n += 1;
             item_buf[n] = .{ .label = open_here_label, .action = .open_here };
+            n += 1;
+            item_buf[n] = .{ .label = "Undo Rename", .keys = command_key ++ "+Z", .enabled = m.undo != null, .action = .undo_rename, .separator_before = true };
             n += 1;
         }
         const items = item_buf[0..n];
@@ -4316,6 +4433,7 @@ pub const App = struct {
             },
             .new_folder => self.fmAskNewFolder(),
             .refresh => self.fmReloadBoth(),
+            .undo_rename => self.fmUndoRename(),
         }
     }
 
@@ -4364,16 +4482,168 @@ pub const App = struct {
         @memset(pane.marks[lo .. hi + 1], true);
     }
 
+    /// Rename the selected item, or open Batch Rename for several.
     fn fmAskRename(self: *App) void {
         const m = self.manager orelse return;
         const pane = &m.panes[m.active];
         const folder = pane.folder orelse return;
         const i = fmFirstMarked(pane) orelse return;
+        if (fmMarkedCount(pane) > 1) {
+            self.fmAskBatchRename();
+            return;
+        }
         if (m.rename_from.len > 0) self.gpa.free(m.rename_from);
         m.rename_from = self.gpa.dupe(u8, folder.entries[i].name) catch return;
         m.name.set(folder.entries[i].name);
         m.name_fresh = true;
         m.dialog = .rename;
+    }
+
+    /// Open Batch Rename for the selected items, keeping the search and
+    /// options from last time.
+    fn fmAskBatchRename(self: *App) void {
+        const m = self.manager orelse return;
+        const pane = &m.panes[m.active];
+        const folder = pane.folder orelse return;
+        const b = &m.batch;
+        b.free();
+        b.arena = .init(self.gpa);
+        const a = b.arena.?.allocator();
+        const ok = blk: {
+            const count = fmMarkedCount(pane);
+            b.dir = a.dupe(u8, folder.path) catch break :blk false;
+            b.items = a.alloc(batch_rename.Item, count) catch break :blk false;
+            b.others = a.alloc([]const u8, folder.entries.len - count) catch break :blk false;
+            var n_items: usize = 0;
+            var n_others: usize = 0;
+            for (folder.entries, pane.marks) |entry, marked| {
+                const name = a.dupe(u8, entry.name) catch break :blk false;
+                if (marked) {
+                    b.items[n_items] = .{ .name = name, .is_dir = entry.is_dir, .modified = entry.modified };
+                    n_items += 1;
+                } else {
+                    b.others[n_others] = name;
+                    n_others += 1;
+                }
+            }
+            break :blk true;
+        };
+        if (!ok) {
+            b.free();
+            self.notify(.failure, "Couldn't open Batch Rename", .{}, "Out of memory.", .{});
+            return;
+        }
+        b.typing = .search;
+        b.scroll = 0;
+        b.stale = true;
+        self.focus.index = null;
+        m.dialog = .batch_rename;
+    }
+
+    /// Work out the new names again after the text or options change.
+    fn fmBatchPreview(self: *App, b: *FmBatch) void {
+        if (!b.stale) return;
+        b.stale = false;
+        if (b.preview) |*p| p.deinit();
+        b.preview = null;
+        const options: batch_rename.Options = .{
+            .search = b.search.slice(),
+            .replace = b.replace.slice(),
+            .use_regex = b.use_regex,
+            .match_case = b.match_case,
+            .all_matches = b.all_matches,
+            .apply_to = b.apply_to,
+            .case = b.case,
+        };
+        b.preview = batch_rename.preview(self.gpa, b.items, b.others, options, self.utc_offset) catch null;
+    }
+
+    /// Rename the items the preview says can be renamed.
+    fn fmApplyBatch(self: *App) void {
+        const m = self.manager orelse return;
+        const b = &m.batch;
+        const p = &(b.preview orelse return);
+        var arena = std.heap.ArenaAllocator.init(self.gpa);
+        defer arena.deinit();
+        const a = arena.allocator();
+        var pairs: std.ArrayList(batch_rename.Pair) = .empty;
+        for (b.items, p.rows) |item, row| {
+            if (row.status != .renamed) continue;
+            pairs.append(a, .{ .from = item.name, .to = row.new_name }) catch {
+                self.notify(.failure, "Couldn't rename the items", .{}, "Out of memory.", .{});
+                return;
+            };
+        }
+        if (pairs.items.len == 0) return;
+        const outcome = batch_rename.apply(a, self.io, b.dir, pairs.items) catch {
+            self.notify(.failure, "Couldn't rename the items", .{}, "Out of memory.", .{});
+            return;
+        };
+        if (outcome.done.len > 0) self.fmRecordUndo(b.dir, outcome.done);
+        if (outcome.failed > 0) {
+            self.notify(.failure, "{d} of {d} {s} not renamed", .{ outcome.failed, pairs.items.len, if (pairs.items.len == 1) "item" else "items" }, "{s}", .{outcome.first_failure orelse ""});
+        } else {
+            self.notify(.success, "Renamed {d} {s}", .{ outcome.done.len, if (outcome.done.len == 1) "item" else "items" }, "Press " ++ command_key ++ "+Z to undo.", .{});
+        }
+        const focus_name: ?[]const u8 = if (outcome.done.len > 0) outcome.done[0].to else null;
+        self.fmShowRenamed(b.dir, focus_name);
+        m.dialog = .none;
+        b.free();
+    }
+
+    /// Reload the sides showing `dir` after a rename.
+    fn fmShowRenamed(self: *App, dir: []const u8, focus_name: ?[]const u8) void {
+        const m = self.manager orelse return;
+        for (&m.panes) |*pane| {
+            const folder = pane.folder orelse continue;
+            if (!std.mem.eql(u8, folder.path, dir)) continue;
+            const path = self.gpa.dupe(u8, dir) catch return;
+            defer self.gpa.free(path);
+            self.fmLoad(pane, path, if (pane == &m.panes[m.active]) focus_name else null);
+        }
+    }
+
+    /// Keep what a rename did, so Ctrl+Z can put the names back.
+    fn fmRecordUndo(self: *App, dir: []const u8, done: []const batch_rename.Pair) void {
+        const m = self.manager orelse return;
+        if (m.undo) |*old| old.arena.deinit();
+        m.undo = null;
+        var arena = std.heap.ArenaAllocator.init(self.gpa);
+        const a = arena.allocator();
+        const dir_copy = a.dupe(u8, dir) catch {
+            arena.deinit();
+            return;
+        };
+        const pairs = batch_rename.reversed(a, done) catch {
+            arena.deinit();
+            return;
+        };
+        m.undo = .{ .arena = arena, .dir = dir_copy, .pairs = pairs };
+    }
+
+    /// Put back the names from the last rename.
+    fn fmUndoRename(self: *App) void {
+        const m = self.manager orelse return;
+        var undo = m.undo orelse {
+            self.notify(.info, "Nothing to undo", .{}, "Undo puts back the names from the last rename.", .{});
+            return;
+        };
+        m.undo = null;
+        defer undo.arena.deinit();
+        var arena = std.heap.ArenaAllocator.init(self.gpa);
+        defer arena.deinit();
+        const outcome = batch_rename.apply(arena.allocator(), self.io, undo.dir, undo.pairs) catch {
+            self.notify(.failure, "Couldn't undo the rename", .{}, "Out of memory.", .{});
+            return;
+        };
+        const total = undo.pairs.len;
+        if (outcome.failed > 0) {
+            self.notify(.failure, "{d} of {d} {s} not put back", .{ outcome.failed, total, if (total == 1) "name" else "names" }, "{s}", .{outcome.first_failure orelse ""});
+        } else {
+            self.notify(.success, "Rename undone", .{}, "{d} {s} put back.", .{ total, if (total == 1) "name" else "names" });
+        }
+        const focus_name: ?[]const u8 = if (outcome.done.len > 0) outcome.done[0].to else null;
+        self.fmShowRenamed(undo.dir, focus_name);
     }
 
     fn fmAskNewFolder(self: *App) void {
@@ -4674,6 +4944,252 @@ pub const App = struct {
         }
     }
 
+    /// Batch Rename: search and replace in many names at once, with a
+    /// preview of every new name before anything changes.
+    fn drawBatchRename(self: *App, m: *Manager, screen: rl.Rectangle, escape: bool, enter_key: bool) void {
+        const b = &m.batch;
+        const pad = self.s(20);
+        const gap = self.s(10);
+        const btn_h = self.typo.pxF(text_body) + self.s(16);
+        const heading_h = self.typo.pxF(text_heading) + self.s(12);
+        const small_h = self.typo.pxF(text_small) + self.s(8);
+        const w = @min(screen.width - self.s(40), self.s(880));
+        const h = @min(screen.height - self.s(40), self.s(700));
+        const box = self.modalBox(screen, w, h);
+        const bx = box.x + pad;
+        const tw = w - pad * 2;
+        var y = box.y + pad;
+        var buf: [512]u8 = undefined;
+        var fit_buf: [512]u8 = undefined;
+
+        self.typo.draw("Batch Rename", bx, y, text_heading, theme.text);
+        const where = printZ(&buf, "{d} items in {s}", .{ b.items.len, b.dir });
+        const title_w = self.typo.measure("Batch Rename", text_heading) + self.s(16);
+        const where_fit = self.typo.fit(&fit_buf, where, tw - title_w, text_small);
+        self.typo.drawCentered(where_fit, bx + tw - self.typo.measure(where_fit, text_small), y, heading_h - self.s(12), text_small, theme.text_dim);
+        y += heading_h;
+
+        // The two text boxes. Typing goes to the one picked last, unless
+        // another control has the focus.
+        const label_w = self.s(110);
+        const field_w = tw - label_w;
+        var field_slots: [2]usize = undefined;
+        var apply_now = false;
+        for ([_]@TypeOf(b.typing){ .search, .replace }, 0..) |which, i| {
+            const label: [:0]const u8 = if (which == .search) "Search for" else "Replace with";
+            self.typo.drawCentered(label, bx, y, btn_h, text_body, theme.text_dim);
+            const field = rl.Rectangle{ .x = bx + label_w, .y = y, .width = field_w, .height = btn_h };
+            field_slots[i] = self.focus.count;
+            const hit = self.focusable(field, true);
+            if (hit.focused) b.typing = which;
+            if (hovering(field) and clicked()) b.typing = which;
+            if (hit.pressed) apply_now = true;
+            const text = if (which == .search) &b.search else &b.replace;
+            self.drawBatchField(field, text.slice(), text.beforeCaret(), b.typing == which, if (which == .search) "Text to find (empty: the whole name)" else "New text (empty removes it)");
+            y += btn_h + self.s(8);
+        }
+        const on_field = if (self.focus.index) |fi| fi == field_slots[0] or fi == field_slots[1] else true;
+        if (input_enabled and on_field) {
+            const text = if (b.typing == .search) &b.search else &b.replace;
+            if (text.takeKeys(text.buf.len)) b.stale = true;
+        }
+
+        // The switches, then a reminder of what the replacement can hold.
+        var cx = bx + label_w;
+        if (self.toggleChip(&cx, y, "Regular expression", b.use_regex)) {
+            b.use_regex = !b.use_regex;
+            b.stale = true;
+        }
+        if (self.toggleChip(&cx, y, "Match case", b.match_case)) {
+            b.match_case = !b.match_case;
+            b.stale = true;
+        }
+        if (self.toggleChip(&cx, y, "Every match", b.all_matches)) {
+            b.all_matches = !b.all_matches;
+            b.stale = true;
+        }
+        y += self.typo.pxF(text_small) + self.s(12) + self.s(6);
+        const help: [:0]const u8 = if (b.use_regex)
+            "In the replacement: $1 to $9 for ( ) groups, ${start=1;padding=3} to count, $YYYY $MM $DD $hh $mm $ss for the date changed, $$ for $."
+        else
+            "In the replacement: ${start=1;padding=3} to count, $YYYY $MM $DD $hh $mm $ss for the date changed, $$ for $.";
+        self.typo.draw(self.typo.fit(&fit_buf, help, field_w, text_small), bx + label_w, y, text_small, theme.text_dim);
+        y += small_h + self.s(4);
+
+        // Which part of the name, and its case.
+        const seg_h = btn_h - self.s(4);
+        self.typo.drawCentered("Apply to", bx, y, seg_h, text_body, theme.text_dim);
+        const parts = [_][:0]const u8{ "Name and extension", "Name only", "Extension only" };
+        if (self.segmented(bx + label_w, y, field_w, seg_h, &parts, @intFromEnum(b.apply_to))) |pick| {
+            b.apply_to = @enumFromInt(pick);
+            b.stale = true;
+        }
+        y += seg_h + self.s(8);
+        self.typo.drawCentered("Text", bx, y, seg_h, text_body, theme.text_dim);
+        const cases = [_][:0]const u8{ "As is", "lowercase", "UPPERCASE", "Sentence case", "Each Word" };
+        if (self.segmented(bx + label_w, y, field_w, seg_h, &cases, @intFromEnum(b.case))) |pick| {
+            b.case = @enumFromInt(pick);
+            b.stale = true;
+        }
+        y += seg_h + gap;
+
+        self.fmBatchPreview(b);
+        const p: ?*batch_rename.Preview = if (b.preview) |*pv| pv else null;
+        const renamed = if (p) |pv| (if (pv.pattern_error == null) pv.renamed else 0) else 0;
+
+        // What will happen, and a switch to hide the names that stay.
+        var right = bx + tw;
+        var chip_x = right - self.toggleChipWidth("Only changes");
+        if (self.toggleChip(&chip_x, y, "Only changes", b.only_changes)) {
+            b.only_changes = !b.only_changes;
+            b.scroll = 0;
+        }
+        right -= self.toggleChipWidth("Only changes") + self.s(12);
+        const chip_h = self.typo.pxF(text_small) + self.s(12);
+        const summary: [:0]const u8, const summary_color = if (p == null)
+            .{ "Out of memory.", theme.error_text }
+        else if (p.?.pattern_error) |why|
+            .{ printZ(&buf, "{s}", .{why}), theme.error_text }
+        else if (p.?.problems > 0)
+            .{ printZ(&buf, "{d} will be renamed. {d} can't be: see the red names.", .{ p.?.renamed, p.?.problems }), theme.error_text }
+        else if (b.search.len == 0 and b.replace.len == 0 and b.case == .none)
+            .{ "Type a new name in Replace with to rename them all, or text to search for.", theme.text_dim }
+        else if (b.search.len > 0 and p.?.matched == 0)
+            .{ if (b.use_regex) "Nothing matches the regular expression." else "Nothing matches the search.", theme.error_text }
+        else if (p.?.renamed == 0)
+            .{ "No names change.", theme.text_dim }
+        else if (b.search.len == 0 and b.replace.len > 0)
+            .{ printZ(&buf, "{d} of {d} will be renamed. With Search for empty, Replace with is the whole new name.", .{ p.?.renamed, b.items.len }), theme.text_dim }
+        else
+            .{ printZ(&buf, "{d} of {d} will be renamed.", .{ p.?.renamed, b.items.len }), theme.text_dim };
+        self.typo.drawCentered(self.typo.fit(&fit_buf, summary, right - bx, text_small), bx, y, chip_h, text_small, summary_color);
+        y += chip_h + self.s(8);
+
+        // The preview: each name and what it becomes.
+        const list_bottom = box.y + box.height - pad - btn_h - gap;
+        const row_h = self.typo.pxF(text_body) + self.s(12);
+        const head = rl.Rectangle{ .x = bx, .y = y, .width = tw, .height = row_h };
+        rl.drawRectangleRec(head, theme.bar);
+        const col_w = (tw - self.s(16)) / 2;
+        self.typo.drawCentered("Original", bx + self.s(8), y, row_h, text_small, theme.text_dim);
+        self.typo.drawCentered("New name", bx + self.s(8) + col_w + self.s(8), y, row_h, text_small, theme.text_dim);
+        y += row_h;
+        const list = rl.Rectangle{ .x = bx, .y = y, .width = tw, .height = @max(row_h, list_bottom - y) };
+        rl.drawRectangleRec(list, theme.bg);
+        rl.drawRectangleLines(.{ .x = bx, .y = head.y, .width = tw, .height = list.y + list.height - head.y }, 1, theme.border);
+
+        var shown_count: usize = 0;
+        if (p) |pv| {
+            for (pv.rows) |row| {
+                if (!b.only_changes or row.status != .unchanged) shown_count += 1;
+            }
+        }
+        const max_scroll = @max(0, @as(f32, @floatFromInt(shown_count)) * row_h - list.height);
+        if (hovering(list)) b.scroll -= wheel() * self.s(60);
+        keyScroll(&b.scroll, list.height);
+        b.scroll = std.math.clamp(b.scroll, 0, max_scroll);
+
+        rl.beginScissor(@intFromFloat(list.x), @intFromFloat(list.y + 1), @intFromFloat(list.width), @intFromFloat(@max(0, list.height - 2)));
+        var tip: ?struct { text: []const u8, anchor: rl.Rectangle } = null;
+        if (p) |pv| {
+            const first_row: usize = @intFromFloat(@floor(b.scroll / row_h));
+            var n: usize = 0;
+            for (b.items, pv.rows) |item, row| {
+                if (b.only_changes and row.status == .unchanged) continue;
+                defer n += 1;
+                if (n < first_row) continue;
+                const ry = list.y + @as(f32, @floatFromInt(n)) * row_h - b.scroll;
+                if (ry > list.y + list.height) break;
+                const r = rl.Rectangle{ .x = bx, .y = ry, .width = tw, .height = row_h };
+                if (n % 2 == 1) rl.drawRectangleRec(r, rl.fade(theme.panel_alt, 0.5));
+                const icon_size = self.s(16);
+                const icon_y = ry + (row_h - self.s(14)) / 2;
+                if (item.is_dir) self.drawFolderIcon(bx + self.s(8), icon_y) else self.drawFileIcon(bx + self.s(8), icon_y);
+                const name_x = bx + self.s(8) + icon_size + self.s(6);
+                self.typo.drawCentered(self.typo.fit(&fit_buf, item.name, col_w - icon_size - self.s(6), text_body), name_x, ry, row_h, text_body, theme.text);
+                const new_x = bx + self.s(8) + col_w + self.s(8);
+                const problem = row.status == .invalid or row.status == .duplicate or row.status == .exists;
+                const color = if (problem) theme.error_text else if (row.status == .renamed) theme.accent else theme.text_dim;
+                const new_text: []const u8 = if (row.status == .unchanged) "(no change)" else row.new_name;
+                self.typo.drawCentered(self.typo.fit(&fit_buf, new_text, col_w - self.s(8), text_body), new_x, ry, row_h, text_body, color);
+                if (problem and hovering(r) and rl.pointInRect(rl.mousePosition(), list)) tip = .{ .text = row.problem, .anchor = r };
+            }
+        }
+        rl.endScissor();
+        if (tip) |t| self.button_tip = .{ .text = printZ(&b.tip_buf, "{s}", .{t.text}), .anchor = t.anchor };
+
+        // Rename and Cancel.
+        const by = box.y + box.height - pad - btn_h;
+        var bright = box.x + box.width - pad;
+        const rename_label = if (renamed > 0) printZ(&fit_buf, "Rename {d}", .{renamed}) else "Rename";
+        const ok = self.toolButtonEnabled(&bright, by, .edit, rename_label, "Rename the items (Enter)", renamed > 0);
+        const cancel = self.toolButton(&bright, by, .close, "Cancel", "Close without renaming (Esc)");
+        if (cancel or escape) {
+            m.dialog = .none;
+            b.free();
+            return;
+        }
+        const enter = apply_now or (enter_key and !self.hasFocus());
+        if ((ok or enter) and renamed > 0) self.fmApplyBatch();
+    }
+
+    /// A Batch Rename text box: the text, or a hint when empty, and a
+    /// caret while it takes the typing.
+    fn drawBatchField(self: *App, field: rl.Rectangle, text: []const u8, before_caret: []const u8, typing: bool, hint: [:0]const u8) void {
+        rl.drawRectangleRounded(field, 0.2, 6, theme.bg);
+        rl.drawRectangleLines(field, if (typing) 2 else 1, if (typing or hovering(field)) theme.accent else theme.border);
+        const text_x = field.x + self.s(10);
+        var fit_buf: [512]u8 = undefined;
+        const shown = self.typo.fit(&fit_buf, text, field.width - self.s(24), text_body);
+        if (text.len == 0) {
+            if (!typing) self.typo.drawCentered(hint, text_x, field.y, field.height, text_body, theme.text_dim);
+        } else {
+            self.typo.drawCentered(shown, text_x, field.y, field.height, text_body, theme.text);
+        }
+        if (typing and @mod(rl.time(), 1.0) < 0.6) {
+            const cx = text_x + self.caretOffset(text, before_caret, shown) + self.s(1);
+            const ch = self.typo.pxF(text_body);
+            rl.drawRectangleRec(.{ .x = cx, .y = field.y + (field.height - ch) / 2, .width = @max(1, self.s(2)), .height = ch }, theme.text);
+        }
+    }
+
+    /// How far into a text box the caret goes: after `before_caret`, or
+    /// at the end when the text is cut short to fit.
+    fn caretOffset(self: *App, text: []const u8, before_caret: []const u8, shown: [:0]const u8) f32 {
+        if (text.len == 0) return 0;
+        if (!std.mem.eql(u8, shown, text)) return self.typo.measure(shown, text_body);
+        var buf: [512]u8 = undefined;
+        return self.typo.measure(printZ(&buf, "{s}", .{before_caret}), text_body);
+    }
+
+    fn toggleChipWidth(self: *App, label: [:0]const u8) f32 {
+        return self.typo.measure(label, text_small) + self.s(10) * 2 + self.s(18);
+    }
+
+    /// An on/off switch drawn as a chip with a tick, placed at `x.*` and
+    /// moving it on. Returns true when it is clicked or pressed.
+    fn toggleChip(self: *App, x: *f32, y: f32, label: [:0]const u8, on: bool) bool {
+        const h = self.typo.pxF(text_small) + self.s(12);
+        const r = rl.Rectangle{ .x = x.*, .y = y, .width = self.toggleChipWidth(label), .height = h };
+        x.* += r.width + self.s(6);
+        const hovered = hovering(r);
+        const hit = self.focusable(r, true);
+        rl.drawRectangleRounded(r, 0.25, 6, if (on) theme.accent else if (hovered or hit.focused) theme.panel_alt else theme.bar);
+        if (!on) rl.drawRectangleLines(r, 1, if (hovered or hit.focused) theme.accent else theme.border);
+        const color = if (on) theme.on_accent else theme.text;
+        // A box, ticked when on.
+        const bs = self.s(11);
+        const box = rl.Rectangle{ .x = r.x + self.s(9), .y = r.y + (h - bs) / 2, .width = bs, .height = bs };
+        rl.drawRectangleLines(box, 1, color);
+        if (on) {
+            const t = @max(1.5, self.s(2));
+            rl.drawLine(.{ .x = box.x + bs * 0.2, .y = box.y + bs * 0.55 }, .{ .x = box.x + bs * 0.42, .y = box.y + bs * 0.78 }, t, color);
+            rl.drawLine(.{ .x = box.x + bs * 0.42, .y = box.y + bs * 0.78 }, .{ .x = box.x + bs * 0.82, .y = box.y + bs * 0.25 }, t, color);
+        }
+        self.typo.drawCentered(label, box.x + bs + self.s(7), r.y, h, text_small, color);
+        return hit.pressed or (hovered and clicked());
+    }
+
     /// The File Manager's questions and progress, over its screen.
     fn drawManagerDialog(self: *App) void {
         const m = self.manager orelse return;
@@ -4700,6 +5216,7 @@ pub const App = struct {
 
         switch (m.dialog) {
             .none, .menu => {},
+            .batch_rename => self.drawBatchRename(m, screen, escape, enter),
             .rename, .new_folder => {
                 const is_rename = m.dialog == .rename;
                 const h = pad * 2 + heading_h + btn_h + gap + line_h + gap + btn_h;
@@ -4710,6 +5227,8 @@ pub const App = struct {
                 y += heading_h;
 
                 if (input_enabled) {
+                    // Moving the caret keeps the filled-in name.
+                    if (m.name_fresh and @TypeOf(m.name).navKeyPressed()) m.name_fresh = false;
                     const before = m.name.len;
                     if (m.name.takeKeys(m.name.buf.len) and m.name_fresh) {
                         // The first key replaces the filled-in name.
@@ -4736,7 +5255,7 @@ pub const App = struct {
                 }
                 self.typo.drawCentered(shown, text_x, field.y, field.height, text_body, theme.text);
                 if (@mod(rl.time(), 1.0) < 0.6) {
-                    const cx = text_x + (if (text.len == 0) 0 else self.typo.measure(shown, text_body)) + self.s(1);
+                    const cx = text_x + self.caretOffset(text, m.name.beforeCaret(), shown) + self.s(1);
                     const ch = self.typo.pxF(text_body);
                     rl.drawRectangleRec(.{ .x = cx, .y = field.y + (field.height - ch) / 2, .width = @max(1, self.s(2)), .height = ch }, theme.text);
                 }
@@ -4771,6 +5290,7 @@ pub const App = struct {
                         self.notify(.failure, "Couldn't {s} it", .{if (is_rename) "rename" else "make"}, "{s}", .{why});
                         return;
                     };
+                    if (is_rename) self.fmRecordUndo(dir, &.{.{ .from = m.rename_from, .to = name }});
                     m.dialog = .none;
                     self.fmLoad(pane, dir, name);
                 }
@@ -6648,9 +7168,9 @@ pub const App = struct {
         } else {
             self.typo.drawCentered(shown, text_x, box.y, box.height, text_body, theme.text);
         }
-        // A blinking caret after the text.
+        // A blinking caret.
         if (@mod(now, 1.0) < 0.6) {
-            const cx = text_x + (if (self.find_query.len == 0) 0 else self.typo.measure(shown, text_body)) + self.s(1);
+            const cx = text_x + self.caretOffset(self.find_query.slice(), self.find_query.beforeCaret(), shown) + self.s(1);
             const ch = self.typo.pxF(text_body);
             rl.drawRectangleRec(.{ .x = cx, .y = box.y + (box.height - ch) / 2, .width = @max(1, self.s(2)), .height = ch }, theme.text);
         }
@@ -7579,6 +8099,8 @@ pub const App = struct {
         } else if (focused and clicked() and !ed.focus_set_by_code) {
             ed.focus = .none;
         }
+        // Moving the caret drops the selection.
+        if (ed.focus == which and ed.select_all and input_enabled and TextField.navKeyPressed()) ed.select_all = false;
         if (ed.focus == which and ed.select_all and input_enabled) {
             // Typing replaces the selected text; Backspace clears it.
             if (rl.keyPressedOrRepeat(rl.key_backspace)) {
@@ -7608,9 +8130,9 @@ pub const App = struct {
             rl.drawRectangleRec(.{ .x = r.x + pad - self.s(2), .y = r.y + (r.height - ch) / 2, .width = self.typo.measure(shown, text_body) + self.s(4), .height = ch }, rl.fade(theme.accent, 0.35));
         }
         self.typo.drawCentered(shown, r.x + pad, r.y, r.height, text_body, theme.text);
-        // A blinking caret at the end while typing.
+        // A blinking caret while typing.
         if (ed.focus == which and @mod(rl.time(), 1.0) < 0.6) {
-            const cx = r.x + pad + self.typo.measure(shown, text_body) + self.s(1);
+            const cx = r.x + pad + self.caretOffset(field.slice(), field.beforeCaret(), shown) + self.s(1);
             const ch = self.typo.pxF(text_body);
             rl.drawLine(.{ .x = cx, .y = r.y + (r.height - ch) / 2 }, .{ .x = cx, .y = r.y + (r.height + ch) / 2 }, 1, theme.text);
         }

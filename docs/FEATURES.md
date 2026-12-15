@@ -2,7 +2,7 @@
 
 [Back to README](../README.md)
 
-| [Two Views](#two-views) | [Live Scanning](#live-scanning) | [Moving Around](#moving-around) | [Right-Click Menu](#right-click-menu) | [Deleting Items](#deleting-items) | [Cleanup Suggestions](#cleanup-suggestions) | [Installed Apps](#installed-apps) | [Moving Apps to Another Drive](#moving-apps-to-another-drive) | [Largest Files](#largest-files) | [File Types](#file-types) | [Old Files](#old-files) | [Find by Name](#find-by-name) | [What Changed](#what-changed) | [Duplicate Finder](#duplicate-finder) | [File Manager](#file-manager) | [Exporting for an AI Assistant](#exporting-for-an-ai-assistant) | [How Sizes Are Counted](#how-sizes-are-counted) | [Drives](#drives) |
+| [Two Views](#two-views) | [Live Scanning](#live-scanning) | [Moving Around](#moving-around) | [Right-Click Menu](#right-click-menu) | [Deleting Items](#deleting-items) | [Cleanup Suggestions](#cleanup-suggestions) | [Installed Apps](#installed-apps) | [Moving Apps to Another Drive](#moving-apps-to-another-drive) | [Largest Files](#largest-files) | [File Types](#file-types) | [Old Files](#old-files) | [Find by Name](#find-by-name) | [What Changed](#what-changed) | [Duplicate Finder](#duplicate-finder) | [File Manager](#file-manager) | [Batch Rename](#batch-rename) | [Exporting for an AI Assistant](#exporting-for-an-ai-assistant) | [How Sizes Are Counted](#how-sizes-are-counted) | [Drives](#drives) |
 
 ## Two Views
 
@@ -90,7 +90,7 @@ Click a menu's name to open it, then move along the bar to open the others. Each
 | Enter | Run the picked menu item |
 | Esc | Close the menu |
 
-The [File Manager](#file-manager) has its own keys: F2, F5, F6, F7, Delete, Backspace, Ctrl+A, and Tab, Left and Right to switch sides.
+The [File Manager](#file-manager) has its own keys: F2, F5, F6, F7, Delete, Backspace, Ctrl+A, Ctrl+Z, and Tab, Left and Right to switch sides.
 
 On macOS, use Cmd in place of Ctrl. A menu item shows its shortcut on the right. The shortcuts work on the main screen, not while a window such as Settings is open. The picked row is highlighted in the list and outlined in the treemap. Clicking a file also picks it. While a button has the focus ring, Enter presses it instead of opening the picked folder; a click or Esc (on the main screen) hides the ring.
 
@@ -413,7 +413,7 @@ The side you last clicked or tabbed to is outlined, and the buttons along the to
 | **Copy** | F5 | Copies the selected items to the folder open on the other side. Windows only. |
 | **Move** | F6 | Moves the selected items to the other side. Windows only. |
 | **Delete** | Delete | Moves the selected items to the Recycle Bin (or Trash), after asking. |
-| **Rename** | F2 | Renames the item under the cursor. |
+| **Rename** | F2 | Renames the selected item. With several selected, opens [Batch Rename](#batch-rename). |
 | **New Folder** | F7 | Makes a folder here and selects it. |
 | **Refresh** | | Reads both folders again. |
 | **Close** | | Goes back to the screen you came from. |
@@ -428,9 +428,9 @@ Selecting works as in File Explorer: click an item, Ctrl+click to add or remove 
 - **Show in File Explorer** (**Show in Folder** on Linux and macOS): opens the item's folder with it selected.
 - **Copy to Other Side** and **Move to Other Side**.
 - **Copy Path**: the full path, or one per line for several items.
-- **Rename** and **Delete**.
+- **Rename** (**Batch Rename** for several items) and **Delete**.
 
-A right-click on an item that isn't selected selects just that item first. A right-click on empty space offers **New Folder**, **Refresh**, **Copy Path** for the folder, and **Open in File Explorer**. Up, Down and Enter work in the menu; Esc closes it.
+A right-click on an item that isn't selected selects just that item first. A right-click on empty space offers **New Folder**, **Refresh**, **Copy Path** for the folder, **Open in File Explorer**, and **Undo Rename**. Up, Down and Enter work in the menu; Esc closes it.
 
 **Copying and moving.** A progress bar shows the bytes and files done, and **Cancel** stops it. A move within the same drive is instant. A move to another drive copies each item, then deletes the original once the copy is complete. When an item with the same name is already there, you choose:
 
@@ -440,7 +440,36 @@ A right-click on an item that isn't selected selects just that item first. A rig
 
 Tick **Do the same for the other N** to answer once for the rest. Links (junctions and symbolic links) are not copied or followed. When something can't be copied, the rest still goes, and the summary says what was left behind.
 
-On Linux and macOS, Copy and Move are not available yet. Browsing, Rename, New Folder and Delete work everywhere.
+On Linux and macOS, Copy and Move are not available yet. Browsing, Rename, Batch Rename, New Folder and Delete work everywhere.
+
+### Batch Rename
+
+Select several items and press F2 (or click **Rename**, or right-click and pick **Batch Rename**) to rename them all at once, much like PowerRename in PowerToys. Nothing changes until you click **Rename**, and the list below shows every name and what it will become as you type.
+
+- **Search for**: the text to find. It matches anywhere in the name, ignoring case unless **Match case** is ticked. Leave it empty to give every item a whole new name from **Replace with**, such as `photo_${start=1;padding=3}.jpg`, or to only change the case.
+- **Replace with**: what goes in its place. Leave it empty to remove the text.
+- **Regular expression**: read the search as a regular expression, such as `IMG_(\d+)`. Like plain text, it can match part of a name, and only that part is replaced. Start it with `^` and end it with `$` to match the whole name. It works like JavaScript's: `.`, `[a-z]`, `\d`, `\w`, `\s`, `^`, `$`, `\b`, `*`, `+`, `?`, `{2,4}`, `|`, `( )`, `(?: )` and lookahead `(?= )` and `(?! )`.
+- **Every match**: replace each match in the name. Untick it to replace only the first.
+- **Apply to**: the whole name, the name without its extension, or only the extension.
+- **Text**: change the case afterwards: lowercase, UPPERCASE, Sentence case or Each Word.
+- **Only changes**: hide the items whose names stay the same.
+
+The replacement can hold:
+
+| Write | Get |
+|---|---|
+| `$1` to `$9` | The text a regular expression's `( )` group matched. `$0` is the whole match. |
+| `${}` | A counter: 0, 1, 2, ... for each item the search matches, in list order |
+| `${start=1;increment=2;padding=3}` | A counter with its own start, step and zero padding: 001, 003, 005, ... Any of the three can be left out. |
+| `$YYYY` `$YY` `$MMMM` `$MMM` `$MM` `$M` `$DD` `$D` `$DDDD` `$DDD` | When the item was last changed: year (`2026`, `26`), month (`December`, `Dec`, `12`, `12`), day (`05`, `5`) and weekday (`Saturday`, `Sat`) |
+| `$hh` `$h` `$mm` `$m` `$ss` `$s` | The hour (24-hour), minute and second it was last changed |
+| `$$` | A `$` sign |
+
+For example, search for `IMG_(\d+)` with **Regular expression** ticked, and replace with `Trip ${start=1;padding=2} ($YYYY-$MM-$DD)`, to turn `IMG_2041.jpg` into `Trip 01 (2026-12-15).jpg`.
+
+A new name shows in red when it can't be used: it has a character such as `/` or `:`, two items would get the same name, or something else in the folder already has it. Point at it to see why. Those items are left as they are, and the rest are renamed. Swapping two names works.
+
+**Undo.** Press Ctrl+Z (Cmd+Z on macOS), or right-click empty space and pick **Undo Rename**, to put back the names from the last rename or batch rename. Only the last one can be undone.
 
 [Back to Top](#features)
 
