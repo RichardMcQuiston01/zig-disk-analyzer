@@ -13,7 +13,7 @@ workflows call it; see docs/DISTRIBUTION.md.
   to microsoft/winget-pkgs. Skipped without -ZipPath and -ZipUrl.
 
 .EXAMPLE
-.\packaging\package.ps1 -Version 0.3.1 -OutDir out
+.\packaging\package.ps1 -Version 0.3.2 -OutDir out
 #>
 param(
     [Parameter(Mandatory)] [string] $Version,
