@@ -88,6 +88,7 @@ pub const key_right_super: c_int = 347;
 pub const key_comma: c_int = 44;
 pub const key_e: c_int = 69;
 pub const key_f: c_int = 70;
+pub const key_z: c_int = 90;
 pub const key_h: c_int = 72;
 pub const key_q: c_int = 81;
 pub const key_t: c_int = 84;
