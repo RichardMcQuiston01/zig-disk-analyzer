@@ -90,7 +90,7 @@ Click a menu's name to open it, then move along the bar to open the others. Each
 | Enter | Run the picked menu item |
 | Esc | Close the menu |
 
-The [File Manager](#file-manager) has its own keys: F2, F5, F6, F7, Delete, Backspace, Ctrl+A, Ctrl+Z, and Tab, Left and Right to switch sides.
+The [File Manager](#file-manager) has its own keys: F2, F5, F6, F7, Space (folder sizes), Delete, Backspace, Ctrl+A, Ctrl+Z, and Tab, Left and Right to switch sides.
 
 On macOS, use Cmd in place of Ctrl. A menu item shows its shortcut on the right. The shortcuts work on the main screen, not while a window such as Settings is open. The picked row is highlighted in the list and outlined in the treemap. Clicking a file also picks it. While a button has the focus ring, Enter presses it instead of opening the picked folder; a click or Esc (on the main screen) hides the ring.
 
@@ -401,8 +401,8 @@ Each side has:
 
 - **Drive buttons** along the top. The drive you're on is highlighted.
 - **The folder's path**, with a **Filter** box, a **Clear** button and an **Up** button.
-- **The list**: name, size and date changed, folders first. A file's size is shown; a folder's is not, since that needs a scan. Click a column heading (or Tab to it and press Enter) to sort by it; click again to reverse the order. Size and date start with the largest and newest first. An arrow marks the column in use. Folders stay at the top in every order, and each side keeps its own order as you move between folders. The app remembers each side's order for next time.
-- **A status line**: how many items there are (or how many match the filter), or how many are selected and how much space the selected files take.
+- **The list**: name, size and date changed, folders first. A file's size is shown. A folder's size shows once you [measure it](#folder-sizes). Click a column heading (or Tab to it and press Enter) to sort by it; click again to reverse the order. Size and date start with the largest and newest first. An arrow marks the column in use. Folders stay at the top in every order, and each side keeps its own order as you move between folders. The app remembers each side's order for next time.
+- **A status line**: how many items there are (or how many match the filter), or how many are selected and how much space they take. While a folder is being measured, it shows the folder's name and the bytes found so far.
 
 **Filtering.** Click the **Filter** box, or press Ctrl+F (Cmd+F on macOS) for the outlined side, and type. The list narrows to the names that match as you type. Part of a name matches anywhere, ignoring case: `report` finds `Old Report.pdf`. Use `*` for any characters and `?` for one, as in Find by Name, so `*.iso` finds ISO files. Press Enter or Down to go to the list with its first item selected, or Esc to clear the filter. **Clear** clears it too. Items the filter hides are unselected, so Copy, Move and Delete only act on what you can see. The filter clears when you go to another folder.
 
@@ -415,6 +415,7 @@ The side you last clicked or tabbed to is outlined, and the buttons along the to
 | **Delete** | Delete | Moves the selected items to the Recycle Bin (or Trash), after asking. |
 | **Rename** | F2 | Renames the selected item. With several selected, opens [Batch Rename](#batch-rename). |
 | **New Folder** | F7 | Makes a folder here and selects it. |
+| **Folder Sizes** | Space | Measures the selected folders, or every folder here if none is selected. While it runs, the button turns into **Stop Sizes**. |
 | **Refresh** | | Reads both folders again. |
 | **Close** | | Goes back to the screen you came from. |
 
@@ -428,9 +429,12 @@ Selecting works as in File Explorer: click an item, Ctrl+click to add or remove 
 - **Show in File Explorer** (**Show in Folder** on Linux and macOS): opens the item's folder with it selected.
 - **Copy to Other Side** and **Move to Other Side**.
 - **Copy Path**: the full path, or one per line for several items.
+- **Calculate Size**: measures the selected folders.
 - **Rename** (**Batch Rename** for several items) and **Delete**.
 
-A right-click on an item that isn't selected selects just that item first. A right-click on empty space offers **New Folder**, **Refresh**, **Copy Path** for the folder, **Open in File Explorer**, and **Undo Rename**. Up, Down and Enter work in the menu; Esc closes it.
+A right-click on an item that isn't selected selects just that item first. A right-click on empty space offers **New Folder**, **Refresh**, **Calculate Folder Sizes**, **Copy Path** for the folder, **Open in File Explorer**, and **Undo Rename**. Up, Down and Enter work in the menu; Esc closes it.
+
+<a id="folder-sizes"></a>**Folder sizes.** A folder's size is the total of everything inside it, so the app has to look through the folder to find it. Select one or more folders and press Space (or click **Folder Sizes**, or right-click and pick **Calculate Size**). With nothing selected, **Folder Sizes** measures every folder in the list. Folders are measured one at a time. A folder waiting its turn shows `...` in the Size column, and the one being measured shows the bytes found so far. Click **Stop Sizes** to stop. Once measured, folders sort by size along with the rest, still above the files. Sizes are counted [the same way as a scan](#how-sizes-are-counted). The app forgets them when you click **Refresh**, and after a copy, move, delete or rename, since those can change them; measure again to update.
 
 **Copying and moving.** A progress bar shows the bytes and files done, and **Cancel** stops it. A move within the same drive is instant. A move to another drive copies each item, then deletes the original once the copy is complete. When an item with the same name is already there, you choose:
 
@@ -499,7 +503,7 @@ Refresh the folder before exporting if you changed files since the scan.
 
 ## How Sizes Are Counted
 
-- A file's size is its real length in bytes. A folder's size is the total of everything inside it.
+- A file's size is its real length in bytes. A folder's size is the total of everything inside it. The File Manager's [folder sizes](#folder-sizes) are counted the same way.
 - Shortcuts to other folders, called links or junctions, are not followed. This stops loops and double counting. For example, `Documents and Settings` on drive C shows as `0 B`.
 - Folders you do not have permission to open count as empty.
 - Windows keeps some system files locked, like `pagefile.sys`, `hiberfil.sys`, and `swapfile.sys`. The app still finds their real size, because these files are often the largest on the drive.

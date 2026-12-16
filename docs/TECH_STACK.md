@@ -38,6 +38,7 @@ The raylib copy in `vendor/raylib` uses the zlib license. Its terms are in `vend
 | `src/circle_pack.zig` | The math that packs circles for the Circles and Spheres views |
 | `src/drives.zig` | Finds the drives you can scan |
 | `src/format.zig` | Turns byte counts into labels like `1.4 GB` |
+| `src/folder_sizes.zig` | Measures folder sizes for the File Manager, one folder at a time, with the same scanner as a drive scan |
 | `src/batch_rename.zig` | Works out the new names for Batch Rename (search and replace, counters, dates, case), checks them, renames, and undoes |
 | `src/regex.zig` | A small regular expression engine, written like JavaScript's, for Batch Rename |
 | `src/app_paths.zig` | Where the settings, palettes, snapshots and exports are saved: next to the app, or in `%LOCALAPPDATA%\DiskMosaic` for the Store version |

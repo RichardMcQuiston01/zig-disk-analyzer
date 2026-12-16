@@ -38,6 +38,7 @@ const build_options = @import("build_options");
 const relocate = @import("relocate.zig");
 const filemgr = @import("filemgr.zig");
 const batch_rename = @import("batch_rename.zig");
+const folder_sizes = @import("folder_sizes.zig");
 const app_paths = @import("app_paths.zig");
 const palette_mod = @import("palette.zig");
 const calendar = @import("calendar.zig");
@@ -653,6 +654,8 @@ const Manager = struct {
     rename_from: []u8 = &.{},
     batch: FmBatch = .{},
     undo: ?FmUndo = null,
+    /// Folder sizes measured so far, and the folders being measured.
+    sizes: folder_sizes.Measurer,
     pending: ?FmPending = null,
     transfer: ?*FmTransfer = null,
     recycle: ?*filemgr.RecycleJob = null,
@@ -3477,7 +3480,7 @@ pub const App = struct {
             self.notify(.failure, "Couldn't open the File Manager", .{}, "Out of memory.", .{});
             return;
         };
-        m.* = .{ .return_mode = self.mode };
+        m.* = .{ .return_mode = self.mode, .sizes = .init(self.gpa) };
         for (&m.panes, self.settings.fm_sort) |*pane, saved| {
             pane.sort = .{ .key = switch (saved.key) {
                 .name => .name,
@@ -3529,6 +3532,7 @@ pub const App = struct {
         if (m.pending) |*pending| pending.arena.deinit();
         if (m.rename_from.len > 0) self.gpa.free(m.rename_from);
         m.batch.free();
+        m.sizes.deinit();
         if (m.undo) |*undo| undo.arena.deinit();
         self.gpa.destroy(m);
         self.manager = null;
@@ -3621,6 +3625,7 @@ pub const App = struct {
                 }
             }
         }
+        self.fmApplySizes(pane);
     }
 
     /// Save the folder a side is on, for next time.
@@ -3642,6 +3647,8 @@ pub const App = struct {
 
     fn fmReloadBoth(self: *App) void {
         const m = self.manager orelse return;
+        // Copies, moves and deletes change folder sizes: measure again.
+        m.sizes.forget();
         for (&m.panes) |*pane| self.fmReload(pane);
     }
 
@@ -3649,6 +3656,15 @@ pub const App = struct {
         var n: usize = 0;
         for (pane.marks) |marked| n += @intFromBool(marked);
         return n;
+    }
+
+    /// Whether a folder is among the selected items.
+    fn fmAnyFolderMarked(pane: *const FmPane) bool {
+        const folder = pane.folder orelse return false;
+        for (folder.entries[0..pane.shown], 0..) |entry, i| {
+            if (pane.marks[i] and entry.is_dir) return true;
+        }
+        return false;
     }
 
     /// The first marked item, for Rename.
@@ -3719,6 +3735,12 @@ pub const App = struct {
         }
         right -= self.s(12);
         const refresh = self.toolButton(&right, top, .refresh, "Refresh", "Read both folders again");
+        // While folders are being measured, the button stops it.
+        const measuring = m.sizes.busy();
+        const sizes_button = if (measuring)
+            self.toolButton(&right, top, .close, "Stop Sizes", "Stop measuring folders")
+        else
+            self.toolButtonEnabled(&right, top, .measure, "Folder Sizes", "Measure the selected folders, or every folder here if none is selected (Space)", active.folder != null);
         const new_folder = self.toolButtonEnabled(&right, top, .new_folder, "New Folder", "Make a folder here (F7)", active.folder != null);
         const rename = self.toolButtonEnabled(&right, top, .edit, "Rename", "Rename the selected items (F2)", marked > 0);
         const delete = self.toolButtonEnabled(&right, top, .trash, "Delete", "Move the selected items to the " ++ shell.bin_name ++ " (Delete)", marked > 0 and shell.recycleSupported());
@@ -3745,6 +3767,10 @@ pub const App = struct {
         // Act once both sides are drawn, so nothing is swapped mid-draw.
         const act_active = &m.panes[m.active];
         if (refresh) self.fmReloadBoth();
+        if (sizes_button) {
+            if (measuring) m.sizes.cancel() else self.fmMeasure(!fmAnyFolderMarked(act_active));
+        }
+        if (keys.measure) self.fmMeasure(false);
         if (new_folder or (keys.new_folder and act_active.folder != null)) self.fmAskNewFolder();
         if (rename or (keys.rename and fmMarkedCount(act_active) > 0)) self.fmAskRename();
         if ((delete or keys.delete) and fmMarkedCount(act_active) > 0 and shell.recycleSupported()) m.dialog = .confirm_delete;
@@ -3760,6 +3786,7 @@ pub const App = struct {
         rename: bool = false,
         delete: bool = false,
         new_folder: bool = false,
+        measure: bool = false,
     };
 
     /// One side: its drives, its path, and its list. Returns the keys
@@ -3860,13 +3887,26 @@ pub const App = struct {
             const marked = fmMarkedCount(pane);
             var size_buf: [32]u8 = undefined;
             const total = folder.entries.len;
-            const status = if (marked > 0) blk: {
+            const measuring = if (m.sizes.progress()) |now| (if (filemgr.parent(now.path)) |up| filemgr.namesEqual(up, folder.path) else false) else false;
+            const status = if (measuring) blk: {
+                // The folder being measured is on this side.
+                const now = m.sizes.progress().?;
+                const waiting = m.sizes.remaining() - 1;
+                const name = std.fs.path.basename(now.path);
+                if (waiting == 0) break :blk printZ(&buf, "Measuring {s}: {s} so far", .{ name, format.bytes(&size_buf, now.bytes) });
+                break :blk printZ(&buf, "Measuring {s}: {s} so far  ·  {d} more waiting", .{ name, format.bytes(&size_buf, now.bytes), waiting });
+            } else if (marked > 0) blk: {
                 var bytes: u64 = 0;
+                var unmeasured: usize = 0;
                 for (folder.entries, pane.marks) |entry, picked| {
-                    if (picked) bytes += entry.size;
+                    if (!picked) continue;
+                    bytes += entry.size;
+                    if (entry.is_dir and !entry.measured) unmeasured += 1;
                 }
-                if (bytes == 0) break :blk printZ(&buf, "{d} of {d} selected", .{ marked, pane.shown });
-                break :blk printZ(&buf, "{d} of {d} selected  ·  {s} in files", .{ marked, pane.shown, format.bytes(&size_buf, bytes) });
+                if (bytes == 0 and unmeasured == marked) break :blk printZ(&buf, "{d} of {d} selected", .{ marked, pane.shown });
+                if (unmeasured == 0) break :blk printZ(&buf, "{d} of {d} selected  ·  {s}", .{ marked, pane.shown, format.bytes(&size_buf, bytes) });
+                // Folders not yet measured count as nothing.
+                break :blk printZ(&buf, "{d} of {d} selected  ·  {s}, not counting {d} {s} (Space measures)", .{ marked, pane.shown, format.bytes(&size_buf, bytes), unmeasured, if (unmeasured == 1) "folder" else "folders" });
             } else if (pane.filter.len > 0)
                 printZ(&buf, "{d} of {d} {s} match", .{ pane.shown, total, if (total == 1) "item" else "items" })
             else
@@ -3952,6 +3992,26 @@ pub const App = struct {
         }
     }
 
+    /// What the Size column shows: a file's size, a measured folder's, or
+    /// for a folder being measured, the bytes found so far. Empty for a
+    /// folder not measured.
+    fn fmSizeText(self: *App, buf: *[32]u8, m: *Manager, dir: []const u8, entry: filemgr.Entry) [:0]const u8 {
+        _ = self;
+        if (!entry.is_dir) return format.bytesZ(buf, entry.size);
+        var path_buf: [std.fs.max_path_bytes]u8 = undefined;
+        if (filemgr.joinBuf(&path_buf, dir, entry.name)) |path| {
+            if (m.sizes.progress()) |now| {
+                if (std.mem.eql(u8, now.path, path)) {
+                    var bytes_buf: [32]u8 = undefined;
+                    return printZ(buf, "{s}...", .{format.bytes(&bytes_buf, now.bytes)});
+                }
+            }
+            if (m.sizes.pending(path)) return "...";
+        }
+        if (entry.measured) return format.bytesZ(buf, entry.size);
+        return "";
+    }
+
     fn drawPaneList(self: *App, m: *Manager, pane: *FmPane, index: usize, area: rl.Rectangle) FmKeys {
         const pad = self.s(10);
         const row_h = self.s(base_row_h);
@@ -4024,6 +4084,9 @@ pub const App = struct {
         // Only what the filter lets through.
         const entries = folder.entries[0..pane.shown];
         const count = entries.len;
+        const folder_path = folder.path;
+        // Folders waiting to be measured show it, if any are waiting.
+        const measuring_here = m.sizes.remaining() > 0;
 
         // The keyboard, for the active side, unless a filter has it.
         var keys: FmKeys = .{};
@@ -4046,7 +4109,9 @@ pub const App = struct {
                 pane.cursor = i;
                 pane.reveal = true;
             }
-            if ((list_keys.open or focus.pressed) and pane.cursor != null) open_index = pane.cursor;
+            // Space measures folders; Enter opens.
+            const space = rl.keyPressed(rl.key_space);
+            if ((list_keys.open or (focus.pressed and !space)) and pane.cursor != null) open_index = pane.cursor;
             if (rl.keyPressedOrRepeat(rl.key_backspace)) go_up = true;
             if (command and rl.keyPressed(rl.key_a)) @memset(pane.marks[0..count], true);
             // Left and Right pick a side, taking the focus ring along.
@@ -4063,6 +4128,7 @@ pub const App = struct {
                 .rename = rl.keyPressed(rl.key_f2),
                 .delete = list_keys.delete,
                 .new_folder = rl.keyPressed(rl.key_f7),
+                .measure = space,
             };
             menu_key = list_keys.menu;
         }
@@ -4107,10 +4173,10 @@ pub const App = struct {
             if (entry.is_dir) self.drawFolderIcon(area.x + pad, icon_y) else self.drawFileIcon(area.x + pad, icon_y);
             var name_buf: [512]u8 = undefined;
             self.typo.drawCentered(self.typo.fit(&name_buf, entry.name, name_max_w, text_body), name_x, ry, row_h, text_body, theme.text);
-            if (!entry.is_dir) {
+            if (!entry.is_dir or entry.measured or measuring_here) {
                 var size_buf: [32]u8 = undefined;
-                const size_str = format.bytesZ(&size_buf, entry.size);
-                self.typo.drawCentered(size_str, size_right - self.typo.measure(size_str, text_body), ry, row_h, text_body, theme.text_dim);
+                const size_str = self.fmSizeText(&size_buf, m, folder_path, entry);
+                if (size_str.len > 0) self.typo.drawCentered(size_str, size_right - self.typo.measure(size_str, text_body), ry, row_h, text_body, theme.text_dim);
             }
             if (entry.modified > 0) {
                 var date_buf: [64]u8 = undefined;
@@ -4244,6 +4310,60 @@ pub const App = struct {
         pane.reveal = pane.cursor != null;
     }
 
+    /// Show the folder sizes measured so far in a side's list.
+    fn fmApplySizes(self: *App, pane: *FmPane) void {
+        const m = self.manager orelse return;
+        const folder = pane.folder orelse return;
+        var changed = false;
+        var buf: [std.fs.max_path_bytes]u8 = undefined;
+        for (folder.entries) |*entry| {
+            if (!entry.is_dir) continue;
+            const path = filemgr.joinBuf(&buf, folder.path, entry.name) orelse continue;
+            const size = m.sizes.get(path);
+            const measured = size != null;
+            const bytes = size orelse 0;
+            if (entry.measured == measured and entry.size == bytes) continue;
+            entry.measured = measured;
+            entry.size = bytes;
+            changed = true;
+        }
+        if (changed and pane.sort.key == .size) fmResort(pane, pane.sort);
+    }
+
+    /// Measure the selected folders (or the one under the cursor), or with
+    /// `all`, every folder listed on the active side.
+    fn fmMeasure(self: *App, all: bool) void {
+        const m = self.manager orelse return;
+        const pane = &m.panes[m.active];
+        const folder = pane.folder orelse return;
+        const shown = folder.entries[0..pane.shown];
+        var any_marked = false;
+        if (!all) {
+            for (shown, 0..) |entry, i| {
+                if (pane.marks[i] and entry.is_dir) any_marked = true;
+            }
+        }
+        var buf: [std.fs.max_path_bytes]u8 = undefined;
+        var added: usize = 0;
+        for (shown, 0..) |entry, i| {
+            // A link's folder is measured where it really lives.
+            if (!entry.is_dir or entry.is_link) continue;
+            const wanted = all or (if (any_marked) pane.marks[i] else pane.cursor == i);
+            if (!wanted) continue;
+            const path = filemgr.joinBuf(&buf, folder.path, entry.name) orelse continue;
+            if (!m.sizes.add(path)) {
+                self.notify(.failure, "Couldn't measure the folders", .{}, "Out of memory.", .{});
+                break;
+            }
+            added += 1;
+        }
+        if (added == 0) {
+            self.notify(.info, "No folders to measure", .{}, "Select one or more folders first.", .{});
+            return;
+        }
+        _ = m.sizes.poll();
+    }
+
     fn fmOpenMenu(self: *App, on_items: bool, x: f32, y: f32, keyboard: bool) void {
         const m = self.manager orelse return;
         m.menu_on_items = on_items;
@@ -4254,7 +4374,7 @@ pub const App = struct {
         m.dialog = .menu;
     }
 
-    const FmMenuAction = enum { open, open_other_side, show_in_folder, copy, move, copy_path, rename, delete, new_folder, refresh, open_here, undo_rename };
+    const FmMenuAction = enum { open, open_other_side, show_in_folder, copy, move, copy_path, rename, delete, new_folder, refresh, open_here, undo_rename, measure, measure_all };
 
     /// The File Manager's right-click menu, for the selected items or, on
     /// empty space, for the folder.
@@ -4275,7 +4395,7 @@ pub const App = struct {
         const open_here_label: [:0]const u8 = if (builtin.os.tag == .windows) "Open in File Explorer" else "Open in File Browser";
 
         const Item = struct { label: [:0]const u8, keys: [:0]const u8 = "", enabled: bool = true, action: FmMenuAction, separator_before: bool = false };
-        var item_buf: [10]Item = undefined;
+        var item_buf: [12]Item = undefined;
         var n: usize = 0;
         if (on_items) {
             const single = marked == 1;
@@ -4294,6 +4414,8 @@ pub const App = struct {
             n += 1;
             item_buf[n] = .{ .label = if (single) "Copy Path" else "Copy Paths", .action = .copy_path };
             n += 1;
+            item_buf[n] = .{ .label = "Calculate Size", .keys = "Space", .enabled = fmAnyFolderMarked(pane), .action = .measure };
+            n += 1;
             item_buf[n] = .{ .label = if (single) "Rename" else "Batch Rename", .keys = "F2", .action = .rename, .separator_before = true };
             n += 1;
             item_buf[n] = .{ .label = "Delete", .keys = "Del", .enabled = shell.recycleSupported(), .action = .delete };
@@ -4302,6 +4424,8 @@ pub const App = struct {
             item_buf[n] = .{ .label = "New Folder", .keys = "F7", .action = .new_folder };
             n += 1;
             item_buf[n] = .{ .label = "Refresh", .action = .refresh };
+            n += 1;
+            item_buf[n] = .{ .label = "Calculate Folder Sizes", .action = .measure_all };
             n += 1;
             item_buf[n] = .{ .label = "Copy Path", .action = .copy_path, .separator_before = true };
             n += 1;
@@ -4428,6 +4552,8 @@ pub const App = struct {
             .move => self.fmStartTransfer(.move),
             .copy_path => self.fmCopyPaths(m.menu_on_items),
             .rename => self.fmAskRename(),
+            .measure => self.fmMeasure(false),
+            .measure_all => self.fmMeasure(true),
             .delete => if (fmMarkedCount(pane) > 0 and shell.recycleSupported()) {
                 m.dialog = .confirm_delete;
             },
@@ -4594,6 +4720,8 @@ pub const App = struct {
     /// Reload the sides showing `dir` after a rename.
     fn fmShowRenamed(self: *App, dir: []const u8, focus_name: ?[]const u8) void {
         const m = self.manager orelse return;
+        // Renamed folders are found under their new paths.
+        m.sizes.forget();
         for (&m.panes) |*pane| {
             const folder = pane.folder orelse continue;
             if (!std.mem.eql(u8, folder.path, dir)) continue;
@@ -4891,6 +5019,9 @@ pub const App = struct {
     fn pollManagerJobs(self: *App) void {
         const m = self.manager orelse return;
         for (&m.panes) |*pane| self.fmFinishLoad(pane);
+        if (m.sizes.poll()) {
+            for (&m.panes) |*pane| self.fmApplySizes(pane);
+        }
         if (m.transfer) |run| {
             if (run.job.done.load(.acquire)) {
                 run.job.thread.join();
