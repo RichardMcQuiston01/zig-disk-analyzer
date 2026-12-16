@@ -43,6 +43,7 @@ pub const Icon = enum {
     new_folder,
     move_files,
     file_manager,
+    measure,
 
     pub fn shapes(self: Icon) []const Shape {
         return switch (self) {
@@ -81,6 +82,7 @@ pub const Icon = enum {
             .new_folder => &new_folder_shapes,
             .move_files => &move_files_shapes,
             .file_manager => &file_manager_shapes,
+            .measure => &measure_shapes,
         };
     }
 };
@@ -352,6 +354,19 @@ const file_manager_shapes = [_]Shape{
     line(0.16, 0.54, 0.40, 0.54),
     line(0.60, 0.36, 0.84, 0.36),
     line(0.60, 0.54, 0.84, 0.54),
+};
+
+// A ruler with tick marks along its top edge: measure folder sizes.
+const measure_shapes = [_]Shape{
+    line(0.06, 0.32, 0.94, 0.32),
+    line(0.94, 0.32, 0.94, 0.68),
+    line(0.94, 0.68, 0.06, 0.68),
+    line(0.06, 0.68, 0.06, 0.32),
+    line(0.22, 0.32, 0.22, 0.46),
+    line(0.36, 0.32, 0.36, 0.46),
+    line(0.50, 0.32, 0.50, 0.56),
+    line(0.64, 0.32, 0.64, 0.46),
+    line(0.78, 0.32, 0.78, 0.46),
 };
 
 // An X.

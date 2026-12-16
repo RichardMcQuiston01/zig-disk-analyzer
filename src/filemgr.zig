@@ -23,8 +23,10 @@ pub const Entry = struct {
     is_dir: bool,
     /// A link (or junction); `is_dir` says what it points to.
     is_link: bool = false,
-    /// Bytes, for files. Folders show no size.
+    /// Bytes: a file's size, or a folder's once measured.
     size: u64 = 0,
+    /// A folder whose size is known (see `folder_sizes`).
+    measured: bool = false,
     /// Unix seconds, 0 when unknown.
     modified: i64 = 0,
 };
@@ -428,6 +430,12 @@ pub fn join(gpa: std.mem.Allocator, dir: []const u8, name: []const u8) error{Out
     return std.fmt.allocPrint(gpa, "{s}{c}{s}", .{ dir, sepFor(dir), name });
 }
 
+/// `join` into `buf`, without allocating. Null if it doesn't fit.
+pub fn joinBuf(buf: []u8, dir: []const u8, name: []const u8) ?[]const u8 {
+    if (dir.len > 0 and isSep(dir[dir.len - 1])) return std.fmt.bufPrint(buf, "{s}{s}", .{ dir, name }) catch null;
+    return std.fmt.bufPrint(buf, "{s}{c}{s}", .{ dir, sepFor(dir), name }) catch null;
+}
+
 test "joining a folder and a name" {
     const gpa = std.testing.allocator;
     const cases = [_][3][]const u8{
@@ -439,6 +447,8 @@ test "joining a folder and a name" {
     for (cases) |c| {
         const joined = try join(gpa, c[0], c[1]);
         defer gpa.free(joined);
+        var buf: [64]u8 = undefined;
+        try std.testing.expectEqualStrings(joined, joinBuf(&buf, c[0], c[1]).?);
         try std.testing.expectEqualStrings(c[2], joined);
     }
 }
