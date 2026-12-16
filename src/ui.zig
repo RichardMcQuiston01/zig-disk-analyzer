@@ -3745,8 +3745,8 @@ pub const App = struct {
         const rename = self.toolButtonEnabled(&right, top, .edit, "Rename", "Rename the selected items (F2)", marked > 0);
         const delete = self.toolButtonEnabled(&right, top, .trash, "Delete", "Move the selected items to the " ++ shell.bin_name ++ " (Delete)", marked > 0 and shell.recycleSupported());
         const can_transfer = filemgr.transfer_supported and marked > 0 and loaded;
-        const move = self.toolButtonEnabled(&right, top, .move_files, "Move", if (filemgr.transfer_supported) "Move the selected items to the other side (F6)" else "Moving works on Windows for now", can_transfer);
-        const copy = self.toolButtonEnabled(&right, top, .copy, "Copy", if (filemgr.transfer_supported) "Copy the selected items to the other side (F5)" else "Copying works on Windows for now", can_transfer);
+        const move = self.toolButtonEnabled(&right, top, .move_files, "Move", if (filemgr.transfer_supported) "Move the selected items to the other side (F6)" else "Moving works on Windows, Linux and macOS", can_transfer);
+        const copy = self.toolButtonEnabled(&right, top, .copy, "Copy", if (filemgr.transfer_supported) "Copy the selected items to the other side (F5)" else "Copying works on Windows, Linux and macOS", can_transfer);
 
         // The two sides.
         const gap = self.s(12);
@@ -4836,7 +4836,7 @@ pub const App = struct {
             std.fmt.bufPrint(&what_buf, "{d} items", .{count}) catch "items";
         var buf: [512]u8 = undefined;
         const label: [:0]const u8 = if (m.drop) |drop| blk: {
-            if (!filemgr.transfer_supported) break :blk "Copying and moving work on Windows for now";
+            if (!filemgr.transfer_supported) break :blk "Copying and moving work on Windows, Linux and macOS";
             const to_folder = m.panes[drop.pane].folder orelse break :blk printZ(&buf, "{s}", .{what});
             const place = if (drop.row) |row| to_folder.entries[row].name else std.fs.path.basename(to_folder.path);
             const verb = if (fmDragOp() == .copy) "Copy" else "Move";
@@ -4858,7 +4858,7 @@ pub const App = struct {
     /// Copy or move side `from`'s selection to where it was dropped.
     fn fmDrop(self: *App, m: *Manager, from: usize, target: FmDropTarget) void {
         if (!filemgr.transfer_supported) {
-            self.notify(.info, "Copying and moving work on Windows for now", .{}, "Browsing, Rename, New Folder and Delete work everywhere.", .{});
+            self.notify(.info, "Copying and moving work on Windows, Linux and macOS", .{}, "Browsing, Rename, New Folder and Delete work everywhere.", .{});
             return;
         }
         const op = fmDragOp();

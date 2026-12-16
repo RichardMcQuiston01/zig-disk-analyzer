@@ -437,7 +437,10 @@ test "an item moves into the trash with its info file" {
     var threaded = Io.Threaded.init(gpa, .{});
     defer threaded.deinit();
     const io = threaded.io();
-    const cwd = Io.Dir.cwd();
+    // A folder of its own: these tests also run where other files import this one.
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const cwd = tmp.dir;
 
     const base = "ztmp_trash_test";
     cwd.deleteTree(io, base) catch {};

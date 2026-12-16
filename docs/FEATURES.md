@@ -410,8 +410,8 @@ The side you last clicked or tabbed to is outlined, and the buttons along the to
 
 | Button | Keys | Does |
 |---|---|---|
-| **Copy** | F5 | Copies the selected items to the folder open on the other side. Windows only. |
-| **Move** | F6 | Moves the selected items to the other side. Windows only. |
+| **Copy** | F5 | Copies the selected items to the folder open on the other side. |
+| **Move** | F6 | Moves the selected items to the other side. |
 | **Delete** | Delete | Moves the selected items to the Recycle Bin (or Trash), after asking. |
 | **Rename** | F2 | Renames the selected item. With several selected, opens [Batch Rename](#batch-rename). |
 | **New Folder** | F7 | Makes a folder here and selects it. |
@@ -421,7 +421,7 @@ The side you last clicked or tabbed to is outlined, and the buttons along the to
 
 Selecting works as in File Explorer: click an item, Ctrl+click to add or remove one, Shift+click (or Shift with the arrow keys) to select a range, and Ctrl+A to select everything. Double-click or Enter opens a folder, or opens a file in its usual app. Backspace goes up a folder. Tab switches between the two sides, and Left and Right pick the left or right side. Shift+Tab goes back through the buttons.
 
-**Drag and drop.** Drag selected items onto the other side to move them into its folder, or onto a folder (on either side) to move them into it. Hold Ctrl (Cmd on macOS) as you let go to copy instead. A label by the mouse says what will happen, and the place they'll go is outlined. Press Esc, or let go anywhere else, to cancel. Drag and drop asks about names already taken, just like **Copy** and **Move**. Windows only, for now.
+**Drag and drop.** Drag selected items onto the other side to move them into its folder, or onto a folder (on either side) to move them into it. Hold Ctrl (Cmd on macOS) as you let go to copy instead. A label by the mouse says what will happen, and the place they'll go is outlined. Press Esc, or let go anywhere else, to cancel. Drag and drop asks about names already taken, just like **Copy** and **Move**.
 
 **Right-click menu.** Right-click an item, or press Shift+F10 or the Menu key, for:
 
@@ -442,9 +442,9 @@ A right-click on an item that isn't selected selects just that item first. A rig
 - **Keep both**: copy it under a new name, such as `report (2).pdf`.
 - **Skip**: leave it out.
 
-Tick **Do the same for the other N** to answer once for the rest. Links (junctions and symbolic links) are not copied or followed. When something can't be copied, the rest still goes, and the summary says what was left behind.
+Tick **Do the same for the other N** to answer once for the rest. On Windows, links (junctions and symbolic links) are not copied or followed. On Linux and macOS, a link is copied as a link that points to the same place; what it points to is not copied. A copied file keeps its permissions and its date changed. When something can't be copied, the rest still goes, and the summary says what was left behind.
 
-On Linux and macOS, Copy and Move are not available yet. Browsing, Rename, Batch Rename, New Folder and Delete work everywhere.
+Everything in the File Manager works on Windows, Linux and macOS.
 
 ### Batch Rename
 
