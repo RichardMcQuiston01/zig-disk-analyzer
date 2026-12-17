@@ -105,6 +105,8 @@ The Store version is an MSIX package. Microsoft signs it when it is uploaded, so
 
    Without these, the package gets a placeholder identity that the Store rejects.
 
+   Repository secrets with the same names work too. These values aren't secret, since they end up inside the package, but the workflows read either.
+
 4. **Build a package.** Push a release tag, or run the **Packaging** workflow from the **Actions** tab (**Run workflow**). Download the `packages` artifact; it has `DiskMosaic-vX.Y.Z-x64.msix`.
 
 ### The First Submission
