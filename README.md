@@ -32,7 +32,7 @@ Windows is the main target, and it also runs on Linux.
 Windows users can skip building. Open the [Releases page](https://github.com/RichardMcQuiston01/zig-disk-analyzer/releases), download the newest `DiskMosaic-...-windows-x64.zip`, unzip it anywhere, and run `diskmosaic.exe`.
 There is no installer, and nothing is added to the system.
 
-DiskMosaic is also coming soon to the Microsoft Store, as **DiskMosaic Disk Analyzer**, for $2.99. It's the same app. The Store version is signed by Microsoft, so there's no SmartScreen warning, and it updates on its own. See [Support DiskMosaic](#support-diskmosaic).
+DiskMosaic is also on the [Microsoft Store](https://apps.microsoft.com/detail/9NZ4DB9760R0), as **DiskMosaic Disk Analyzer**, for $2.99. It's the same app. The Store version is signed by Microsoft, so there's no SmartScreen warning, and it updates on its own. See [Support DiskMosaic](#support-diskmosaic).
 
 #### Windows SmartScreen
 
@@ -96,7 +96,7 @@ DiskMosaic is free, and every feature is included. If it has helped you, you can
 
 You can also leave a one-time tip on [my Ko-fi page](https://ko-fi.com/P1V529Z7ZP).
 
-Soon you'll also be able to buy it on the Microsoft Store, as **DiskMosaic Disk Analyzer**, for $2.99. That pays for the same app, installed and kept up to date by the Store, with no SmartScreen warning.
+You can also buy it on the [Microsoft Store](https://apps.microsoft.com/detail/9NZ4DB9760R0), as **DiskMosaic Disk Analyzer**, for $2.99. That pays for the same app, installed and kept up to date by the Store, with no SmartScreen warning.
 
 [Back to Top](#table-of-contents)
 

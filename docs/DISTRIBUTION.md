@@ -13,7 +13,7 @@ DiskMosaic is published in four places. They all get the same app with the same 
 | GitHub Releases (zip) | Free | Automatic when a version tag is pushed |
 | [Ko-fi](https://ko-fi.com/s/e2677a1b6c) (zip) | Pay what you want | Upload the release zip by hand |
 | winget | Free | The first version by hand, then automatic |
-| Microsoft Store | $2.99 | Upload the MSIX package to Partner Center by hand |
+| [Microsoft Store](https://apps.microsoft.com/detail/9NZ4DB9760R0) | $2.99 | Upload the MSIX package to Partner Center by hand |
 
 The files for winget and the Store are in `packaging/`:
 
