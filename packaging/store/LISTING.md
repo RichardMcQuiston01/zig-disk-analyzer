@@ -104,6 +104,18 @@ All 1920 x 1080 PNG, in `packaging/store/screenshots/`. Each caption is up to 20
 | `04-file-types.png` | See how much space video, games, archives and other kinds of files use. |
 | `05-file-manager.png` | A two-pane File Manager with folder sizes, copy, move and batch rename. |
 
+## Logos and box art
+
+In `packaging/store/logos/`, made from `assets/diskmosaic.png`. All are optional in Partner Center, but box art is what the Store shows on its own pages and in search.
+
+| File | Partner Center field |
+|---|---|
+| `box-art-2160x2160.png` | 1:1 Box art (2160 x 2160). Use `box-art-1080x1080.png` if the larger one is refused |
+| `poster-art-1440x2160.png` | 2:3 Poster art (1440 x 2160) |
+| `store-logo-300x300.png` | Store logo (300 x 300), transparent corners |
+
+`packaging/msix/Assets/StoreLogo.png` (50 x 50) is the logo inside the package, not one of these.
+
 ## Other fields
 
 | Field | Value |
