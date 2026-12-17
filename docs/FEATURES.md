@@ -515,7 +515,7 @@ Refresh the folder before exporting if you changed files since the scan.
 - On Windows, the app lists every drive letter from `A:\` to `Z:\` that it can open.
 - On Linux, it lists `/` plus any folders under `/media` and `/mnt`.
 - On macOS, it also lists the folders under `/Volumes`.
-- A banner along the bottom links to the DiskMosaic page on Ko-fi, where you can support the app. It is taller for the first few seconds after the app starts, then shrinks.
+- A banner along the bottom links to the DiskMosaic page on Ko-fi, where you can support the app. It is taller for the first few seconds after the app starts, then shrinks. The Microsoft Store version doesn't show it.
 - The drive buttons grow when there are only a few drives and shrink when there are many, so they fit the window.
 - Each drive button shows a **Scan** icon on the right (or the word **Scan**, following **Button type** in Settings). Clicking anywhere on the button starts the scan.
 - Under the drive letter, **Last scanned** says when that drive was last scanned all the way through: **Today, 3:05 PM**, **Yesterday, 9:12 AM**, a date such as **Dec 4, 2026**, or **Never**. A cancelled scan and **Rescan Folder** don't change it. On Windows the time is local time; on Linux and macOS it is UTC.

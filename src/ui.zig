@@ -1413,9 +1413,17 @@ pub const App = struct {
         return layout.bannerExpansion(rl.time(), footer_hold_seconds, footer_shrink_seconds);
     }
 
+    /// Whether to show the Ko-fi banner. The Store build leaves it out:
+    /// the Store doesn't allow payment links outside its own.
+    fn showFooter() bool {
+        return !app_paths.isPackaged();
+    }
+
     /// Height of the support banner along the bottom of the window. The
-    /// screens above it use this too, so they resize as it settles.
+    /// screens above it use this too, so they resize as it settles. Zero
+    /// when the banner is hidden.
     fn footerHeight(self: *const App) f32 {
+        if (!showFooter()) return 0;
         const extra = (base_footer_tall_h - base_footer_h) * footerExpansion();
         return @round(self.s(base_footer_h + extra));
     }
@@ -1424,6 +1432,7 @@ pub const App = struct {
     /// browser. Drawn under any open dialog, so it dims and stops reacting
     /// to clicks along with the rest of the screen.
     fn drawFooter(self: *App) void {
+        if (!showFooter()) return;
         const sw: f32 = @floatFromInt(rl.screenWidth());
         const sh: f32 = @floatFromInt(rl.screenHeight());
         const h = self.footerHeight();
