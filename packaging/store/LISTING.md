@@ -5,7 +5,9 @@ Character counts follow the Store limits.
 
 ## Product name
 
-DiskMosaic
+DiskMosaic Disk Analyzer
+
+This is the name reserved in Partner Center, and the package's `DisplayName` in `packaging/msix/AppxManifest.xml`. Plain "DiskMosaic" was taken. The app itself, and its Start menu entry, are still called DiskMosaic.
 
 ## Short description
 
