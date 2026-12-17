@@ -94,22 +94,24 @@ The Store version is an MSIX package. Microsoft signs it when it is uploaded, so
 ### Setting Up
 
 1. **Partner Center account.** Sign up as an individual developer at [Partner Center](https://partner.microsoft.com/dashboard). Individual accounts are free.
-2. **Reserve the name.** In Partner Center, go to **Apps and games > New product > MSIX or PWA app**, and reserve **DiskMosaic**.
+2. **Reserve the name.** In Partner Center, go to **Apps and games > New product > MSIX or PWA app**, and reserve **DiskMosaic Disk Analyzer**. Plain "DiskMosaic" was already taken. `packaging/msix/AppxManifest.xml` uses this name as the package `DisplayName`, which must match the reserved name exactly; change both together. The Start menu still shows "DiskMosaic".
 3. **Copy the identity.** Open the app's **Product identity** page. It shows three values. In this repository, go to **Settings > Secrets and variables > Actions > Variables**, and add each one as a repository variable:
 
    | Product identity field | Repository variable | Looks like |
    |---|---|---|
-   | Package/Identity/Name | `MSIX_IDENTITY_NAME` | `12345RichardMcQuiston.DiskMosaic` |
+   | Package/Identity/Name | `MSIX_IDENTITY_NAME` | `12345RichardMcQuiston.DiskMosaicDiskAnalyzer` |
    | Package/Identity/Publisher | `MSIX_PUBLISHER` | `CN=ABCD1234-...` |
    | Package/Properties/PublisherDisplayName | `MSIX_PUBLISHER_DISPLAY_NAME` | `Richard McQuiston` |
 
    Without these, the package gets a placeholder identity that the Store rejects.
 
+   Repository secrets with the same names work too. These values aren't secret, since they end up inside the package, but the workflows read either.
+
 4. **Build a package.** Push a release tag, or run the **Packaging** workflow from the **Actions** tab (**Run workflow**). Download the `packages` artifact; it has `DiskMosaic-vX.Y.Z-x64.msix`.
 
 ### The First Submission
 
-In Partner Center, start a submission for DiskMosaic and fill in each section:
+In Partner Center, start a submission for DiskMosaic Disk Analyzer and fill in each section:
 
 - **Pricing and availability:** pick the price, for example $2.99 to $4.99. A free trial is optional.
 - **Properties:** the category is **Utilities + tools**. For the privacy policy, link to [PRIVACY.md](../PRIVACY.md) on GitHub.

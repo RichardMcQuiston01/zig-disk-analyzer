@@ -18,7 +18,10 @@
     ProcessorArchitecture="x64" />
 
   <Properties>
-    <DisplayName>DiskMosaic</DisplayName>
+    <!-- Must match the name reserved in Partner Center exactly. Plain
+         "DiskMosaic" was already taken. The Start menu entry below keeps
+         the short name. -->
+    <DisplayName>DiskMosaic Disk Analyzer</DisplayName>
     <PublisherDisplayName>{{PUBLISHER_DISPLAY_NAME}}</PublisherDisplayName>
     <Logo>Assets\StoreLogo.png</Logo>
   </Properties>
