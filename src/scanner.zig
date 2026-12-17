@@ -760,7 +760,10 @@ test "rescan re-reads one folder and leaves the rest alone" {
 
     //   root/{keep.bin=100, sub/{a.bin=40, deep/{b.jpg=7}}}
     const base = "ztmp_scanner_rescan";
-    var cwd = Io.Dir.cwd();
+    // A folder of its own: these tests also run where other files import this one.
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var cwd = tmp.dir;
     cwd.deleteTree(io, base) catch {};
     defer cwd.deleteTree(io, base) catch {};
     try cwd.createDirPath(io, base ++ "/sub/deep");
@@ -846,7 +849,10 @@ test "removeNode keeps every total consistent" {
 
     //   root/{keep.bin=100, sub/{a.bin=40, deep/{b.bin=7}}}
     const base = "ztmp_scanner_remove";
-    var cwd = Io.Dir.cwd();
+    // A folder of its own: these tests also run where other files import this one.
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var cwd = tmp.dir;
     cwd.deleteTree(io, base) catch {};
     defer cwd.deleteTree(io, base) catch {};
     try cwd.createDirPath(io, base ++ "/sub/deep");
@@ -893,7 +899,10 @@ test "a folder abandoned mid-scan takes no more entries and can be removed" {
     const io = threaded.io();
 
     const base = "ztmp_scanner_abandon";
-    var cwd = Io.Dir.cwd();
+    // A folder of its own: these tests also run where other files import this one.
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var cwd = tmp.dir;
     cwd.deleteTree(io, base) catch {};
     defer cwd.deleteTree(io, base) catch {};
     try cwd.createDirPath(io, base);
@@ -957,7 +966,10 @@ test "deleting folders while the scan runs keeps every total consistent" {
 
     // 30 folders of 4 subfolders of 10 files each.
     const base = "ztmp_scanner_delete_live";
-    var cwd = Io.Dir.cwd();
+    // A folder of its own: these tests also run where other files import this one.
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var cwd = tmp.dir;
     cwd.deleteTree(io, base) catch {};
     defer cwd.deleteTree(io, base) catch {};
     var name_buf: [96]u8 = undefined;
@@ -1048,7 +1060,10 @@ test "scanner aggregates a known tree" {
     const io = threaded.io();
 
     const base = "ztmp_scanner_test";
-    var cwd = Io.Dir.cwd();
+    // A folder of its own: these tests also run where other files import this one.
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var cwd = tmp.dir;
     cwd.deleteTree(io, base) catch {};
     try cwd.createDirPath(io, base ++ "/sub/deep");
     defer cwd.deleteTree(io, base) catch {};
@@ -1110,7 +1125,10 @@ test "snapshot sizes stay consistent while the tree is growing" {
 
     // A tree big enough that we can sample it mid-scan.
     const base = "ztmp_scanner_live";
-    var cwd = Io.Dir.cwd();
+    // A folder of its own: these tests also run where other files import this one.
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var cwd = tmp.dir;
     cwd.deleteTree(io, base) catch {};
     defer cwd.deleteTree(io, base) catch {};
     var name_buf: [64]u8 = undefined;

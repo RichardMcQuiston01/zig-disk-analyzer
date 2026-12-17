@@ -2,7 +2,8 @@
 //! create items, on worker threads where the work can take a while.
 //!
 //! Listing, rename, new folder and delete work everywhere. Copy and move
-//! use the Win32 copy functions and run on Windows only for now.
+//! use the Win32 copy functions on Windows, and plain file reads and
+//! writes on Linux and macOS.
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -14,7 +15,7 @@ const search = @import("search.zig");
 const is_windows = builtin.os.tag == .windows;
 
 /// Whether this build can copy and move files.
-pub const transfer_supported = is_windows;
+pub const transfer_supported = is_windows or builtin.os.tag == .linux or builtin.os.tag.isDarwin();
 
 // --- listing --------------------------------------------------------------------
 
@@ -700,12 +701,7 @@ pub const Transfer = struct {
 
     pub fn run(self: *Transfer) void {
         defer self.done.store(true, .release);
-        if (!is_windows) {
-            self.failed = @intCast(self.items.len);
-            self.first_code = 50;
-            return;
-        }
-        windows.run(self);
+        if (is_windows) windows.run(self) else unix.run(self);
     }
 
     fn fail(self: *Transfer, index: usize, code: u32) void {
@@ -717,13 +713,266 @@ pub const Transfer = struct {
     }
 };
 
-/// What a Win32 error code means, after a copy or move.
+/// What an error code means, after a copy or move. Codes are Win32's;
+/// on Linux and macOS, errors are given the matching Win32 code.
 pub fn describeError(code: u32) []const u8 {
     return switch (code) {
+        8 => "there wasn't enough memory",
         17 => "it can't be moved to another drive this way",
-        else => relocate.describeError(code),
+        19 => "the drive is read-only",
+        else => if (!is_windows and code == unix.unknown_code) "the system reported an error" else relocate.describeError(code),
     };
 }
+
+/// Copy and move on Linux and macOS. Files are copied in chunks, so the
+/// progress bar moves and Cancel stops mid-file. Links are copied as links,
+/// never followed.
+const unix = struct {
+    const chunk_len = 1 << 20;
+    /// Not a Win32 code: an error with no closer match.
+    const unknown_code: u32 = 0xFFFF_0001;
+
+    /// The Win32 code nearest to `err`, for `describeError`.
+    fn codeOf(err: anyerror) u32 {
+        return switch (err) {
+            error.FileNotFound, error.NotDir => 2,
+            error.AccessDenied, error.PermissionDenied, error.FileBusy, error.IsDir => 5,
+            error.NoSpaceLeft, error.DiskQuota => 112,
+            error.PathAlreadyExists, error.DirNotEmpty => 80,
+            error.NameTooLong => 206,
+            error.ReadOnlyFileSystem => 19,
+            error.OutOfMemory, error.SystemResources => 8,
+            error.InputOutput, error.HardwareFailure => 23,
+            error.CrossDevice => 17,
+            else => unknown_code,
+        };
+    }
+
+    fn run(t: *Transfer) void {
+        const buf = t.gpa.alloc(u8, chunk_len) catch {
+            t.fail(0, 8);
+            return;
+        };
+        defer t.gpa.free(buf);
+
+        // Count first, for the progress bar.
+        for (t.items) |*item| {
+            if (item.resolution == .skip) continue;
+            if (item.is_dir and !item.is_link) {
+                var files: u64 = 0;
+                var bytes: u64 = 0;
+                count(t, item.source, &files, &bytes);
+                item.bytes = bytes;
+                _ = t.expected_files.fetchAdd(files, .acq_rel);
+            } else {
+                _ = t.expected_files.fetchAdd(1, .acq_rel);
+            }
+            _ = t.expected_bytes.fetchAdd(item.bytes, .acq_rel);
+            if (t.isCancelled()) break;
+        }
+        t.phase.store(@intFromEnum(Phase.working), .release);
+
+        const cwd = Io.Dir.cwd();
+        var name_buf: [512]u8 = undefined;
+        for (t.items, 0..) |item, index| {
+            if (t.isCancelled()) {
+                t.cancelled = true;
+                return;
+            }
+            t.current_item.store(index, .release);
+            if (item.resolution == .skip) {
+                t.skipped += 1;
+                continue;
+            }
+            const name = if (item.resolution == .keep_both)
+                freeName(t.gpa, t.io, &name_buf, t.destination, item.name, item.is_dir) orelse {
+                    t.fail(index, 206);
+                    continue;
+                }
+            else
+                item.name;
+            const target = join(t.gpa, t.destination, name) catch {
+                t.fail(index, 8);
+                continue;
+            };
+            defer t.gpa.free(target);
+            const replace = item.resolution == .replace;
+            const failures_before = t.failed;
+            if (t.op == .move and moveInPlace(t, item, target, replace)) {
+                t.finished += 1;
+                continue;
+            }
+            const ok = if (item.is_link)
+                copyLink(t, index, item.source, target, replace)
+            else if (item.is_dir)
+                copyFolder(t, index, item.source, target, replace, buf)
+            else
+                copyFile(t, index, item.source, target, replace, buf);
+            if (t.isCancelled()) {
+                t.cancelled = true;
+                return;
+            }
+            if (!ok or t.failed != failures_before) continue;
+            if (t.op == .move) {
+                if (item.is_dir and !item.is_link) {
+                    cwd.deleteTree(t.io, item.source) catch {
+                        t.leftovers += 1;
+                    };
+                } else {
+                    cwd.deleteFile(t.io, item.source) catch {
+                        t.leftovers += 1;
+                    };
+                }
+            }
+            t.finished += 1;
+        }
+    }
+
+    /// Add up the files and bytes in a folder, not following links.
+    fn count(t: *Transfer, path: []const u8, files: *u64, bytes: *u64) void {
+        var dir = Io.Dir.openDirAbsolute(t.io, path, .{ .iterate = true, .follow_symlinks = false }) catch return;
+        defer dir.close(t.io);
+        var it = dir.iterate();
+        while (true) {
+            if (t.isCancelled()) return;
+            const entry = (it.next(t.io) catch return) orelse return;
+            switch (entry.kind) {
+                .directory => {
+                    const inner = join(t.gpa, path, entry.name) catch continue;
+                    defer t.gpa.free(inner);
+                    count(t, inner, files, bytes);
+                },
+                .file => {
+                    files.* += 1;
+                    if (dir.statFile(t.io, entry.name, .{ .follow_symlinks = false })) |st| bytes.* += st.size else |_| {}
+                },
+                .sym_link => files.* += 1,
+                else => {},
+            }
+        }
+    }
+
+    /// A move on the same drive is a rename. Returns false to copy instead:
+    /// across drives, or a folder that merges into one already there.
+    fn moveInPlace(t: *Transfer, item: Item, target: []const u8, replace: bool) bool {
+        // A rename replaces a file silently, so only when asked to.
+        if (!replace and exists(t.io, target)) return false;
+        if (replace and item.is_dir and !item.is_link and exists(t.io, target)) return false;
+        const cwd = Io.Dir.cwd();
+        Io.Dir.rename(cwd, item.source, cwd, target, t.io) catch return false;
+        _ = t.files_done.fetchAdd(1, .acq_rel);
+        _ = t.bytes_done.fetchAdd(item.bytes, .acq_rel);
+        return true;
+    }
+
+    /// Copy the file at `from` to `to`, keeping its permissions and date.
+    fn copyFile(t: *Transfer, index: usize, from: []const u8, to: []const u8, replace: bool, buf: []u8) bool {
+        const cwd = Io.Dir.cwd();
+        t.current_bytes.store(0, .release);
+        const source = cwd.openFile(t.io, from, .{}) catch |err| {
+            t.fail(index, codeOf(err));
+            return false;
+        };
+        defer source.close(t.io);
+        const st = source.stat(t.io) catch |err| {
+            t.fail(index, codeOf(err));
+            return false;
+        };
+        // Replacing: remove the old file first, so a read-only one goes too.
+        if (replace) cwd.deleteFile(t.io, to) catch {};
+        const dest = cwd.createFile(t.io, to, .{ .exclusive = true, .permissions = st.permissions }) catch |err| {
+            t.fail(index, codeOf(err));
+            return false;
+        };
+        var copied: u64 = 0;
+        const result: anyerror!void = while (true) {
+            if (t.isCancelled()) break error.Canceled;
+            const n = source.readStreaming(t.io, &.{buf}) catch |err| switch (err) {
+                error.EndOfStream => break {},
+                else => break err,
+            };
+            if (n == 0) break {};
+            dest.writeStreamingAll(t.io, buf[0..n]) catch |err| break err;
+            copied += n;
+            t.current_bytes.store(copied, .release);
+        };
+        if (result) |_| {
+            dest.setTimestamps(t.io, .{ .modify_timestamp = .{ .new = st.mtime } }) catch {};
+        } else |_| {}
+        dest.close(t.io);
+        t.current_bytes.store(0, .release);
+        result catch |err| {
+            // Don't leave half a file behind.
+            cwd.deleteFile(t.io, to) catch {};
+            if (err != error.Canceled) t.fail(index, codeOf(err));
+            return false;
+        };
+        _ = t.bytes_done.fetchAdd(copied, .acq_rel);
+        _ = t.files_done.fetchAdd(1, .acq_rel);
+        return true;
+    }
+
+    /// Make a link at `to` that points where the link at `from` does.
+    fn copyLink(t: *Transfer, index: usize, from: []const u8, to: []const u8, replace: bool) bool {
+        const cwd = Io.Dir.cwd();
+        var target_buf: [std.fs.max_path_bytes]u8 = undefined;
+        const len = cwd.readLink(t.io, from, &target_buf) catch |err| {
+            t.fail(index, codeOf(err));
+            return false;
+        };
+        if (replace) cwd.deleteFile(t.io, to) catch {};
+        cwd.symLink(t.io, target_buf[0..len], to, .{}) catch |err| {
+            t.fail(index, codeOf(err));
+            return false;
+        };
+        _ = t.files_done.fetchAdd(1, .acq_rel);
+        return true;
+    }
+
+    /// Copy the folder at `from` to `to`, merging into a folder already
+    /// there. Carries on past files that fail, counting them.
+    fn copyFolder(t: *Transfer, index: usize, from: []const u8, to: []const u8, replace: bool, buf: []u8) bool {
+        const cwd = Io.Dir.cwd();
+        const permissions: Io.File.Permissions = if (cwd.statFile(t.io, from, .{ .follow_symlinks = false })) |st| st.permissions else |_| .default_dir;
+        cwd.createDir(t.io, to, permissions) catch |err| {
+            if (!(replace and err == error.PathAlreadyExists)) {
+                t.fail(index, codeOf(err));
+                return false;
+            }
+        };
+        var dir = Io.Dir.openDirAbsolute(t.io, from, .{ .iterate = true, .follow_symlinks = false }) catch |err| {
+            t.fail(index, codeOf(err));
+            return false;
+        };
+        defer dir.close(t.io);
+        var it = dir.iterate();
+        while (true) {
+            if (t.isCancelled()) return false;
+            const entry = (it.next(t.io) catch |err| {
+                t.fail(index, codeOf(err));
+                return false;
+            }) orelse break;
+            const inner_from = join(t.gpa, from, entry.name) catch {
+                t.fail(index, 8);
+                continue;
+            };
+            defer t.gpa.free(inner_from);
+            const inner_to = join(t.gpa, to, entry.name) catch {
+                t.fail(index, 8);
+                continue;
+            };
+            defer t.gpa.free(inner_to);
+            switch (entry.kind) {
+                .directory => _ = copyFolder(t, index, inner_from, inner_to, replace, buf),
+                .file => _ = copyFile(t, index, inner_from, inner_to, replace, buf),
+                .sym_link => _ = copyLink(t, index, inner_from, inner_to, replace),
+                // Pipes, sockets and devices aren't files to copy.
+                else => {},
+            }
+        }
+        return true;
+    }
+};
 
 const windows = struct {
     const w = struct {
@@ -944,7 +1193,10 @@ test "list, rename and make a folder on disk" {
     const io = threaded.io();
 
     const base = "ztmp_filemgr_test";
-    var cwd = Io.Dir.cwd();
+    // A folder of its own: these tests also run where other files import this one.
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var cwd = tmp.dir;
     cwd.deleteTree(io, base) catch {};
     try cwd.createDirPath(io, base ++ "/Photos");
     defer cwd.deleteTree(io, base) catch {};
@@ -976,4 +1228,70 @@ test "list, rename and make a folder on disk" {
     try std.testing.expectEqual(@as(usize, 3), folder.entries.len);
     try std.testing.expectEqualStrings("New folder", folder.entries[0].name);
     try std.testing.expectEqualStrings("todo.txt", folder.entries[2].name);
+}
+
+test "copy and move on disk" {
+    if (!transfer_supported or is_windows) return error.SkipZigTest;
+    const gpa = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(io, "from/photos/2025");
+    try tmp.dir.createDirPath(io, "to");
+    try tmp.dir.writeFile(io, .{ .sub_path = "from/notes.txt", .data = "hello" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "from/photos/a.jpg", .data = "12345678" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "from/photos/2025/b.jpg", .data = "123" });
+    try tmp.dir.symLink(io, "a.jpg", "from/photos/latest.jpg", .{});
+    const root = try tmp.dir.realPathFileAlloc(io, ".", gpa);
+    defer gpa.free(root);
+    const from = try std.fs.path.join(gpa, &.{ root, "from" });
+    defer gpa.free(from);
+    const to = try std.fs.path.join(gpa, &.{ root, "to" });
+    defer gpa.free(to);
+    const notes = try std.fs.path.join(gpa, &.{ from, "notes.txt" });
+    defer gpa.free(notes);
+    const photos = try std.fs.path.join(gpa, &.{ from, "photos" });
+    defer gpa.free(photos);
+
+    // Copy a file and a folder.
+    var items = [_]Item{
+        .{ .source = notes, .name = "notes.txt", .is_dir = false, .is_link = false, .bytes = 5 },
+        .{ .source = photos, .name = "photos", .is_dir = true, .is_link = false },
+    };
+    var copy: Transfer = .{ .gpa = gpa, .io = io, .op = .copy, .items = &items, .destination = to };
+    copy.run();
+    try std.testing.expectEqual(@as(u32, 2), copy.finished);
+    try std.testing.expectEqual(@as(u32, 0), copy.failed);
+    try std.testing.expectEqual(@as(u64, 16), copy.expected_bytes.load(.acquire));
+    try std.testing.expectEqual(@as(u64, 4), copy.files_done.load(.acquire));
+    var buf: [64]u8 = undefined;
+    try std.testing.expectEqualStrings("hello", try tmp.dir.readFile(io, "to/notes.txt", &buf));
+    try std.testing.expectEqualStrings("123", try tmp.dir.readFile(io, "to/photos/2025/b.jpg", &buf));
+    // The link is copied as a link.
+    try std.testing.expectEqualStrings("a.jpg", buf[0..try tmp.dir.readLink(io, "to/photos/latest.jpg", &buf)]);
+    // The originals are still there.
+    try tmp.dir.access(io, "from/photos/a.jpg", .{});
+
+    // Copy the file again, keeping both, then move it over the copy.
+    items[0].resolution = .keep_both;
+    var again: Transfer = .{ .gpa = gpa, .io = io, .op = .copy, .items = items[0..1], .destination = to };
+    again.run();
+    try std.testing.expectEqualStrings("hello", try tmp.dir.readFile(io, "to/notes (2).txt", &buf));
+    try tmp.dir.writeFile(io, .{ .sub_path = "from/notes.txt", .data = "changed" });
+    items[0].resolution = .replace;
+    var move: Transfer = .{ .gpa = gpa, .io = io, .op = .move, .items = items[0..1], .destination = to };
+    move.run();
+    try std.testing.expectEqual(@as(u32, 1), move.finished);
+    try std.testing.expectEqualStrings("changed", try tmp.dir.readFile(io, "to/notes.txt", &buf));
+    try std.testing.expectError(error.FileNotFound, tmp.dir.access(io, "from/notes.txt", .{}));
+
+    // Moving a folder onto one already there merges them.
+    try tmp.dir.writeFile(io, .{ .sub_path = "from/photos/c.jpg", .data = "c" });
+    items[1].resolution = .replace;
+    var merge: Transfer = .{ .gpa = gpa, .io = io, .op = .move, .items = items[1..2], .destination = to };
+    merge.run();
+    try std.testing.expectEqual(@as(u32, 0), merge.failed);
+    try std.testing.expectEqual(@as(u64, 0), merge.leftovers);
+    try std.testing.expectEqualStrings("c", try tmp.dir.readFile(io, "to/photos/c.jpg", &buf));
+    try std.testing.expectError(error.FileNotFound, tmp.dir.access(io, "from/photos", .{}));
 }
