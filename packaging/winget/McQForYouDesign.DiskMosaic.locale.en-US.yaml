@@ -1,8 +1,8 @@
 # yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.6.0.schema.json
-PackageIdentifier: RichardMcQuiston.DiskMosaic
+PackageIdentifier: McQForYouDesign.DiskMosaic
 PackageVersion: {{VERSION}}
 PackageLocale: en-US
-Publisher: Richard McQuiston
+Publisher: McQ For You Design
 PublisherUrl: https://richardmcquiston.com/
 PublisherSupportUrl: https://github.com/RichardMcQuiston01/zig-disk-analyzer/issues
 Author: Richard McQuiston
@@ -10,7 +10,7 @@ PackageName: DiskMosaic
 PackageUrl: https://github.com/RichardMcQuiston01/zig-disk-analyzer
 License: Apache-2.0
 LicenseUrl: https://github.com/RichardMcQuiston01/zig-disk-analyzer/blob/main/LICENSE
-Copyright: Copyright (c) 2026 Richard McQuiston
+Copyright: Copyright (c) 2026 McQ For You Design
 ShortDescription: See what is using the space on your drives, as a sorted list and a treemap.
 Description: |-
   DiskMosaic scans a drive in the background and shows what is using the space, as a sorted list and a treemap that fill in live.

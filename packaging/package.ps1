@@ -23,7 +23,7 @@ param(
     # that can be checked but not uploaded.
     [string] $IdentityName = "DiskMosaic.Placeholder",
     [string] $Publisher = "CN=Placeholder",
-    [string] $PublisherDisplayName = "Richard McQuiston",
+    [string] $PublisherDisplayName = "McQ For You Design",
     # The release zip and where it is published, for the winget manifests.
     [string] $ZipPath = "",
     [string] $ZipUrl = "",
@@ -92,7 +92,7 @@ if (-not $SkipPack) {
 
 if ($ZipPath -and $ZipUrl) {
     $sha = (Get-FileHash -Algorithm SHA256 $ZipPath).Hash
-    $wingetDir = Join-Path $OutDir "winget/manifests/r/RichardMcQuiston/DiskMosaic/$Version"
+    $wingetDir = Join-Path $OutDir "winget/manifests/m/McQForYouDesign/DiskMosaic/$Version"
     New-Item -ItemType Directory -Force -Path $wingetDir | Out-Null
     $values = @{
         VERSION      = $Version

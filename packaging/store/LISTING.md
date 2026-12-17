@@ -113,7 +113,7 @@ All 1920 x 1080 PNG, in `packaging/store/screenshots/`. Each caption is up to 20
 | Privacy policy URL | https://github.com/RichardMcQuiston01/zig-disk-analyzer/blob/main/PRIVACY.md |
 | Website | https://github.com/RichardMcQuiston01/zig-disk-analyzer |
 | Support contact | https://github.com/RichardMcQuiston01/zig-disk-analyzer/issues |
-| Copyright and trademark info | © 2026 Richard McQuiston |
+| Copyright and trademark info | © 2026 McQ For You Design |
 | Age rating questionnaire | No user interaction, no shared location, no purchases. Expect a rating of 3+ / Everyone. |
 | System requirements | Windows 10 version 1809 or later, x64 |
 | Pricing | Free |

@@ -55,13 +55,13 @@ winget install diskmosaic
 
 winget installs the zip as a portable app. It unzips it to `%LOCALAPPDATA%\Microsoft\WinGet\Packages\` and adds a `diskmosaic` command, so the app starts from the Run box (Win+R) or a terminal. winget doesn't add a Start menu shortcut for portable apps.
 
-The package ID is `RichardMcQuiston.DiskMosaic`.
+The package ID is `McQForYouDesign.DiskMosaic`, and the publisher is McQ For You Design, the same as in the Store.
 
 ### The First Version
 
 Microsoft reviews the first version by hand, so submit it yourself:
 
-1. Push a release tag. Then download the `packages` artifact from that **Release** workflow run and unzip it. The manifests are in `winget/manifests/r/RichardMcQuiston/DiskMosaic/<version>/`.
+1. Push a release tag. Then download the `packages` artifact from that **Release** workflow run and unzip it. The manifests are in `winget/manifests/m/McQForYouDesign/DiskMosaic/<version>/`.
 2. Optional: on a Windows PC, test the manifests before submitting:
 
    ```powershell
@@ -69,11 +69,11 @@ Microsoft reviews the first version by hand, so submit it yourself:
    ```
 
    ```powershell
-   winget install --manifest .\winget\manifests\r\RichardMcQuiston\DiskMosaic\<version>
+   winget install --manifest .\winget\manifests\m\McQForYouDesign\DiskMosaic\<version>
    ```
 
 3. Fork [microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs) on GitHub.
-4. In your fork, add the three manifest files at the same path, `manifests/r/RichardMcQuiston/DiskMosaic/<version>/`.
+4. In your fork, add the three manifest files at the same path, `manifests/m/McQForYouDesign/DiskMosaic/<version>/`.
 5. Open a pull request to `microsoft/winget-pkgs`. Their bots check the manifests, install the app in a test machine and scan it. Then a moderator merges it, which can take a few days.
 
 ### Later Versions
@@ -99,9 +99,9 @@ The Store version is an MSIX package. Microsoft signs it when it is uploaded, so
 
    | Product identity field | Repository variable | Looks like |
    |---|---|---|
-   | Package/Identity/Name | `MSIX_IDENTITY_NAME` | `12345RichardMcQuiston.DiskMosaicDiskAnalyzer` |
+   | Package/Identity/Name | `MSIX_IDENTITY_NAME` | `McQForYouDesign.DiskMosaicDiskAnalyzer` |
    | Package/Identity/Publisher | `MSIX_PUBLISHER` | `CN=ABCD1234-...` |
-   | Package/Properties/PublisherDisplayName | `MSIX_PUBLISHER_DISPLAY_NAME` | `Richard McQuiston` |
+   | Package/Properties/PublisherDisplayName | `MSIX_PUBLISHER_DISPLAY_NAME` | `McQ For You Design` |
 
    Without these, the package gets a placeholder identity that the Store rejects.
 
