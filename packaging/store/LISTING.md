@@ -116,5 +116,5 @@ All 1920 x 1080 PNG, in `packaging/store/screenshots/`. Each caption is up to 20
 | Copyright and trademark info | © 2026 McQ For You Design |
 | Age rating questionnaire | No user interaction, no shared location, no purchases. Expect a rating of 3+ / Everyone. |
 | System requirements | Windows 10 version 1809 or later, x64 |
-| Pricing | Free |
+| Pricing | $2.99 (US), with Partner Center setting other markets to matching prices. No free trial. The zip and winget stay free. |
 | Capabilities to explain | `runFullTrust`: "DiskMosaic is a desktop app. It reads drives to measure folder sizes, and moves files the user picks to the Recycle Bin or to another drive." `allowElevation`: "Moving an app's folder out of Program Files, which the user starts, needs administrator rights." |

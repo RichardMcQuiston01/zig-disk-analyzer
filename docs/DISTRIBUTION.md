@@ -13,7 +13,7 @@ DiskMosaic is published in four places. They all get the same app with the same 
 | GitHub Releases (zip) | Free | Automatic when a version tag is pushed |
 | [Ko-fi](https://ko-fi.com/s/e2677a1b6c) (zip) | Pay what you want | Upload the release zip by hand |
 | winget | Free | The first version by hand, then automatic |
-| Microsoft Store | Small price | Upload the MSIX package to Partner Center by hand |
+| Microsoft Store | $2.99 | Upload the MSIX package to Partner Center by hand |
 
 The files for winget and the Store are in `packaging/`:
 
@@ -113,7 +113,7 @@ The Store version is an MSIX package. Microsoft signs it when it is uploaded, so
 
 In Partner Center, start a submission for DiskMosaic Disk Analyzer and fill in each section:
 
-- **Pricing and availability:** pick the price, for example $2.99 to $4.99. A free trial is optional.
+- **Pricing and availability:** $2.99. People who bought it keep it if the price changes later, and a price change needs only a new submission, not a new package. A free trial is optional.
 - **Properties:** the category is **Utilities + tools**. For the privacy policy, link to [PRIVACY.md](../PRIVACY.md) on GitHub.
 - **Age ratings:** answer the questionnaire. DiskMosaic has no user content, chat or purchases, so it should rate for everyone.
 - **Packages:** upload the `.msix`.
