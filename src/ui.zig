@@ -264,12 +264,63 @@ fn TextBuffer(comptime size: usize) type {
         /// Where typing goes, as a byte offset; null is the end, which
         /// stays the end however `len` changes.
         caret: ?usize = null,
+        /// The other end of the selection from the caret, or null for
+        /// none. Typing replaces the selected text.
+        anchor: ?usize = null,
 
         fn set(self: *Self, text: []const u8) void {
             const n = @min(text.len, self.buf.len);
             @memcpy(self.buf[0..n], text[0..n]);
             self.len = n;
             self.caret = null;
+            self.anchor = null;
+        }
+
+        /// Select all the text, with the caret at the end.
+        fn selectAll(self: *Self) void {
+            self.caret = null;
+            self.anchor = if (self.len > 0) 0 else null;
+        }
+
+        /// The selected bytes, start and end, or null if none.
+        fn selection(self: *const Self) ?[2]usize {
+            const a = @min(self.anchor orelse return null, self.len);
+            const c = self.at();
+            if (a == c) return null;
+            return .{ @min(a, c), @max(a, c) };
+        }
+
+        /// Remove the selected text. Returns true if there was some.
+        fn deleteSelection(self: *Self) bool {
+            const sel = self.selection() orelse {
+                self.anchor = null;
+                return false;
+            };
+            self.cut(sel[0], sel[1]);
+            self.moveCaret(sel[0]);
+            self.anchor = null;
+            return true;
+        }
+
+        /// Move the caret to `to`; with `extend` (Shift held) the selection
+        /// grows or shrinks with it, otherwise it goes.
+        fn moveTo(self: *Self, to: usize, extend: bool) void {
+            if (extend) {
+                if (self.anchor == null) self.anchor = self.at();
+            } else {
+                self.anchor = null;
+            }
+            self.moveCaret(to);
+        }
+
+        /// Put the selected text on the clipboard.
+        fn copySelection(self: *const Self) void {
+            const sel = self.selection() orelse return;
+            var z: [size + 1]u8 = undefined;
+            const n = sel[1] - sel[0];
+            @memcpy(z[0..n], self.buf[sel[0]..sel[1]]);
+            z[n] = 0;
+            rl.setClipboardText(z[0..n :0]);
         }
 
         fn slice(self: *const Self) []const u8 {
@@ -279,11 +330,6 @@ fn TextBuffer(comptime size: usize) type {
         /// The caret's byte offset.
         fn at(self: *const Self) usize {
             return if (self.caret) |c| @min(c, self.len) else self.len;
-        }
-
-        /// The text before the caret, to place it when drawing.
-        fn beforeCaret(self: *const Self) []const u8 {
-            return self.buf[0..self.at()];
         }
 
         fn moveCaret(self: *Self, to: usize) void {
@@ -311,14 +357,10 @@ fn TextBuffer(comptime size: usize) type {
             self.len -= to - from;
         }
 
-        /// Left, Right, Home or End is pressed: the caret moves.
-        fn navKeyPressed() bool {
-            return rl.keyPressedOrRepeat(rl.key_left) or rl.keyPressedOrRepeat(rl.key_right) or
-                rl.keyPressed(rl.key_home) or rl.keyPressed(rl.key_end);
-        }
-
-        /// Add typed characters, Backspace, and Ctrl+V paste, up to `max_len`
-        /// bytes. Returns true if the text changed.
+        /// Add typed characters, and take Backspace, Delete, the arrows,
+        /// Home and End (with Shift to select), and Ctrl+A, C, X and V (Cmd
+        /// on macOS), up to `max_len` bytes. Returns true if the text
+        /// changed.
         fn takeKeys(self: *Self, max_len: usize) bool {
             typed_this_frame = true;
             const limit = @min(max_len, self.buf.len);
@@ -326,31 +368,53 @@ fn TextBuffer(comptime size: usize) type {
             while (true) {
                 const c = rl.charPressed();
                 if (c == 0) break;
+                // The first character replaces the selection.
+                changed = self.deleteSelection() or changed;
                 changed = self.append(c, limit) or changed;
             }
+            const shift = rl.keyDown(rl.key_left_shift) or rl.keyDown(rl.key_right_shift);
             const caret = self.at();
-            if (rl.keyPressedOrRepeat(rl.key_backspace) and caret > 0) {
-                // Remove one whole UTF-8 character.
-                const from = self.prevChar(caret);
-                self.cut(from, caret);
-                self.moveCaret(from);
-                changed = true;
-            } else if (rl.keyPressedOrRepeat(rl.key_delete) and caret < self.len) {
-                self.cut(caret, self.nextChar(caret));
-                self.moveCaret(caret);
-                changed = true;
+            if (rl.keyPressedOrRepeat(rl.key_backspace)) {
+                if (self.deleteSelection()) {
+                    changed = true;
+                } else if (caret > 0) {
+                    // Remove one whole UTF-8 character.
+                    const from = self.prevChar(caret);
+                    self.cut(from, caret);
+                    self.moveCaret(from);
+                    changed = true;
+                }
+            } else if (rl.keyPressedOrRepeat(rl.key_delete)) {
+                if (self.deleteSelection()) {
+                    changed = true;
+                } else if (caret < self.len) {
+                    self.cut(caret, self.nextChar(caret));
+                    self.moveCaret(caret);
+                    changed = true;
+                }
             } else if (rl.keyPressedOrRepeat(rl.key_left)) {
-                self.moveCaret(self.prevChar(caret));
+                // Without Shift, Left goes to the start of a selection.
+                const sel = if (shift) null else self.selection();
+                self.moveTo(if (sel) |range| range[0] else self.prevChar(caret), shift);
             } else if (rl.keyPressedOrRepeat(rl.key_right)) {
-                self.moveCaret(self.nextChar(caret));
+                const sel = if (shift) null else self.selection();
+                self.moveTo(if (sel) |range| range[1] else self.nextChar(caret), shift);
             } else if (rl.keyPressed(rl.key_home)) {
-                self.moveCaret(0);
+                self.moveTo(0, shift);
             } else if (rl.keyPressed(rl.key_end)) {
-                self.caret = null;
+                self.moveTo(self.len, shift);
             }
-            const ctrl = rl.keyDown(rl.key_left_control) or rl.keyDown(rl.key_right_control);
-            if (ctrl and rl.keyPressed(rl.key_v)) {
+            if (!commandKeyDown()) return changed;
+            if (rl.keyPressed(rl.key_a)) {
+                self.selectAll();
+            } else if (rl.keyPressed(rl.key_c)) {
+                self.copySelection();
+            } else if (rl.keyPressed(rl.key_x)) {
+                self.copySelection();
+                changed = self.deleteSelection() or changed;
+            } else if (rl.keyPressed(rl.key_v)) {
                 if (rl.clipboardText()) |clip| {
+                    changed = self.deleteSelection() or changed;
                     const text = std.mem.span(clip);
                     var view = std.unicode.Utf8View.init(text) catch return changed;
                     var it = view.iterator();
@@ -441,7 +505,8 @@ const PaletteEditor = struct {
     /// The text box was focused by code this frame (after New or Duplicate),
     /// so this frame's click doesn't count as a click elsewhere.
     focus_set_by_code: bool = false,
-    /// The whole text is selected: the next typed character replaces it.
+    /// Select the whole text of the focused box next frame, so typing
+    /// replaces it.
     select_all: bool = false,
     modal: EditorModal = .none,
     /// A palette file being imported, owned by the editor.
@@ -554,6 +619,24 @@ const FmPane = struct {
     /// How many entries match the filter. They come first in the folder's
     /// entries, so the list shows `entries[0..shown]`.
     shown: usize = 0,
+    /// Search subfolders: the filter looks through this folder and every
+    /// folder under it, straight from the disk.
+    deep: bool = false,
+    /// `folder` holds search results, whose names are paths from
+    /// `folder.path` ("Photos/2024/beach.jpg").
+    results: bool = false,
+    /// The search under way, on its own thread.
+    search: ?*filemgr.SearchJob = null,
+    /// When to start a search, a moment after the last key (0: none due).
+    search_due: f64 = 0,
+    /// When the results on show were last brought up to date, and how many
+    /// of the search's matches they hold.
+    search_shown_at: f64 = 0,
+    search_shown: usize = 0,
+    /// How the last search went, for the status line.
+    search_folders: u64 = 0,
+    search_capped: bool = false,
+    search_stopped: bool = false,
 };
 
 /// What the File Manager shows over its screen.
@@ -648,10 +731,10 @@ const Manager = struct {
     dialog: FmDialog = .none,
     /// The name typed for Rename or New Folder.
     name: TextBuffer(255) = .{},
-    /// The name is still as filled in, shown selected: typing replaces it.
-    name_fresh: bool = false,
-    /// The item being renamed (owned).
+    /// The item being renamed (owned), and for a search result, the
+    /// folder it is in (owned; empty for the folder on show).
     rename_from: []u8 = &.{},
+    rename_dir: []u8 = &.{},
     batch: FmBatch = .{},
     undo: ?FmUndo = null,
     /// Folder sizes measured so far, and the folders being measured.
@@ -2135,6 +2218,15 @@ pub const App = struct {
     /// `toolButton` that can be greyed out. A disabled one ignores the
     /// mouse and keyboard but keeps its place in the Tab order count.
     fn toolButtonEnabled(self: *App, right: *f32, y: f32, icon: Icon, label: [*:0]const u8, tip: [*:0]const u8, enabled: bool) bool {
+        return self.toolButtonStyled(right, y, icon, label, tip, enabled, false);
+    }
+
+    /// `toolButton` for a setting that is on or off: lit up while `on`.
+    fn toolToggle(self: *App, right: *f32, y: f32, icon: Icon, label: [*:0]const u8, tip: [*:0]const u8, on: bool) bool {
+        return self.toolButtonStyled(right, y, icon, label, tip, true, on);
+    }
+
+    fn toolButtonStyled(self: *App, right: *f32, y: f32, icon: Icon, label: [*:0]const u8, tip: [*:0]const u8, enabled: bool, on: bool) bool {
         const choice = self.settings.buttons;
         const h = self.typo.pxF(text_body) + self.s(16);
         const icon_size = @round(self.typo.pxF(text_body) + self.s(2));
@@ -2151,8 +2243,8 @@ pub const App = struct {
 
         const hovered = enabled and hovering(r);
         const key = self.focusable(r, enabled);
-        rl.drawRectangleRounded(r, 0.25, 6, if (hovered) theme.panel_alt else theme.bar);
-        rl.drawRectangleLines(r, 1, if (hovered) theme.accent else theme.border);
+        rl.drawRectangleRounded(r, 0.25, 6, if (on) rl.fade(theme.accent, if (hovered) 0.35 else 0.25) else if (hovered) theme.panel_alt else theme.bar);
+        rl.drawRectangleLines(r, 1, if (hovered or on) theme.accent else theme.border);
         const color = if (enabled) theme.text else rl.fade(theme.text_dim, 0.6);
 
         var x = r.x + pad;
@@ -3536,10 +3628,12 @@ pub const App = struct {
         for (&m.panes) |*pane| {
             if (pane.job) |job| job.abandon();
             pane.job = null;
+            fmStopSearch(pane);
             self.fmClearPane(pane);
         }
         if (m.pending) |*pending| pending.arena.deinit();
         if (m.rename_from.len > 0) self.gpa.free(m.rename_from);
+        if (m.rename_dir.len > 0) self.gpa.free(m.rename_dir);
         m.batch.free();
         m.sizes.deinit();
         if (m.undo) |*undo| undo.arena.deinit();
@@ -3553,6 +3647,7 @@ pub const App = struct {
         self.gpa.free(pane.marks);
         pane.marks = &.{};
         pane.shown = 0;
+        pane.results = false;
     }
 
     /// Start listing `path` for `pane`, in the background. With
@@ -3560,6 +3655,8 @@ pub const App = struct {
     /// left by going up. The folder on show stays until the new one is
     /// ready, and stays if `path` can't be read.
     fn fmLoad(self: *App, pane: *FmPane, path: []const u8, focus_name: ?[]const u8) void {
+        // Going anywhere, even back to the folder searched, ends a search.
+        fmStopSearch(pane);
         if (pane.job) |old| old.abandon();
         pane.job = filemgr.ListJob.start(self.gpa, self.io, path, focus_name);
         pane.job_started = rl.time();
@@ -3648,6 +3745,10 @@ pub const App = struct {
     fn fmReload(self: *App, pane: *FmPane) void {
         // A listing on its way is as fresh as a reload.
         if (pane.job != null) return;
+        if (pane.results) {
+            self.fmStartSearch(pane);
+            return;
+        }
         const folder = pane.folder orelse return;
         const path = self.gpa.dupe(u8, folder.path) catch return;
         defer self.gpa.free(path);
@@ -3659,6 +3760,130 @@ pub const App = struct {
         // Copies, moves and deletes change folder sizes: measure again.
         m.sizes.forget();
         for (&m.panes) |*pane| self.fmReload(pane);
+    }
+
+    /// The filter or Search subfolders changed: search again a moment after
+    /// the last key, or go back to the folder's own list.
+    fn fmSearchChanged(self: *App, pane: *FmPane) void {
+        if (pane.deep and pane.filter.len > 0) {
+            pane.search_due = rl.time() + 0.3;
+            return;
+        }
+        fmStopSearch(pane);
+        if (pane.results) {
+            // Back to the folder searched, with the filter as it is.
+            const folder = pane.folder orelse return;
+            const path = self.gpa.dupe(u8, folder.path) catch return;
+            defer self.gpa.free(path);
+            self.fmLoad(pane, path, null);
+        }
+    }
+
+    /// Search the folder on show (or the one searched last) and its
+    /// subfolders for the filter. The results replace the list as they come.
+    fn fmStartSearch(self: *App, pane: *FmPane) void {
+        fmStopSearch(pane);
+        if (pane.job != null or pane.filter.len == 0) return;
+        const folder = pane.folder orelse return;
+        pane.search = filemgr.SearchJob.start(self.gpa, self.io, folder.path, pane.filter.slice());
+        if (pane.search == null) {
+            self.notify(.failure, "Couldn't search", .{}, "Out of memory, or no worker thread could start.", .{});
+            return;
+        }
+        pane.search_shown = std.math.maxInt(usize);
+        pane.search_shown_at = rl.time();
+    }
+
+    /// Forget the search under way, and any search waiting to start.
+    fn fmStopSearch(pane: *FmPane) void {
+        if (pane.search) |job| job.abandon();
+        pane.search = null;
+        pane.search_due = 0;
+    }
+
+    /// Start a search that is due, and bring the results on show up to date:
+    /// a few times a second while it runs, and once more when it ends.
+    fn fmPollSearch(self: *App, pane: *FmPane) void {
+        if (pane.search_due != 0 and rl.time() >= pane.search_due and pane.job == null) {
+            pane.search_due = 0;
+            self.fmStartSearch(pane);
+        }
+        const job = pane.search orelse return;
+        const done = job.isDone();
+        const count = job.found();
+        const now = rl.time();
+        // The first time, soon after starting, so the old list goes even
+        // if nothing is found for a while.
+        const first = pane.search_shown == std.math.maxInt(usize);
+        const wait: f64 = if (first) 0.15 else 0.25;
+        if (!done and (count == pane.search_shown or now - pane.search_shown_at < wait)) return;
+        pane.search_folders = job.folders.load(.monotonic);
+        pane.search_capped = job.capped.load(.monotonic);
+        pane.search_stopped = job.cancel.load(.monotonic);
+        self.fmShowResults(pane, job.root, job.matches[0..count]);
+        pane.search_shown = count;
+        pane.search_shown_at = now;
+        if (done) {
+            job.free();
+            pane.search = null;
+        }
+    }
+
+    /// Put search results on show in place of the list, keeping the
+    /// selection and the cursor on the items they were on.
+    fn fmShowResults(self: *App, pane: *FmPane, root: []const u8, found: []const filemgr.Entry) void {
+        var folder: filemgr.Folder = .{ .arena = .init(self.gpa), .path = "", .entries = &.{} };
+        const a = folder.arena.allocator();
+        const marks = self.gpa.alloc(bool, found.len) catch {
+            folder.deinit();
+            return;
+        };
+        const ok = blk: {
+            folder.path = a.dupe(u8, root) catch break :blk false;
+            const entries = a.alloc(filemgr.Entry, found.len) catch break :blk false;
+            for (entries, found) |*entry, match| {
+                entry.* = match;
+                entry.name = a.dupe(u8, match.name) catch break :blk false;
+            }
+            folder.entries = entries;
+            break :blk true;
+        };
+        if (!ok) {
+            folder.deinit();
+            self.gpa.free(marks);
+            return;
+        }
+        @memset(marks, false);
+        const was_results = pane.results;
+        var cursor_name: ?[]const u8 = null;
+        if (pane.folder) |old| {
+            if (was_results) {
+                var picked: std.StringHashMapUnmanaged(void) = .empty;
+                defer picked.deinit(self.gpa);
+                for (old.entries, pane.marks) |entry, marked| {
+                    if (marked) picked.put(self.gpa, entry.name, {}) catch {};
+                }
+                if (picked.count() > 0) {
+                    for (folder.entries, marks) |entry, *mark| mark.* = picked.contains(entry.name);
+                }
+                if (pane.cursor) |c| cursor_name = a.dupe(u8, old.entries[c].name) catch null;
+            }
+        }
+        const shown = filemgr.sortFiltered(folder.entries, marks, pane.sort, "");
+        self.fmClearPane(pane);
+        pane.folder = folder;
+        pane.marks = marks;
+        pane.shown = shown;
+        pane.results = true;
+        pane.anchor = null;
+        pane.cursor = null;
+        if (cursor_name) |name| {
+            for (folder.entries, 0..) |entry, i| {
+                if (std.mem.eql(u8, entry.name, name)) pane.cursor = i;
+            }
+        }
+        if (!was_results) pane.scroll = 0;
+        self.fmApplySizes(pane);
     }
 
     fn fmMarkedCount(pane: *const FmPane) usize {
@@ -3750,7 +3975,7 @@ pub const App = struct {
             self.toolButton(&right, top, .close, "Stop Sizes", "Stop measuring folders")
         else
             self.toolButtonEnabled(&right, top, .measure, "Folder Sizes", "Measure the selected folders, or every folder here if none is selected (Space)", active.folder != null);
-        const new_folder = self.toolButtonEnabled(&right, top, .new_folder, "New Folder", "Make a folder here (F7)", active.folder != null);
+        const new_folder = self.toolButtonEnabled(&right, top, .new_folder, "New Folder", "Make a folder here (F7)", active.folder != null and !active.results);
         const rename = self.toolButtonEnabled(&right, top, .edit, "Rename", "Rename the selected items (F2)", marked > 0);
         const delete = self.toolButtonEnabled(&right, top, .trash, "Delete", "Move the selected items to the " ++ shell.bin_name ++ " (Delete)", marked > 0 and shell.recycleSupported());
         const can_transfer = filemgr.transfer_supported and marked > 0 and loaded;
@@ -3780,7 +4005,7 @@ pub const App = struct {
             if (measuring) m.sizes.cancel() else self.fmMeasure(!fmAnyFolderMarked(act_active));
         }
         if (keys.measure) self.fmMeasure(false);
-        if (new_folder or (keys.new_folder and act_active.folder != null)) self.fmAskNewFolder();
+        if (new_folder or (keys.new_folder and act_active.folder != null and !act_active.results)) self.fmAskNewFolder();
         if (rename or (keys.rename and fmMarkedCount(act_active) > 0)) self.fmAskRename();
         if ((delete or keys.delete) and fmMarkedCount(act_active) > 0 and shell.recycleSupported()) m.dialog = .confirm_delete;
         if (filemgr.transfer_supported and loaded) {
@@ -3872,10 +4097,30 @@ pub const App = struct {
             m.active = index;
             pane.filter.len = 0;
             fmResort(pane, pane.sort);
+            self.fmSearchChanged(pane);
+        }
+        var type_search = false;
+        if (self.toolToggle(&right, y, .subfolders, "Subfolders", "Search subfolders too: the filter looks through every folder under this one", pane.deep)) {
+            m.active = index;
+            pane.deep = !pane.deep;
+            // Turned on with nothing typed: type the search next.
+            type_search = pane.deep and pane.filter.len == 0;
+            self.fmSearchChanged(pane);
+            if (pane.search_due != 0) pane.search_due = rl.time();
+        }
+        if (pane.search != null) {
+            if (self.toolButton(&right, y, .close, "Stop", "Stop searching")) {
+                if (pane.search) |job| job.stop();
+            }
         }
         const filter_w = @min(self.s(220), inner_w * 0.35);
         right -= filter_w + self.s(4);
         self.drawPaneFilter(m, pane, index, .{ .x = right, .y = y, .width = filter_w, .height = btn_h });
+        if (type_search) {
+            // After the filter box, which takes this click as one outside it.
+            m.filter_typing = index;
+            self.focus.index = null;
+        }
         var buf: [512]u8 = undefined;
         // Read again: a drive or Up above may have started another listing.
         const path_text: []const u8 = if (pane.job) |job| job.path else if (pane.folder) |folder| folder.path else "";
@@ -3916,6 +4161,14 @@ pub const App = struct {
                 if (unmeasured == 0) break :blk printZ(&buf, "{d} of {d} selected  ·  {s}", .{ marked, pane.shown, format.bytes(&size_buf, bytes) });
                 // Folders not yet measured count as nothing.
                 break :blk printZ(&buf, "{d} of {d} selected  ·  {s}, not counting {d} {s} (Space measures)", .{ marked, pane.shown, format.bytes(&size_buf, bytes), unmeasured, if (unmeasured == 1) "folder" else "folders" });
+            } else if (pane.search) |job|
+                printZ(&buf, "Searching...  {d} found in {d} {s}", .{ job.found(), job.folders.load(.monotonic), if (job.folders.load(.monotonic) == 1) "folder" else "folders" })
+            else if (pane.results) blk: {
+                const folders = pane.search_folders;
+                const folder_word = if (folders == 1) "folder" else "folders";
+                if (pane.search_capped) break :blk printZ(&buf, "The first {d} found, in {d} {s}. Type more to narrow the search.", .{ total, folders, folder_word });
+                if (pane.search_stopped) break :blk printZ(&buf, "Stopped: {d} found in {d} {s}", .{ total, folders, folder_word });
+                break :blk printZ(&buf, "{d} found in {d} {s}", .{ total, folders, folder_word });
             } else if (pane.filter.len > 0)
                 printZ(&buf, "{d} of {d} {s} match", .{ pane.shown, total, if (total == 1) "item" else "items" })
             else
@@ -3976,6 +4229,7 @@ pub const App = struct {
         if (changed) {
             fmResort(pane, pane.sort);
             if (pane.cursor == null) pane.scroll = 0;
+            self.fmSearchChanged(pane);
         }
 
         const typing = m.filter_typing == index;
@@ -3989,16 +4243,11 @@ pub const App = struct {
         var fit_buf: [96]u8 = undefined;
         const shown = self.typo.fit(&fit_buf, pane.filter.slice(), text_room, text_body);
         if (pane.filter.len == 0) {
-            if (!typing) self.typo.drawCentered("Filter (" ++ command_key ++ "+F)", text_x, box.y, box.height, text_body, theme.text_dim);
+            if (!typing) self.typo.drawCentered(if (pane.deep) "Search subfolders" else "Filter (" ++ command_key ++ "+F)", text_x, box.y, box.height, text_body, theme.text_dim);
         } else {
             self.typo.drawCentered(shown, text_x, box.y, box.height, text_body, theme.text);
         }
-        // A blinking caret.
-        if (typing and @mod(rl.time(), 1.0) < 0.6) {
-            const cx = text_x + self.caretOffset(pane.filter.slice(), pane.filter.beforeCaret(), shown) + self.s(1);
-            const ch = self.typo.pxF(text_body);
-            rl.drawRectangleRec(.{ .x = cx, .y = box.y + (box.height - ch) / 2, .width = @max(1, self.s(2)), .height = ch }, theme.text);
-        }
+        if (typing) self.drawCaret(&pane.filter, shown, text_x, box);
     }
 
     /// What the Size column shows: a file's size, a measured folder's, or
@@ -4181,7 +4430,20 @@ pub const App = struct {
             const icon_y = ry + (row_h - self.s(14)) / 2;
             if (entry.is_dir) self.drawFolderIcon(area.x + pad, icon_y) else self.drawFileIcon(area.x + pad, icon_y);
             var name_buf: [512]u8 = undefined;
-            self.typo.drawCentered(self.typo.fit(&name_buf, entry.name, name_max_w, text_body), name_x, ry, row_h, text_body, theme.text);
+            if (pane.results) {
+                // The name, then the folder it is in, dimmed.
+                const name = self.typo.fit(&name_buf, filemgr.baseName(entry.name), name_max_w, text_body);
+                self.typo.drawCentered(name, name_x, ry, row_h, text_body, theme.text);
+                const where = filemgr.dirName(entry.name);
+                const gap = self.s(10);
+                const room = name_max_w - self.typo.measure(name, text_body) - gap;
+                if (where.len > 0 and room > self.s(40)) {
+                    var where_buf: [512]u8 = undefined;
+                    self.typo.drawCentered(self.typo.fit(&where_buf, where, room, text_small), name_x + name_max_w - room, ry, row_h, text_small, theme.text_dim);
+                }
+            } else {
+                self.typo.drawCentered(self.typo.fit(&name_buf, entry.name, name_max_w, text_body), name_x, ry, row_h, text_body, theme.text);
+            }
             if (!entry.is_dir or entry.measured or measuring_here) {
                 var size_buf: [32]u8 = undefined;
                 const size_str = self.fmSizeText(&size_buf, m, folder_path, entry);
@@ -4195,7 +4457,7 @@ pub const App = struct {
             }
         }
         if (count == 0) {
-            const empty_text = if (pane.filter.len > 0) "Nothing here matches the filter." else "(empty)";
+            const empty_text = if (pane.search != null) "Searching..." else if (pane.results) "Nothing in this folder or under it matches." else if (pane.filter.len > 0) "Nothing here matches the filter." else "(empty)";
             self.typo.draw(empty_text, area.x + pad, list_top + pad, text_body, theme.text_dim);
         }
         // While dragging: a folder row under the mouse takes the items
@@ -4308,7 +4570,8 @@ pub const App = struct {
         // addresses find the cursor and the anchor again.
         const cursor_name: ?[*]const u8 = if (pane.cursor) |c| entries[c].name.ptr else null;
         const anchor_name: ?[*]const u8 = if (pane.anchor) |a| entries[a].name.ptr else null;
-        pane.shown = filemgr.sortFiltered(entries, pane.marks, sort, pane.filter.slice());
+        // Search results all match already.
+        pane.shown = filemgr.sortFiltered(entries, pane.marks, sort, if (pane.results) "" else pane.filter.slice());
         pane.cursor = null;
         pane.anchor = null;
         // A cursor on a row the filter hides is gone.
@@ -4430,7 +4693,7 @@ pub const App = struct {
             item_buf[n] = .{ .label = "Delete", .keys = "Del", .enabled = shell.recycleSupported(), .action = .delete };
             n += 1;
         } else {
-            item_buf[n] = .{ .label = "New Folder", .keys = "F7", .action = .new_folder };
+            item_buf[n] = .{ .label = "New Folder", .keys = "F7", .enabled = !pane.results, .action = .new_folder };
             n += 1;
             item_buf[n] = .{ .label = "Refresh", .action = .refresh };
             n += 1;
@@ -4624,13 +4887,26 @@ pub const App = struct {
         const folder = pane.folder orelse return;
         const i = fmFirstMarked(pane) orelse return;
         if (fmMarkedCount(pane) > 1) {
+            if (pane.results) {
+                self.notify(.info, "Batch Rename works in one folder", .{}, "Turn off Search subfolders, or rename these one at a time.", .{});
+                return;
+            }
             self.fmAskBatchRename();
             return;
         }
+        // A search result is renamed in the folder it is in.
+        const name = if (pane.results) filemgr.baseName(folder.entries[i].name) else folder.entries[i].name;
+        if (m.rename_dir.len > 0) self.gpa.free(m.rename_dir);
+        m.rename_dir = &.{};
+        if (pane.results) {
+            const full = filemgr.join(self.gpa, folder.path, folder.entries[i].name) catch return;
+            defer self.gpa.free(full);
+            m.rename_dir = self.gpa.dupe(u8, filemgr.parent(full) orelse return) catch return;
+        }
         if (m.rename_from.len > 0) self.gpa.free(m.rename_from);
-        m.rename_from = self.gpa.dupe(u8, folder.entries[i].name) catch return;
-        m.name.set(folder.entries[i].name);
-        m.name_fresh = true;
+        m.rename_from = self.gpa.dupe(u8, name) catch return;
+        m.name.set(name);
+        m.name.selectAll();
         m.dialog = .rename;
     }
 
@@ -4733,6 +5009,10 @@ pub const App = struct {
         m.sizes.forget();
         for (&m.panes) |*pane| {
             const folder = pane.folder orelse continue;
+            if (pane.results and filemgr.isInside(dir, folder.path)) {
+                self.fmStartSearch(pane);
+                continue;
+            }
             if (!std.mem.eql(u8, folder.path, dir)) continue;
             const path = self.gpa.dupe(u8, dir) catch return;
             defer self.gpa.free(path);
@@ -4788,7 +5068,7 @@ pub const App = struct {
         const folder = m.panes[m.active].folder orelse return;
         var buf: [64]u8 = undefined;
         m.name.set(filemgr.freeName(self.gpa, self.io, &buf, folder.path, "New folder", true) orelse "New folder");
-        m.name_fresh = true;
+        m.name.selectAll();
         m.dialog = .new_folder;
     }
 
@@ -4840,14 +5120,14 @@ pub const App = struct {
         if (count == 0) return;
         var what_buf: [128]u8 = undefined;
         const what: []const u8 = if (count == 1)
-            (if (fmFirstMarked(pane)) |i| folder.entries[i].name else "1 item")
+            (if (fmFirstMarked(pane)) |i| filemgr.baseName(folder.entries[i].name) else "1 item")
         else
             std.fmt.bufPrint(&what_buf, "{d} items", .{count}) catch "items";
         var buf: [512]u8 = undefined;
         const label: [:0]const u8 = if (m.drop) |drop| blk: {
             if (!filemgr.transfer_supported) break :blk "Copying and moving work on Windows, Linux and macOS";
             const to_folder = m.panes[drop.pane].folder orelse break :blk printZ(&buf, "{s}", .{what});
-            const place = if (drop.row) |row| to_folder.entries[row].name else std.fs.path.basename(to_folder.path);
+            const place = if (drop.row) |row| filemgr.baseName(to_folder.entries[row].name) else std.fs.path.basename(to_folder.path);
             const verb = if (fmDragOp() == .copy) "Copy" else "Move";
             break :blk printZ(&buf, "{s} {s} to {s}", .{ verb, what, if (place.len > 0) place else to_folder.path });
         } else printZ(&buf, "{s}", .{what});
@@ -4873,7 +5153,10 @@ pub const App = struct {
         const op = fmDragOp();
         m.active = from;
         const to_folder = m.panes[target.pane].folder orelse return;
-        const row = target.row orelse return self.fmTransferTo(op, from, to_folder.path, to_folder.entries);
+        const row = target.row orelse {
+            if (m.panes[target.pane].results) return self.fmTransferToListed(op, from, to_folder.path);
+            return self.fmTransferTo(op, from, to_folder.path, to_folder.entries);
+        };
         // Into a folder: read what is in it, to ask about names already there.
         const path = filemgr.join(self.gpa, to_folder.path, to_folder.entries[row].name) catch return;
         defer self.gpa.free(path);
@@ -4888,8 +5171,23 @@ pub const App = struct {
     /// Copy or move the active side's selection to the other side.
     fn fmStartTransfer(self: *App, op: filemgr.Op) void {
         const m = self.manager orelse return;
-        const dest = m.panes[1 - m.active].folder orelse return;
+        const dest_pane = &m.panes[1 - m.active];
+        const dest = dest_pane.folder orelse return;
+        if (dest_pane.results) return self.fmTransferToListed(op, m.active, dest.path);
         self.fmTransferTo(op, m.active, dest.path, dest.entries);
+    }
+
+    /// `fmTransferTo` a folder that isn't listed on either side as it is,
+    /// such as the folder a side is showing search results from.
+    fn fmTransferToListed(self: *App, op: filemgr.Op, from_index: usize, dest_path: []const u8) void {
+        const path = self.gpa.dupe(u8, dest_path) catch return;
+        defer self.gpa.free(path);
+        var listing = filemgr.list(self.gpa, self.io, path) catch {
+            self.notify(.failure, "Couldn't open the folder", .{}, "{s} can't be read. It may be gone, or need permission.", .{path});
+            return;
+        };
+        defer listing.deinit();
+        self.fmTransferTo(op, from_index, path, listing.entries);
     }
 
     /// Copy or move side `from_index`'s selection into `dest_path`, whose
@@ -4912,19 +5210,21 @@ pub const App = struct {
         for (source.entries, from.marks) |entry, picked| {
             if (!picked) continue;
             const path = filemgr.join(a, source.path, entry.name) catch return self.fmOutOfMemory(&arena);
+            // A search result keeps its own name, not the path to it.
+            const name = filemgr.baseName(entry.name);
             if (entry.is_dir and filemgr.isInside(dest.path, path)) {
                 arena.deinit();
-                self.notify(.info, "Can't put a folder inside itself", .{}, "{s} holds the folder on the other side.", .{entry.name});
+                self.notify(.info, "Can't put a folder inside itself", .{}, "{s} holds the folder on the other side.", .{name});
                 return;
             }
             var taken = false;
             for (dest.entries) |there| {
-                if (filemgr.namesEqual(there.name, entry.name)) taken = true;
+                if (filemgr.namesEqual(there.name, name)) taken = true;
             }
             asks = asks or taken;
             items.append(a, .{
                 .source = path,
-                .name = entry.name,
+                .name = name,
                 .is_dir = entry.is_dir,
                 .is_link = entry.is_link,
                 .bytes = entry.size,
@@ -5027,7 +5327,10 @@ pub const App = struct {
     /// Finish a copy, move or delete once its thread is done.
     fn pollManagerJobs(self: *App) void {
         const m = self.manager orelse return;
-        for (&m.panes) |*pane| self.fmFinishLoad(pane);
+        for (&m.panes) |*pane| {
+            self.fmFinishLoad(pane);
+            self.fmPollSearch(pane);
+        }
         if (m.sizes.poll()) {
             for (&m.panes) |*pane| self.fmApplySizes(pane);
         }
@@ -5125,7 +5428,7 @@ pub const App = struct {
             if (hovering(field) and clicked()) b.typing = which;
             if (hit.pressed) apply_now = true;
             const text = if (which == .search) &b.search else &b.replace;
-            self.drawBatchField(field, text.slice(), text.beforeCaret(), b.typing == which, if (which == .search) "Text to find (empty: the whole name)" else "New text (empty removes it)");
+            self.drawBatchField(field, text, b.typing == which, if (which == .search) "Text to find (empty: the whole name)" else "New text (empty removes it)");
             y += btn_h + self.s(8);
         }
         const on_field = if (self.focus.index) |fi| fi == field_slots[0] or fi == field_slots[1] else true;
@@ -5275,7 +5578,8 @@ pub const App = struct {
 
     /// A Batch Rename text box: the text, or a hint when empty, and a
     /// caret while it takes the typing.
-    fn drawBatchField(self: *App, field: rl.Rectangle, text: []const u8, before_caret: []const u8, typing: bool, hint: [:0]const u8) void {
+    fn drawBatchField(self: *App, field: rl.Rectangle, buffer: anytype, typing: bool, hint: [:0]const u8) void {
+        const text = buffer.slice();
         rl.drawRectangleRounded(field, 0.2, 6, theme.bg);
         rl.drawRectangleLines(field, if (typing) 2 else 1, if (typing or hovering(field)) theme.accent else theme.border);
         const text_x = field.x + self.s(10);
@@ -5286,20 +5590,33 @@ pub const App = struct {
         } else {
             self.typo.drawCentered(shown, text_x, field.y, field.height, text_body, theme.text);
         }
-        if (typing and @mod(rl.time(), 1.0) < 0.6) {
-            const cx = text_x + self.caretOffset(text, before_caret, shown) + self.s(1);
-            const ch = self.typo.pxF(text_body);
-            rl.drawRectangleRec(.{ .x = cx, .y = field.y + (field.height - ch) / 2, .width = @max(1, self.s(2)), .height = ch }, theme.text);
-        }
+        if (typing) self.drawCaret(buffer, shown, text_x, field);
     }
 
-    /// How far into a text box the caret goes: after `before_caret`, or
-    /// at the end when the text is cut short to fit.
-    fn caretOffset(self: *App, text: []const u8, before_caret: []const u8, shown: [:0]const u8) f32 {
+    /// How far into a text box the text up to byte `at` goes, or the
+    /// whole of it when the text is cut short to fit.
+    fn textOffset(self: *App, text: []const u8, at: usize, shown: [:0]const u8) f32 {
         if (text.len == 0) return 0;
-        if (!std.mem.eql(u8, shown, text)) return self.typo.measure(shown, text_body);
+        if (!std.mem.eql(u8, shown, text)) return if (at == 0) 0 else self.typo.measure(shown, text_body);
         var buf: [512]u8 = undefined;
-        return self.typo.measure(printZ(&buf, "{s}", .{before_caret}), text_body);
+        return self.typo.measure(printZ(&buf, "{s}", .{text[0..at]}), text_body);
+    }
+
+    /// A text box's selection and blinking caret, over its text drawn as
+    /// `shown` from `text_x`, centred in `box`.
+    fn drawCaret(self: *App, field: anytype, shown: [:0]const u8, text_x: f32, box: rl.Rectangle) void {
+        const text = field.slice();
+        const ch = self.typo.pxF(text_body);
+        if (field.selection()) |sel| {
+            const x1 = self.textOffset(text, sel[0], shown);
+            const x2 = self.textOffset(text, sel[1], shown);
+            const hh = ch + self.s(4);
+            rl.drawRectangleRec(.{ .x = text_x + x1 - self.s(1), .y = box.y + (box.height - hh) / 2, .width = x2 - x1 + self.s(2), .height = hh }, rl.fade(theme.accent, 0.35));
+        }
+        if (@mod(rl.time(), 1.0) < 0.6) {
+            const cx = text_x + self.textOffset(text, field.at(), shown) + self.s(1);
+            rl.drawRectangleRec(.{ .x = cx, .y = box.y + (box.height - ch) / 2, .width = @max(1, self.s(2)), .height = ch }, theme.text);
+        }
     }
 
     fn toggleChipWidth(self: *App, label: [:0]const u8) f32 {
@@ -5366,22 +5683,8 @@ pub const App = struct {
                 self.typo.draw(if (is_rename) "Rename" else "New Folder", bx, y, text_heading, theme.text);
                 y += heading_h;
 
-                if (input_enabled) {
-                    // Moving the caret keeps the filled-in name.
-                    if (m.name_fresh and @TypeOf(m.name).navKeyPressed()) m.name_fresh = false;
-                    const before = m.name.len;
-                    if (m.name.takeKeys(m.name.buf.len) and m.name_fresh) {
-                        // The first key replaces the filled-in name.
-                        if (m.name.len > before) {
-                            const typed = m.name.len - before;
-                            std.mem.copyForwards(u8, m.name.buf[0..typed], m.name.buf[before..m.name.len]);
-                            m.name.len = typed;
-                        } else {
-                            m.name.len = 0;
-                        }
-                    }
-                    if (m.name.len != before) m.name_fresh = false;
-                }
+                // The filled-in name starts selected, so typing replaces it.
+                if (input_enabled) _ = m.name.takeKeys(m.name.buf.len);
                 const text = m.name.slice();
                 const problem = filemgr.nameProblem(text);
                 const field = rl.Rectangle{ .x = bx, .y = y, .width = tw, .height = btn_h };
@@ -5389,16 +5692,8 @@ pub const App = struct {
                 rl.drawRectangleLines(field, 2, theme.accent);
                 const text_x = field.x + self.s(10);
                 const shown = self.typo.fit(&fit_buf, text, field.width - self.s(24), text_body);
-                if (m.name_fresh and text.len > 0) {
-                    const ch = self.typo.pxF(text_body) + self.s(4);
-                    rl.drawRectangleRec(.{ .x = text_x - self.s(2), .y = field.y + (field.height - ch) / 2, .width = self.typo.measure(shown, text_body) + self.s(4), .height = ch }, rl.fade(theme.accent, 0.35));
-                }
                 self.typo.drawCentered(shown, text_x, field.y, field.height, text_body, theme.text);
-                if (@mod(rl.time(), 1.0) < 0.6) {
-                    const cx = text_x + self.caretOffset(text, m.name.beforeCaret(), shown) + self.s(1);
-                    const ch = self.typo.pxF(text_body);
-                    rl.drawRectangleRec(.{ .x = cx, .y = field.y + (field.height - ch) / 2, .width = @max(1, self.s(2)), .height = ch }, theme.text);
-                }
+                self.drawCaret(&m.name, shown, text_x, field);
                 y += btn_h + gap;
                 if (problem) |why| {
                     if (text.len > 0) self.typo.draw(self.typo.fit(&fit_buf, why, tw, text_status), bx, y, text_status, theme.error_text);
@@ -5412,7 +5707,8 @@ pub const App = struct {
                     m.dialog = .none;
                 } else if ((ok or enter) and problem == null) {
                     const folder = pane.folder orelse return;
-                    const dir = self.gpa.dupe(u8, folder.path) catch return;
+                    const in_results = is_rename and pane.results and m.rename_dir.len > 0;
+                    const dir = self.gpa.dupe(u8, if (in_results) m.rename_dir else folder.path) catch return;
                     defer self.gpa.free(dir);
                     const name = self.gpa.dupe(u8, text) catch return;
                     defer self.gpa.free(name);
@@ -5432,7 +5728,13 @@ pub const App = struct {
                     };
                     if (is_rename) self.fmRecordUndo(dir, &.{.{ .from = m.rename_from, .to = name }});
                     m.dialog = .none;
-                    self.fmLoad(pane, dir, name);
+                    if (in_results) {
+                        // Search again: the new name may not match.
+                        m.sizes.forget();
+                        self.fmStartSearch(pane);
+                    } else {
+                        self.fmLoad(pane, dir, name);
+                    }
                 }
             },
             .confirm_delete => {
@@ -7308,12 +7610,7 @@ pub const App = struct {
         } else {
             self.typo.drawCentered(shown, text_x, box.y, box.height, text_body, theme.text);
         }
-        // A blinking caret.
-        if (@mod(now, 1.0) < 0.6) {
-            const cx = text_x + self.caretOffset(self.find_query.slice(), self.find_query.beforeCaret(), shown) + self.s(1);
-            const ch = self.typo.pxF(text_body);
-            rl.drawRectangleRec(.{ .x = cx, .y = box.y + (box.height - ch) / 2, .width = @max(1, self.s(2)), .height = ch }, theme.text);
-        }
+        self.drawCaret(&self.find_query, shown, text_x, box);
         y += btn_h + self.s(10);
 
         const items = state.result.items.items;
@@ -8236,26 +8533,15 @@ pub const App = struct {
         } else if (hovered and clicked()) {
             ed.focus = which;
             ed.select_all = false;
+            field.anchor = null;
         } else if (focused and clicked() and !ed.focus_set_by_code) {
             ed.focus = .none;
         }
-        // Moving the caret drops the selection.
-        if (ed.focus == which and ed.select_all and input_enabled and TextField.navKeyPressed()) ed.select_all = false;
-        if (ed.focus == which and ed.select_all and input_enabled) {
-            // Typing replaces the selected text; Backspace clears it.
-            if (rl.keyPressedOrRepeat(rl.key_backspace)) {
-                field.len = 0;
-                ed.select_all = false;
-                changed = true;
-            } else {
-                const first = rl.charPressed();
-                if (first != 0) {
-                    field.len = 0;
-                    ed.select_all = false;
-                    _ = field.append(first, @min(max_len, field.buf.len));
-                    changed = true;
-                }
-            }
+        // A request to select the whole text (after New, or a key that
+        // starts typing), so typing replaces it.
+        if (ed.focus == which and ed.select_all) {
+            field.selectAll();
+            ed.select_all = false;
         }
         if (ed.focus == which and input_enabled) {
             changed = field.takeKeys(max_len) or changed;
@@ -8265,17 +8551,8 @@ pub const App = struct {
         const pad = self.s(8);
         var buf: [96]u8 = undefined;
         const shown = self.typo.fit(&buf, field.slice(), r.width - pad * 2 - self.s(4), text_body);
-        if (ed.focus == which and ed.select_all and field.len > 0) {
-            const ch = self.typo.pxF(text_body) + self.s(4);
-            rl.drawRectangleRec(.{ .x = r.x + pad - self.s(2), .y = r.y + (r.height - ch) / 2, .width = self.typo.measure(shown, text_body) + self.s(4), .height = ch }, rl.fade(theme.accent, 0.35));
-        }
         self.typo.drawCentered(shown, r.x + pad, r.y, r.height, text_body, theme.text);
-        // A blinking caret while typing.
-        if (ed.focus == which and @mod(rl.time(), 1.0) < 0.6) {
-            const cx = r.x + pad + self.caretOffset(field.slice(), field.beforeCaret(), shown) + self.s(1);
-            const ch = self.typo.pxF(text_body);
-            rl.drawLine(.{ .x = cx, .y = r.y + (r.height - ch) / 2 }, .{ .x = cx, .y = r.y + (r.height + ch) / 2 }, 1, theme.text);
-        }
+        if (ed.focus == which) self.drawCaret(field, shown, r.x + pad, r);
         return changed;
     }
 

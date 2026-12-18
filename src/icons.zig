@@ -44,6 +44,7 @@ pub const Icon = enum {
     move_files,
     file_manager,
     measure,
+    subfolders,
 
     pub fn shapes(self: Icon) []const Shape {
         return switch (self) {
@@ -83,6 +84,7 @@ pub const Icon = enum {
             .move_files => &move_files_shapes,
             .file_manager => &file_manager_shapes,
             .measure => &measure_shapes,
+            .subfolders => &subfolders_shapes,
         };
     }
 };
@@ -367,6 +369,26 @@ const measure_shapes = [_]Shape{
     line(0.50, 0.32, 0.50, 0.56),
     line(0.64, 0.32, 0.64, 0.46),
     line(0.78, 0.32, 0.78, 0.46),
+};
+
+// A folder tree: a box at the top with a line down its left side and two
+// boxes branching off it. Search this folder and the ones under it.
+const subfolders_shapes = [_]Shape{
+    line(0.06, 0.08, 0.42, 0.08),
+    line(0.42, 0.08, 0.42, 0.28),
+    line(0.42, 0.28, 0.06, 0.28),
+    line(0.06, 0.28, 0.06, 0.08),
+    line(0.20, 0.28, 0.20, 0.80),
+    line(0.20, 0.46, 0.52, 0.46),
+    line(0.20, 0.80, 0.52, 0.80),
+    line(0.52, 0.36, 0.94, 0.36),
+    line(0.94, 0.36, 0.94, 0.56),
+    line(0.94, 0.56, 0.52, 0.56),
+    line(0.52, 0.56, 0.52, 0.36),
+    line(0.52, 0.70, 0.94, 0.70),
+    line(0.94, 0.70, 0.94, 0.90),
+    line(0.94, 0.90, 0.52, 0.90),
+    line(0.52, 0.90, 0.52, 0.70),
 };
 
 // An X.

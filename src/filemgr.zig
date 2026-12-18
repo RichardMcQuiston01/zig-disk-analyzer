@@ -215,6 +215,282 @@ test "a list job lists a folder off the calling thread" {
     other.abandon();
 }
 
+// --- searching subfolders ----------------------------------------------------
+
+/// Finds the names that match a pattern (see `search.matches`) in a folder
+/// and every folder under it, on its own thread, straight from the disk.
+/// Links are listed but not followed, so a loop of links can't trap it.
+///
+/// Matches are published as they're found: `matches[0..found()]` may be
+/// read at any time from the owning thread. Each match's name is its path
+/// from the folder searched ("Photos/2024/beach.jpg").
+///
+/// As with `ListJob`, the owner either frees the job once `isDone`, or
+/// calls `abandon` and forgets it; whichever side finishes last frees it.
+pub const SearchJob = struct {
+    gpa: std.mem.Allocator,
+    io: Io,
+    /// The folder searched, and the pattern (both owned).
+    root: []u8,
+    pattern: []u8,
+    /// Room for every match; names live in `arena`, which only the worker
+    /// adds to, so a name once published never moves.
+    matches: []Entry,
+    arena: std.heap.ArenaAllocator,
+    count: std.atomic.Value(usize) = .init(0),
+    /// Folders read so far, and folders that couldn't be read.
+    folders: std.atomic.Value(u64) = .init(0),
+    unreadable: std.atomic.Value(u64) = .init(0),
+    /// Stopped at `max_matches`.
+    capped: std.atomic.Value(bool) = .init(false),
+    cancel: std.atomic.Value(bool) = .init(false),
+    state: std.atomic.Value(State) = .init(.running),
+
+    const State = enum(u8) { running, done, abandoned };
+
+    /// More matches than anyone reads through; past it the search stops.
+    pub const max_matches = 5000;
+
+    /// Start searching `root` for `pattern`. Null if out of memory or no
+    /// thread could start.
+    pub fn start(gpa: std.mem.Allocator, io: Io, root: []const u8, pattern: []const u8) ?*SearchJob {
+        return startCapped(gpa, io, root, pattern, max_matches);
+    }
+
+    fn startCapped(gpa: std.mem.Allocator, io: Io, root: []const u8, pattern: []const u8, cap: usize) ?*SearchJob {
+        const job = gpa.create(SearchJob) catch return null;
+        job.* = .{ .gpa = gpa, .io = io, .root = &.{}, .pattern = &.{}, .matches = &.{}, .arena = .init(gpa) };
+        const ok = blk: {
+            job.root = gpa.dupe(u8, root) catch break :blk false;
+            job.pattern = gpa.dupe(u8, pattern) catch break :blk false;
+            job.matches = gpa.alloc(Entry, cap) catch break :blk false;
+            break :blk true;
+        };
+        if (!ok) {
+            job.free();
+            return null;
+        }
+        const thread = std.Thread.spawn(.{}, run, .{job}) catch {
+            job.free();
+            return null;
+        };
+        thread.detach();
+        return job;
+    }
+
+    fn run(self: *SearchJob) void {
+        self.walk();
+        if (self.state.cmpxchgStrong(.running, .done, .acq_rel, .acquire) != null) {
+            // The owner moved on; the results are ours to throw away.
+            self.free();
+        }
+    }
+
+    /// Depth first, with the folders still to read on a stack of paths
+    /// from the root ("" is the root itself).
+    fn walk(self: *SearchJob) void {
+        const sep = sepFor(self.root);
+        var stack: std.ArrayList([]u8) = .empty;
+        defer {
+            for (stack.items) |rel| self.gpa.free(rel);
+            stack.deinit(self.gpa);
+        }
+        const first = self.gpa.dupe(u8, "") catch return;
+        stack.append(self.gpa, first) catch {
+            self.gpa.free(first);
+            return;
+        };
+        var path_buf: [std.fs.max_path_bytes]u8 = undefined;
+        var rel_buf: [std.fs.max_path_bytes]u8 = undefined;
+        var n = self.count.load(.monotonic);
+        while (stack.pop()) |rel| {
+            defer self.gpa.free(rel);
+            if (self.cancel.load(.monotonic)) return;
+            const path = if (rel.len == 0) self.root else (joinBuf(&path_buf, self.root, rel) orelse continue);
+            var folder = list(self.gpa, self.io, path) catch |err| switch (err) {
+                error.OutOfMemory => return,
+                error.Unreadable => {
+                    _ = self.unreadable.fetchAdd(1, .monotonic);
+                    continue;
+                },
+            };
+            defer folder.deinit();
+            _ = self.folders.fetchAdd(1, .monotonic);
+            const below = stack.items.len;
+            for (folder.entries) |entry| {
+                const sub = relPath(&rel_buf, rel, entry.name, sep) orelse continue;
+                if (search.matches(self.pattern, entry.name)) {
+                    if (n == self.matches.len) {
+                        self.capped.store(true, .monotonic);
+                        return;
+                    }
+                    var match = entry;
+                    match.name = self.arena.allocator().dupe(u8, sub) catch return;
+                    self.matches[n] = match;
+                    n += 1;
+                    // Release: the entry is written before it is counted.
+                    self.count.store(n, .release);
+                }
+                if (entry.is_dir and !entry.is_link) {
+                    const owned = self.gpa.dupe(u8, sub) catch return;
+                    stack.append(self.gpa, owned) catch {
+                        self.gpa.free(owned);
+                        return;
+                    };
+                }
+            }
+            // Listings come sorted; turn this folder's subfolders round so
+            // they're read in name order.
+            std.mem.reverse([]u8, stack.items[below..]);
+        }
+    }
+
+    /// How many of `matches` are ready to read.
+    pub fn found(self: *const SearchJob) usize {
+        return self.count.load(.acquire);
+    }
+
+    pub fn isDone(self: *SearchJob) bool {
+        return self.state.load(.acquire) == .done;
+    }
+
+    /// Ask the search to stop soon. It then finishes as usual.
+    pub fn stop(self: *SearchJob) void {
+        self.cancel.store(true, .monotonic);
+    }
+
+    /// Stop caring about the results. The job may no longer be used.
+    pub fn abandon(self: *SearchJob) void {
+        self.stop();
+        if (self.state.cmpxchgStrong(.running, .abandoned, .acq_rel, .acquire) != null) {
+            // Already done: nobody else will free it.
+            self.free();
+        }
+    }
+
+    /// Free the job and its results.
+    pub fn free(self: *SearchJob) void {
+        self.arena.deinit();
+        self.gpa.free(self.matches);
+        self.gpa.free(self.pattern);
+        self.gpa.free(self.root);
+        self.gpa.destroy(self);
+    }
+};
+
+/// `name` under `rel`, a path from a search's root ("" is the root).
+fn relPath(buf: []u8, rel: []const u8, name: []const u8, sep: u8) ?[]const u8 {
+    if (rel.len == 0) {
+        if (name.len > buf.len) return null;
+        @memcpy(buf[0..name.len], name);
+        return buf[0..name.len];
+    }
+    return std.fmt.bufPrint(buf, "{s}{c}{s}", .{ rel, sep, name }) catch null;
+}
+
+/// The last part of a search result's path ("beach.jpg" for
+/// "Photos/2024/beach.jpg").
+pub fn baseName(path: []const u8) []const u8 {
+    var i = path.len;
+    while (i > 0 and !isSep(path[i - 1])) i -= 1;
+    return path[i..];
+}
+
+/// The folder part of a search result's path, or "" at the top.
+pub fn dirName(path: []const u8) []const u8 {
+    const base = baseName(path);
+    var end = path.len - base.len;
+    while (end > 0 and isSep(path[end - 1])) end -= 1;
+    return path[0..end];
+}
+
+test "the parts of a search result's path" {
+    try std.testing.expectEqualStrings("beach.jpg", baseName("Photos/2024/beach.jpg"));
+    try std.testing.expectEqualStrings("Photos/2024", dirName("Photos/2024/beach.jpg"));
+    try std.testing.expectEqualStrings("beach.jpg", baseName("Photos\\beach.jpg"));
+    try std.testing.expectEqualStrings("Photos", dirName("Photos\\beach.jpg"));
+    try std.testing.expectEqualStrings("notes.txt", baseName("notes.txt"));
+    try std.testing.expectEqualStrings("", dirName("notes.txt"));
+}
+
+fn waitFor(job: *SearchJob) !void {
+    var spins: usize = 0;
+    while (!job.isDone()) : (spins += 1) {
+        if (spins > 1_000_000_000) return error.Timeout;
+        std.atomic.spinLoopHint();
+    }
+}
+
+test "searching subfolders finds names at every depth, without following links" {
+    const gpa = std.testing.allocator;
+    var threaded = Io.Threaded.init(gpa, .{});
+    defer threaded.deinit();
+    const io = threaded.io();
+
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const dir = tmp.dir;
+    try dir.createDirPath(io, "tree/Photos/2024");
+    try dir.createDirPath(io, "tree/Docs");
+    try dir.writeFile(io, .{ .sub_path = "tree/report.txt", .data = "a" });
+    try dir.writeFile(io, .{ .sub_path = "tree/Docs/Report draft.txt", .data = "bb" });
+    try dir.writeFile(io, .{ .sub_path = "tree/Photos/2024/beach.jpg", .data = "ccc" });
+    try dir.writeFile(io, .{ .sub_path = "tree/Photos/2024/old report.pdf", .data = "dddd" });
+
+    var path_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const abs_len = try dir.realPathFile(io, "tree", &path_buf);
+    const abs = path_buf[0..abs_len];
+    const sep: u8 = if (is_windows) '\\' else '/';
+
+    const job = SearchJob.start(gpa, io, abs, "report") orelse return error.SkipZigTest;
+    try waitFor(job);
+    defer job.free();
+    const found = job.matches[0..job.found()];
+    try std.testing.expectEqual(@as(usize, 3), found.len);
+    try std.testing.expectEqual(@as(u64, 4), job.folders.load(.monotonic));
+    try std.testing.expect(!job.capped.load(.monotonic));
+    var saw_deep = false;
+    for (found) |entry| {
+        try std.testing.expect(search.matches("report", baseName(entry.name)));
+        if (std.mem.eql(u8, baseName(entry.name), "old report.pdf")) {
+            saw_deep = true;
+            var want_buf: [64]u8 = undefined;
+            const want = try std.fmt.bufPrint(&want_buf, "Photos{c}2024{c}old report.pdf", .{ sep, sep });
+            try std.testing.expectEqualStrings(want, entry.name);
+            try std.testing.expectEqual(@as(u64, 4), entry.size);
+        }
+    }
+    try std.testing.expect(saw_deep);
+
+    // Folders match too, and a wildcard needs the whole name.
+    const folders = SearchJob.start(gpa, io, abs, "20??") orelse return error.SkipZigTest;
+    try waitFor(folders);
+    defer folders.free();
+    try std.testing.expectEqual(@as(usize, 1), folders.found());
+    try std.testing.expect(folders.matches[0].is_dir);
+
+    // A cap stops the search.
+    const capped = SearchJob.startCapped(gpa, io, abs, "*", 2) orelse return error.SkipZigTest;
+    try waitFor(capped);
+    defer capped.free();
+    try std.testing.expectEqual(@as(usize, 2), capped.found());
+    try std.testing.expect(capped.capped.load(.monotonic));
+
+    // A link to a folder is found but not searched inside.
+    if (!is_windows) {
+        dir.symLink(io, "Photos", "tree/Docs/photos-link", .{ .is_directory = true }) catch return;
+        const linked = SearchJob.start(gpa, io, abs, "beach") orelse return error.SkipZigTest;
+        try waitFor(linked);
+        defer linked.free();
+        try std.testing.expectEqual(@as(usize, 1), linked.found());
+    }
+
+    // Abandoning a finished job frees it.
+    const other = SearchJob.start(gpa, io, abs, "x") orelse return error.SkipZigTest;
+    try waitFor(other);
+    other.abandon();
+}
+
 fn entryLessThan(_: void, x: Entry, y: Entry) bool {
     if (x.is_dir != y.is_dir) return x.is_dir;
     return std.ascii.lessThanIgnoreCase(x.name, y.name);
