@@ -90,6 +90,18 @@ Click a menu's name to open it, then move along the bar to open the others. Each
 | Enter | Run the picked menu item |
 | Esc | Close the menu |
 
+In any text box, such as Find by Name or the File Manager's filter:
+
+| Keys | Does |
+|---|---|
+| Left, Right, Home, End | Move the caret |
+| Shift with Left, Right, Home or End | Select text |
+| Ctrl+A | Select all the text |
+| Ctrl+C, Ctrl+X, Ctrl+V | Copy, cut or paste |
+| Backspace, Delete | Remove the selected text, or one character |
+
+Typing replaces the selected text.
+
 The [File Manager](#file-manager) has its own keys: F2, F5, F6, F7, Space (folder sizes), Delete, Backspace, Ctrl+A, Ctrl+Z, and Tab, Left and Right to switch sides.
 
 On macOS, use Cmd in place of Ctrl. A menu item shows its shortcut on the right. The shortcuts work on the main screen, not while a window such as Settings is open. The picked row is highlighted in the list and outlined in the treemap. Clicking a file also picks it. While a button has the focus ring, Enter presses it instead of opening the picked folder; a click or Esc (on the main screen) hides the ring.
@@ -400,11 +412,15 @@ Pick **Tools > File Manager**, or click **File Manager** under **Tools** on the 
 Each side has:
 
 - **Drive buttons** along the top. The drive you're on is highlighted.
-- **The folder's path**, with a **Filter** box, a **Clear** button and an **Up** button.
+- **The folder's path**, with a **Filter** box, a **Clear** button, a **Subfolders** button and an **Up** button.
 - **The list**: name, size and date changed, folders first. A file's size is shown. A folder's size shows once you [measure it](#folder-sizes). Click a column heading (or Tab to it and press Enter) to sort by it; click again to reverse the order. Size and date start with the largest and newest first. An arrow marks the column in use. Folders stay at the top in every order, and each side keeps its own order as you move between folders. The app remembers each side's order for next time.
-- **A status line**: how many items there are (or how many match the filter), or how many are selected and how much space they take. While a folder is being measured, it shows the folder's name and the bytes found so far.
+- **A status line**: how many items there are (or how many match the filter), or how many are selected and how much space they take. While a folder is being measured, it shows the folder's name and the bytes found so far. While [searching subfolders](#searching-subfolders), it shows how many matches and folders it has found.
 
 **Filtering.** Click the **Filter** box, or press Ctrl+F (Cmd+F on macOS) for the outlined side, and type. The list narrows to the names that match as you type. Part of a name matches anywhere, ignoring case: `report` finds `Old Report.pdf`. Use `*` for any characters and `?` for one, as in Find by Name, so `*.iso` finds ISO files. Press Enter or Down to go to the list with its first item selected, or Esc to clear the filter. **Clear** clears it too. Items the filter hides are unselected, so Copy, Move and Delete only act on what you can see. The filter clears when you go to another folder.
+
+<a id="searching-subfolders"></a>**Searching subfolders.** Turn on **Subfolders** (the folder tree button by the Filter box) and the filter looks through the folder on show and every folder under it, straight from the disk. You don't need to scan first. The box then reads **Search subfolders**, and the search starts a moment after you stop typing. Matches show as they're found: each one's name, with the folder it is in, dimmed, after it. The status line counts the matches and the folders searched. **Stop** ends a long search and keeps what it found. A search stops at 5,000 matches; type more of the name to narrow it. Links and junctions are listed but not searched inside.
+
+You can open, copy, move, delete, rename and measure the matches like any other items. Opening a folder goes into it and ends the search. Rename works on one match at a time, in the folder it is in; Batch Rename and New Folder wait until you turn **Subfolders** off. Clearing the filter, turning **Subfolders** off, or going to another folder brings back the folder's own list. After a copy, move, delete or rename, the search runs again.
 
 The side you last clicked or tabbed to is outlined, and the buttons along the top act on it:
 

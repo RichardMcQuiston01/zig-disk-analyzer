@@ -104,6 +104,18 @@ All 1920 x 1080 PNG, in `packaging/store/screenshots/`. Each caption is up to 20
 | `04-file-types.png` | See how much space video, games, archives and other kinds of files use. |
 | `05-file-manager.png` | A two-pane File Manager with folder sizes, copy, move and batch rename. |
 
+## Logos and box art
+
+In `packaging/store/logos/`, made from `assets/diskmosaic.png`. All are optional in Partner Center, but box art is what the Store shows on its own pages and in search.
+
+| File | Partner Center field |
+|---|---|
+| `box-art-2160x2160.png` | 1:1 Box art (2160 x 2160). Use `box-art-1080x1080.png` if the larger one is refused |
+| `poster-art-1440x2160.png` | 2:3 Poster art (1440 x 2160) |
+| `store-logo-300x300.png` | Store logo (300 x 300), transparent corners |
+
+`packaging/msix/Assets/StoreLogo.png` (50 x 50) is the logo inside the package, not one of these.
+
 ## Other fields
 
 | Field | Value |
@@ -113,8 +125,9 @@ All 1920 x 1080 PNG, in `packaging/store/screenshots/`. Each caption is up to 20
 | Privacy policy URL | https://github.com/RichardMcQuiston01/zig-disk-analyzer/blob/main/PRIVACY.md |
 | Website | https://github.com/RichardMcQuiston01/zig-disk-analyzer |
 | Support contact | https://github.com/RichardMcQuiston01/zig-disk-analyzer/issues |
-| Copyright and trademark info | © 2026 Richard McQuiston |
+| Copyright and trademark info | © 2026 McQ For You Design |
 | Age rating questionnaire | No user interaction, no shared location, no purchases. Expect a rating of 3+ / Everyone. |
 | System requirements | Windows 10 version 1809 or later, x64 |
-| Pricing | Free |
+| Store page | https://apps.microsoft.com/detail/9NZ4DB9760R0 (Store ID 9NZ4DB9760R0) |
+| Pricing | $2.99 (US), with Partner Center setting other markets to matching prices. No free trial. The zip and winget stay free. |
 | Capabilities to explain | `runFullTrust`: "DiskMosaic is a desktop app. It reads drives to measure folder sizes, and moves files the user picks to the Recycle Bin or to another drive." `allowElevation`: "Moving an app's folder out of Program Files, which the user starts, needs administrator rights." |

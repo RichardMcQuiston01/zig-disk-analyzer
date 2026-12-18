@@ -125,5 +125,5 @@ jobs:
           }
           $url = "https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/$env:ZIP"
           Invoke-WebRequest https://aka.ms/wingetcreate/latest -OutFile wingetcreate.exe
-          ./wingetcreate.exe update RichardMcQuiston.DiskMosaic --version $env:VERSION --urls $url --submit --token $env:WINGET_TOKEN
+          ./wingetcreate.exe update McQForYouDesign.DiskMosaic --version $env:VERSION --urls $url --submit --token $env:WINGET_TOKEN
           if ($LASTEXITCODE -ne 0) { throw "wingetcreate failed with exit code $LASTEXITCODE." }
