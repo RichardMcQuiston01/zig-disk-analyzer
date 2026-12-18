@@ -11,8 +11,13 @@ const RaylibDirs = struct {
 pub fn build(b: *std.Build) void {
     // On a Windows host, default to the GNU ABI so the vendored MinGW-w64
     // raylib links without extra flags. Elsewhere, use the normal native target.
+    //
+    // Either way, build for the baseline CPU, not the one doing the build.
+    // A native build on a CI runner uses instructions (such as AVX-512) that
+    // many PCs lack, and crashes there at launch with an illegal instruction.
+    // Pass -Dcpu=native for a build only for this machine.
     const target = b.standardTargetOptions(.{
-        .default_target = if (builtin.os.tag == .windows) .{ .abi = .gnu } else .{},
+        .default_target = if (builtin.os.tag == .windows) .{ .cpu_model = .baseline, .abi = .gnu } else .{ .cpu_model = .baseline },
     });
     const optimize = b.standardOptimizeOption(.{});
 
