@@ -130,4 +130,4 @@ In `packaging/store/logos/`, made from `assets/diskmosaic.png`. All are optional
 | System requirements | Windows 10 version 1809 or later, x64 |
 | Store page | https://apps.microsoft.com/detail/9NZ4DB9760R0 (Store ID 9NZ4DB9760R0) |
 | Pricing | $2.99 (US), with Partner Center setting other markets to matching prices. No free trial. The zip and winget stay free. |
-| Capabilities to explain | `runFullTrust`: "DiskMosaic is a desktop app. It reads drives to measure folder sizes, and moves files the user picks to the Recycle Bin or to another drive." `allowElevation`: "Moving an app's folder out of Program Files, which the user starts, needs administrator rights." |
+| Capabilities to explain | `runFullTrust`: "DiskMosaic is a desktop app. It reads drives to measure folder sizes, and moves files the user picks to the Recycle Bin or to another drive." No `allowElevation`: the Store turned it down. |

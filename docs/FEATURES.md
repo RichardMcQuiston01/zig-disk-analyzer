@@ -276,7 +276,7 @@ If even that rename fails, the message gives the folder's name so you can rename
 Before moving:
 
 - **Close the app or game** first.
-- **Run DiskMosaic as administrator** to move folders in `Program Files`, since Windows protects them. Right-click DiskMosaic and pick **Run as administrator**.
+- **Run DiskMosaic as administrator** to move folders in `Program Files`, since Windows protects them. Right-click DiskMosaic and pick **Run as administrator**. The Microsoft Store version can't run as administrator, so use the free zip version for these.
 - **Keep the other drive connected.** The app won't start while its drive is missing.
 - For Steam games, Steam's own **Move install folder** (in a game's **Properties > Installed Files**) keeps Steam's records right, and is better.
 - Microsoft Store apps move in **Settings > Apps > Installed apps** instead.
