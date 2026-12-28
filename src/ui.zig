@@ -3173,7 +3173,7 @@ pub const App = struct {
         const notes = [_][:0]const u8{
             "The folder is copied to the drive you pick, then a link is left in its place,",
             "so apps and Windows still find it. The original is deleted once the copy is checked.",
-            "Close the app first. Folders in Program Files need DiskMosaic run as administrator.",
+            adminNote(),
         };
         const body_h: f32 = if (d.refusal != null)
             line_h * 2
@@ -3434,7 +3434,7 @@ pub const App = struct {
         const notes = [_][:0]const u8{
             "The folder is copied back to where it was, then the link there is replaced with it.",
             "The copy on the other drive is deleted once the files are checked.",
-            "Close the app first. Folders in Program Files need DiskMosaic run as administrator.",
+            adminNote(),
         };
         const warning: ?[:0]const u8 = if (d.state == .link_missing)
             "The link at the old path is gone; the folder will be put there anyway."
@@ -9841,4 +9841,14 @@ fn baseName(path: []const u8) []const u8 {
     const trimmed = std.mem.trimEnd(u8, path, "\\/");
     const slash = std.mem.lastIndexOfAny(u8, trimmed, "\\/") orelse return trimmed;
     return trimmed[slash + 1 ..];
+}
+
+/// The last note in the Move and Move Back dialogs. The Store version can't
+/// run as administrator (the Store doesn't allow the allowElevation
+/// capability), so it can't move folders that Windows protects.
+fn adminNote() [:0]const u8 {
+    return if (app_paths.isPackaged())
+        "Close the app first. The Store version can't move folders in Program Files."
+    else
+        "Close the app first. Folders in Program Files need DiskMosaic run as administrator.";
 }

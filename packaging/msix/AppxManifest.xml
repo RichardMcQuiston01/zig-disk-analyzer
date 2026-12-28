@@ -50,8 +50,8 @@
   <Capabilities>
     <!-- A regular desktop app, with the same access as the zip version. -->
     <rescap:Capability Name="runFullTrust" />
-    <!-- Lets "Run as administrator" work, which moving folders out of
-         Program Files needs. -->
-    <rescap:Capability Name="allowElevation" />
+    <!-- No allowElevation: the Store turned it down (policy 10.6.3), so the
+         Store version can't run as administrator or move folders out of
+         Program Files. The zip version still can. -->
   </Capabilities>
 </Package>

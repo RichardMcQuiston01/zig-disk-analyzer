@@ -121,9 +121,9 @@ In Partner Center, start a submission for DiskMosaic Disk Analyzer and fill in e
   - Description: reuse the Ko-fi description, but leave out the Ko-fi and SmartScreen notes.
   - Screenshots: at least one, 1366×768 or larger.
   - Logos: the Store uses the logos in the package. A 300×300 Store logo is optional.
-- **Submission options:** the package uses two restricted capabilities, which need a short explanation:
+- **Submission options:** the package uses one restricted capability, which needs a short explanation:
   - `runFullTrust`: "DiskMosaic is a desktop app. It reads drives to measure folder sizes, and moves files the user picks to the Recycle Bin or to another drive."
-  - `allowElevation`: "Moving an app's folder out of Program Files, which the user starts, needs administrator rights."
+  - The package doesn't ask for `allowElevation`. The Store turned it down (policy 10.6.3), so the Store version can't run as administrator.
 
 Microsoft then reviews the submission, which usually takes one to three days.
 
@@ -144,7 +144,7 @@ The Store version runs from a read-only folder. Check these on Windows with the 
 - Opening links works.
 - Settings and palettes are kept after closing and reopening the app.
 - **Export Folder** saves to Downloads.
-- **Run as administrator** works, and moving a folder out of Program Files works with it.
+- Moving a folder to another drive works. Folders in Program Files can't be moved from the Store version, and the Move dialog says so.
 
 To install the unsigned package for this check, sign it with a test certificate first:
 
